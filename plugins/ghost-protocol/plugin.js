@@ -469,7 +469,6 @@ async function provisionContent(deps, input) {
 		community: input.community,
 		orderId: machine.orderId || input.orderId
 	});
-	deps.store.clearPurchase(scopeOf(input.community, session.owner));
 	return machine;
 }
 /** The words for a machine the service will not start again (it failed, or was removed). */
@@ -483,6 +482,8 @@ async function activateContent(deps, input) {
 			community: input.community,
 			orderId: machine.orderId
 		});
+		const scope = scopeOf(input.community, session.owner);
+		if (deps.store.purchase(scope)?.orderId === machine.orderId) deps.store.clearPurchase(scope);
 		return machine;
 	} catch (error) {
 		if (error instanceof ContentError && error.code === "conflict") throw new ContentError("conflict", error.status, NOT_STARTED_AGAIN);
@@ -2970,6 +2971,12 @@ var CLOSED_TEXT = {
 	expired: "That checkout expired before it was paid. Buy again.",
 	failed: "That payment could not be started. Buy again."
 };
+/** The order the form works on: the one pasted on this computer, or, when that is gone, the one the agent's settings already name. */
+var activeOrderId = (pastedOrderId, configOrderId) => pastedOrderId ?? configOrderId;
+/** Whether the last answer says this order is paid (or claimed). */
+var isPaid = (order, orderId) => order !== void 0 && orderId !== void 0 && order.id === orderId && stageOf(order.state) === "paid";
+/** Whether Create can go: the settings name an order and the last answer for that same order says it is paid. */
+var readyFor = (configOrderId, order) => isPaid(order, configOrderId);
 /** How often the form asks after an order that is not paid yet. */
 var POLL_MS = 4e3;
 /**
@@ -3029,12 +3036,23 @@ function createContentForm(deps) {
 			owner: () => owner ?? "",
 			now
 		};
-		const orderId = purchase?.orderId;
-		const paid = order !== void 0 && order.id === orderId && stageOf(order.state) === "paid";
-		const ready = paid && config.orderId === orderId;
+		const orderId = activeOrderId(purchase?.orderId, config.orderId);
+		const paid = isPaid(order, orderId);
+		const ready = readyFor(config.orderId, order);
 		React.useEffect(() => {
 			onReadyChange?.(ready);
 		}, [ready, onReadyChange]);
+		React.useEffect(() => {
+			if (isPaid(order, orderId) && config.orderId !== order.id) onChange({
+				...config,
+				machine: "content",
+				orderId: order.id
+			});
+		}, [
+			order,
+			orderId,
+			config.orderId
+		]);
 		React.useEffect(() => {
 			if (who === void 0 || orderId === void 0) return;
 			const abort = new AbortController();
@@ -3046,14 +3064,7 @@ function createContentForm(deps) {
 				sleep,
 				signal: abort.signal,
 				onOrder: (next) => !abort.signal.aborted && setOrder(next)
-			}, orderId).then((last) => {
-				if (abort.signal.aborted || last === void 0) return;
-				if (stageOf(last.state) === "paid") onChange({
-					...config,
-					machine: "content",
-					orderId: last.id
-				});
-			}).catch((error) => {
+			}, orderId).catch((error) => {
 				if (!abort.signal.aborted) setProblem(messageOf$1(error));
 			});
 			return () => abort.abort();

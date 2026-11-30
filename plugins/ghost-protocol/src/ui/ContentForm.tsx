@@ -7,7 +7,7 @@ import type { Relay } from "../agents.d";
 import type { Host } from "../buzz";
 import type { Order } from "../content/api";
 import { sessionDeps, type MachineDeps } from "../content/machine";
-import { CLOSED_TEXT, parseOrderId, stageOf, waitForPaid } from "../content/order";
+import { activeOrderId, CLOSED_TEXT, isPaid, parseOrderId, readyFor, stageOf, waitForPaid } from "../content/order";
 import { signIn, withSession } from "../content/session";
 import { buyUrl, communityOf, readOverride, stageFor } from "../content/stage";
 import { scopeOf, type ContentStore } from "../content/store";
@@ -59,12 +59,17 @@ export function createContentForm(deps: ContentFormDeps) {
     }, []);
 
     const machineDeps: MachineDeps = { host, store, owner: () => owner ?? "", now };
-    const orderId = purchase?.orderId;
-    const paid = order !== undefined && order.id === orderId && stageOf(order.state) === "paid";
-    const ready = paid && config.orderId === orderId;
+    // The order pasted here, or, once Create has started (and the purchase may be spent), the one the settings name.
+    const orderId = activeOrderId(purchase?.orderId, config.orderId);
+    const paid = isPaid(order, orderId);
+    const ready = readyFor(config.orderId, order);
     React.useEffect(() => {
       onReadyChange?.(ready);
     }, [ready, onReadyChange]);
+    // A paid order the settings do not name yet (or no longer: choosing the personal agent and back drops it) goes into them.
+    React.useEffect(() => {
+      if (isPaid(order, orderId) && config.orderId !== order.id) onChange({ ...config, machine: "content", orderId: order.id });
+    }, [order, orderId, config.orderId]);
 
     // Asks after the pasted order until it is paid or over. Paid puts it in the config, which is what Create reads.
     React.useEffect(() => {
@@ -73,10 +78,6 @@ export function createContentForm(deps: ContentFormDeps) {
       const session = sessionDeps(machineDeps, who.community, abort.signal, who.owner);
       setProblem("");
       void waitForPaid({ session: (call) => withSession(session, call), api: session.api, sleep, signal: abort.signal, onOrder: (next) => !abort.signal.aborted && setOrder(next) }, orderId)
-        .then((last) => {
-          if (abort.signal.aborted || last === undefined) return;
-          if (stageOf(last.state) === "paid") onChange({ ...config, machine: "content", orderId: last.id });
-        })
         .catch((error: unknown) => {
           if (!abort.signal.aborted) setProblem(messageOf(error));
         });

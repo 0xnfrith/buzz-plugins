@@ -29,8 +29,7 @@ export async function provisionContent(deps: MachineDeps, input: Readonly<{ comm
   const session = sessionDeps(deps, input.community, input.signal);
   const machine = await withSession(session, (token) => createMachine(session.api, token, input.orderId, input.community));
   deps.store.setMachine(machine.agentPubkey, { community: input.community, orderId: machine.orderId || input.orderId });
-  // The purchase is spent: the next New agent dialog starts a new one, and does not offer this order (Buzz would refuse its machine's key).
-  deps.store.clearPurchase(scopeOf(input.community, session.owner));
+  // The purchase stays until the machine is started: if `activate` fails, Back still shows the paid order.
   return machine;
 }
 
@@ -43,6 +42,10 @@ export async function activateContent(deps: MachineDeps, input: Readonly<{ pubke
   try {
     const machine = await withSession(session, (token) => activateMachine(session.api, token, input.pubkey, input.auth));
     deps.store.setMachine(input.pubkey, { community: input.community, orderId: machine.orderId });
+    // The purchase is spent: the next New agent dialog starts a new one and does not offer this order (Buzz would refuse its machine's
+    // key). Only this order's: a newer purchase under way is left alone.
+    const scope = scopeOf(input.community, session.owner);
+    if (deps.store.purchase(scope)?.orderId === machine.orderId) deps.store.clearPurchase(scope);
     return machine;
   } catch (error) {
     if (error instanceof ContentError && error.code === "conflict") throw new ContentError("conflict", error.status, NOT_STARTED_AGAIN);

@@ -182,7 +182,7 @@ describe("the type, for a content machine", () => {
   }
   const input = (over: Record<string, unknown> = {}) => ({ name: "Reels", community: cm.COMMUNITY, config: paid, signal: SIGNAL, ...over });
 
-  it("provision claims the machine of the paid order for this community, returns its key, and spends the purchase in progress", async () => {
+  it("provision claims the machine of the paid order for this community and returns its key; the purchase stays until activate", async () => {
     const { type, sent, signed, content, spawned } = contentSetup({ "POST /v1/machines": cm.json(201, cm.machineBody()) });
     content.setPurchase(scopeOf(cm.COMMUNITY, cm.OWNER), { orderId: cm.ORDER });
     expect(await type.remote.provision(input())).toEqual({ pubkey: cm.AGENT });
@@ -196,8 +196,27 @@ describe("the type, for a content machine", () => {
     // Buzz signed the code's digest for the session, and nothing else yet: the agent's own attestation is Buzz's, between the two steps.
     expect(signed).toEqual(["3f6ef8b81165ce5f174cd8184ca774b4b091ba4f9ab2ff71026f2ee9761e296a"]);
     expect(content.machine(cm.AGENT)).toEqual({ community: cm.COMMUNITY, orderId: cm.ORDER });
-    expect(content.purchase(scopeOf(cm.COMMUNITY, cm.OWNER))).toBeUndefined();
+    // Kept: if activate fails, Back still shows the paid order.
+    expect(content.purchase(scopeOf(cm.COMMUNITY, cm.OWNER))).toEqual({ orderId: cm.ORDER });
     expect(spawned).toEqual([]);
+  });
+
+  it("activate spends the purchase of its own order once the machine starts, and leaves a newer purchase alone", async () => {
+    const scope = scopeOf(cm.COMMUNITY, cm.OWNER);
+    const failing = contentSetup({ [`POST /v1/machines/${cm.AGENT}/activate`]: cm.fail(502, "provisioner_unavailable") });
+    failing.content.setPurchase(scope, { orderId: cm.ORDER });
+    await expect(failing.type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL })).rejects.toThrow(NOT_STARTED_AGAIN);
+    expect(failing.content.purchase(scope)).toEqual({ orderId: cm.ORDER });
+
+    const { type, content } = contentSetup({ [`POST /v1/machines/${cm.AGENT}/activate`]: cm.json(200, cm.machineBody("starting")) });
+    content.setPurchase(scope, { orderId: cm.ORDER });
+    await type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL });
+    expect(content.purchase(scope)).toBeUndefined();
+
+    const newer = "99999999-2222-4333-8444-555555555555";
+    content.setPurchase(scope, { code: cm.CODE, codeExpiresAt: 1, orderId: newer });
+    await type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL });
+    expect(content.purchase(scope)).toEqual({ code: cm.CODE, codeExpiresAt: 1, orderId: newer });
   });
 
   it("provision and activate can be called again, as Buzz does after a failure: the same machine, and one session for both", async () => {

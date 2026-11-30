@@ -41,6 +41,15 @@ export const CLOSED_TEXT: Readonly<Record<string, string>> = {
   failed: "That payment could not be started. Buy again.",
 };
 
+/** The order the form works on: the one pasted on this computer, or, when that is gone, the one the agent's settings already name. */
+export const activeOrderId = (pastedOrderId: string | undefined, configOrderId: string | undefined): string | undefined => pastedOrderId ?? configOrderId;
+
+/** Whether the last answer says this order is paid (or claimed). */
+export const isPaid = (order: Order | undefined, orderId: string | undefined): order is Order => order !== undefined && orderId !== undefined && order.id === orderId && stageOf(order.state) === "paid";
+
+/** Whether Create can go: the settings name an order and the last answer for that same order says it is paid. */
+export const readyFor = (configOrderId: string | undefined, order: Order | undefined): boolean => isPaid(order, configOrderId);
+
 /** How often the form asks after an order that is not paid yet. */
 export const POLL_MS = 4000;
 

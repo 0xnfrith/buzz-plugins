@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ContentError, createApi, getOrder, type OrderState } from "../../src/content/api";
-import { parseOrderId, POLL_MS, stageOf, waitForPaid } from "../../src/content/order";
+import { activeOrderId, isPaid, parseOrderId, POLL_MS, readyFor, stageOf, waitForPaid } from "../../src/content/order";
 import { API, contentHost, fail, json, ORDER, TOKEN } from "./support/content-host";
 
 // Finding the order: the id the person pastes, and the polling that waits for it to be paid.
@@ -21,6 +21,28 @@ describe("stageOf", () => {
   it("lets Create go for a paid order (and one a machine was made for), waits on one being paid, and stops on one that is over", () => {
     const all: Record<OrderState, string> = { created: "waiting", checkout: "waiting", paid: "paid", claimed: "paid", ended: "closed", expired: "closed", failed: "closed" };
     for (const [state, stage] of Object.entries(all)) expect(stageOf(state as OrderState), state).toBe(stage);
+  });
+});
+
+describe("which order the form works on, and when Create can go", () => {
+  const OTHER = "99999999-2222-4333-8444-555555555555";
+  const answer = (state: OrderState, id = ORDER) => ({ id, state, paidAt: null });
+  it("works on the pasted order, or on the one the settings name once the purchase is spent (Back after a failed activate)", () => {
+    expect(activeOrderId(ORDER, undefined)).toBe(ORDER);
+    expect(activeOrderId(undefined, ORDER)).toBe(ORDER);
+    expect(activeOrderId(OTHER, ORDER)).toBe(OTHER);
+    expect(activeOrderId(undefined, undefined)).toBeUndefined();
+  });
+  it("lets Create go only when the settings name the order and the last answer for that same order is paid or claimed", () => {
+    expect(readyFor(ORDER, answer("paid"))).toBe(true);
+    expect(readyFor(ORDER, answer("claimed"))).toBe(true);
+    expect(readyFor(ORDER, answer("checkout"))).toBe(false);
+    expect(readyFor(ORDER, answer("expired"))).toBe(false);
+    expect(readyFor(undefined, answer("paid"))).toBe(false);
+    expect(readyFor(ORDER, answer("paid", OTHER))).toBe(false);
+    expect(readyFor(ORDER, undefined)).toBe(false);
+    expect(isPaid(answer("claimed"), ORDER)).toBe(true);
+    expect(isPaid(answer("paid"), undefined)).toBe(false);
   });
 });
 
