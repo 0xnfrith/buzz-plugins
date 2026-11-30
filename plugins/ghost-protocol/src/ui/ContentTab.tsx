@@ -5,7 +5,7 @@
 import type { Relay, TabAgent } from "../agents.d";
 import type { Host } from "../buzz";
 import { getMachine, mediaLink, PLATFORMS, socialsLink, uploadLink, type Machine, type Platform } from "../content/api";
-import { NOT_STARTED_AGAIN, sessionDeps, type MachineDeps } from "../content/machine";
+import { mediaOrigin, NOT_STARTED_AGAIN, sessionDeps, type MachineDeps } from "../content/machine";
 import { objectKey, pickVideo, readListing, safeName, sizeText, uploadFile, type Folder, type MediaFile } from "../content/media";
 import { withSession } from "../content/session";
 import { communityOf } from "../content/stage";
@@ -125,7 +125,7 @@ export function createContentTab(deps: ContentTabDeps) {
         </section>
 
         <Socials call={call} pubkey={pubkey} started={machine?.state === "starting" || machine?.state === "running"} />
-        <Videos call={call} pubkey={pubkey} />
+        <Videos call={call} pubkey={pubkey} mediaOrigin={() => mediaOrigin(machineDeps, community ?? "")} />
       </div>
     );
   };
@@ -181,7 +181,7 @@ export function createContentTab(deps: ContentTabDeps) {
     );
   }
 
-  function Videos({ call, pubkey }: { call: Call; pubkey: string }) {
+  function Videos({ call, pubkey, mediaOrigin }: { call: Call; pubkey: string; mediaOrigin: () => string }) {
     const [path, setPath] = React.useState("");
     const [busy, setBusy] = React.useState<"" | "pick" | "upload">("");
     const [note, setNote] = React.useState("");
@@ -226,7 +226,7 @@ export function createContentTab(deps: ContentTabDeps) {
       setNote(`Uploading ${name}… Large videos take a while; keep Buzz open.`);
       try {
         const link = await call((token, api) => uploadLink(api, token, pubkey, objectKey(pubkey, "raw", name)));
-        await uploadFile(host, link.url, file);
+        await uploadFile(host, link.url, file, mediaOrigin());
         setNote(`Uploaded ${name}.`);
         setPath("");
         await list();

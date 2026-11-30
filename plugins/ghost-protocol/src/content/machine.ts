@@ -18,11 +18,15 @@ export type MachineDeps = Readonly<{
   override?(): string | null;
 }>;
 
+const stageOf = (deps: MachineDeps, community: string) => stageFor(community, (deps.override ?? readOverride)());
+
 /** The session deps for a community: its stage's order service, this owner. */
 export function sessionDeps(deps: MachineDeps, community: string, signal?: AbortSignal, owner = deps.owner()): SessionDeps {
-  const stage = stageFor(community, (deps.override ?? readOverride)());
-  return { host: deps.host, api: createApi(deps.host, STAGES[stage].api), store: deps.store, community, owner, now: deps.now, ...(signal ? { signal } : {}) };
+  return { host: deps.host, api: createApi(deps.host, STAGES[stageOf(deps, community)].api), store: deps.store, community, owner, now: deps.now, ...(signal ? { signal } : {}) };
 }
+
+/** The origin of a community's stage's media bucket: the only origin an upload link may name. */
+export const mediaOrigin = (deps: MachineDeps, community: string): string => STAGES[stageOf(deps, community)].media;
 
 /** `POST /v1/machines` for the paid order the form found: resolves with the agent's public key. */
 export async function provisionContent(deps: MachineDeps, input: Readonly<{ community: string; orderId: string; signal: AbortSignal }>): Promise<Machine> {

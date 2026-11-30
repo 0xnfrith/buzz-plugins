@@ -144,8 +144,18 @@ const lastLine = (text: string) =>
     .filter((line) => line !== "")
     .pop() ?? "";
 
-/** Puts the file at `path` to the presigned `url` with curl. Resolves when it is there; rejects with one line otherwise. */
-export async function uploadFile(host: Host, url: string, path: string, signal?: AbortSignal): Promise<void> {
+/**
+ * Puts the file at `path` to the presigned `url` with curl. Resolves when it is there; rejects with one line otherwise. Curl is not held
+ * to the manifest's origins, so the link must be on `mediaOrigin` (the stage's bucket): any other link is refused before curl starts.
+ */
+export async function uploadFile(host: Host, url: string, path: string, mediaOrigin: string, signal?: AbortSignal): Promise<void> {
+  let origin = "";
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    // An address that does not parse is refused below.
+  }
+  if (origin !== mediaOrigin) throw new Error("The upload link is not on Megatech's media bucket, so the file was not sent. Try again.");
   const ended = await runProcess(host, MEDIA_PROCESS.upload, curlConfig(url, path), signal);
   if (!ended.started) throw new Error("Could not start curl, which uploads the file. It comes with macOS and Windows; check that it is on the PATH.");
   if (signal?.aborted) throw new Error("The upload was stopped.");

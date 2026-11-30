@@ -448,12 +448,12 @@ function readOverride() {
 /** The website's buy page for a code the plugin has proven: Megatech's sign-in and the payment are there. */
 var buyUrl = (stage, code) => `${STAGES[stage].site}/buy/content-machine/?code=${encodeURIComponent(code)}`;
 // src/content/machine.ts
+var stageOf$1 = (deps, community) => stageFor(community, (deps.override ?? readOverride)());
 /** The session deps for a community: its stage's order service, this owner. */
 function sessionDeps(deps, community, signal, owner = deps.owner()) {
-	const stage = stageFor(community, (deps.override ?? readOverride)());
 	return {
 		host: deps.host,
-		api: createApi(deps.host, STAGES[stage].api),
+		api: createApi(deps.host, STAGES[stageOf$1(deps, community)].api),
 		store: deps.store,
 		community,
 		owner,
@@ -461,6 +461,8 @@ function sessionDeps(deps, community, signal, owner = deps.owner()) {
 		...signal ? { signal } : {}
 	};
 }
+/** The origin of a community's stage's media bucket: the only origin an upload link may name. */
+var mediaOrigin = (deps, community) => STAGES[stageOf$1(deps, community)].media;
 /** `POST /v1/machines` for the paid order the form found: resolves with the agent's public key. */
 async function provisionContent(deps, input) {
 	const session = sessionDeps(deps, input.community, input.signal);
@@ -3325,8 +3327,16 @@ async function runProcess(host, id, stdin, signal) {
 	}
 }
 var lastLine = (text) => text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "").pop() ?? "";
-/** Puts the file at `path` to the presigned `url` with curl. Resolves when it is there; rejects with one line otherwise. */
-async function uploadFile(host, url, path, signal) {
+/**
+* Puts the file at `path` to the presigned `url` with curl. Resolves when it is there; rejects with one line otherwise. Curl is not held
+* to the manifest's origins, so the link must be on `mediaOrigin` (the stage's bucket): any other link is refused before curl starts.
+*/
+async function uploadFile(host, url, path, mediaOrigin, signal) {
+	let origin = "";
+	try {
+		origin = new URL(url).origin;
+	} catch {}
+	if (origin !== mediaOrigin) throw new Error("The upload link is not on Megatech's media bucket, so the file was not sent. Try again.");
 	const ended = await runProcess(host, MEDIA_PROCESS.upload, curlConfig(url, path), signal);
 	if (!ended.started) throw new Error("Could not start curl, which uploads the file. It comes with macOS and Windows; check that it is on the PATH.");
 	if (signal?.aborted) throw new Error("The upload was stopped.");
@@ -3443,7 +3453,8 @@ function createContentTab(deps) {
 			started: machine?.state === "starting" || machine?.state === "running"
 		}), /* @__PURE__ */ React.createElement(Videos, {
 			call,
-			pubkey
+			pubkey,
+			mediaOrigin: () => mediaOrigin(machineDeps, community ?? "")
 		}));
 	};
 	function Socials({ call, pubkey, started }) {
@@ -3494,7 +3505,7 @@ function createContentTab(deps) {
 			role: "alert"
 		}, problem));
 	}
-	function Videos({ call, pubkey }) {
+	function Videos({ call, pubkey, mediaOrigin }) {
 		const [path, setPath] = React.useState("");
 		const [busy, setBusy] = React.useState("");
 		const [note, setNote] = React.useState("");
@@ -3544,7 +3555,7 @@ function createContentTab(deps) {
 			setNote(`Uploading ${name}… Large videos take a while; keep Buzz open.`);
 			try {
 				const link = await call((token, api) => uploadLink(api, token, pubkey, objectKey(pubkey, "raw", name)));
-				await uploadFile(host, link.url, file);
+				await uploadFile(host, link.url, file, mediaOrigin());
 				setNote(`Uploaded ${name}.`);
 				setPath("");
 				await list();

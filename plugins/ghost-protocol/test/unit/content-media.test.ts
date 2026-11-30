@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { curlConfig, MEDIA_PROCESS, objectKey, parseListing, pickVideo, readListing, safeName, sizeText, uploadFile } from "../../src/content/media";
+import { STAGES } from "../../src/content/stage";
 import { AGENT, contentHost, json } from "./support/content-host";
 import manifest from "../../manifest.json" with { type: "json" };
 
 // A content machine's videos: the object keys, the names a local file gets, the curl config on stdin, the processes, and the listing.
 
+const MEDIA = STAGES.production.media;
 const PUT = "https://d1b59827fd00f22e15134cd7528f2468.r2.cloudflarestorage.com/media-bucket/machines/b/raw/a.mp4?X-Amz-Credential=k%2F20261130%2Fauto%2Fs3%2Faws4_request&X-Amz-Signature=ab";
 
 describe("keys and names", () => {
@@ -34,8 +36,34 @@ describe("the upload", () => {
     const declared = manifest.host.processes.find((p) => p.id === MEDIA_PROCESS.upload);
     expect(declared).toEqual({ id: "upload", program: "curl", args: ["--fail", "--silent", "--show-error", "--globoff", "--proto", "=https", "--config", "-"] });
     const { host, spawned } = contentHost({}, { spawn: { upload: { code: 0 } } });
-    await uploadFile(host, PUT, "/Users/me/Movies/a.mp4");
+    await uploadFile(host, PUT, "/Users/me/Movies/a.mp4", MEDIA);
     expect(spawned).toEqual([{ id: "upload", args: [], program: "curl", declared: declared?.args, stdin: `url = "${PUT}"\nupload-file = "/Users/me/Movies/a.mp4"\n` }]);
+  });
+
+  it("sends a link on the stage's own bucket, and only that", async () => {
+    const link = `${STAGES.staging.media}/media-bucket/machines/b/raw/a.mp4?X-Amz-Signature=ab`;
+    const { host, spawned } = contentHost({}, { spawn: { upload: { code: 0 } } });
+    await uploadFile(host, link, "/tmp/a.mp4", STAGES.staging.media);
+    expect(spawned.map((s) => s.stdin)).toEqual([`url = "${link}"\nupload-file = "/tmp/a.mp4"\n`]);
+  });
+
+  it("refuses a link on any other origin before curl starts", async () => {
+    const bucket = new URL(MEDIA).host;
+    const others = [
+      "https://evil.example/media-bucket/machines/b/raw/a.mp4?X-Amz-Signature=ab",
+      `${STAGES.staging.media}/media-bucket/machines/b/raw/a.mp4`,
+      `https://${bucket}@evil.example/a.mp4`,
+      `https://${bucket}.evil.example/a.mp4`,
+      `https://${bucket}:8443/a.mp4`,
+      `http://${bucket}/a.mp4`,
+      "not a link",
+      "",
+    ];
+    for (const link of others) {
+      const { host, spawned } = contentHost({}, { spawn: { upload: { code: 0 } } });
+      await expect(uploadFile(host, link, "/tmp/a.mp4", MEDIA), link).rejects.toThrow("not on Megatech's media bucket");
+      expect(spawned, link).toEqual([]);
+    }
   });
 
   it("escapes a backslash and a quote in a config value, and refuses a line break or a link that is not https", () => {
@@ -45,7 +73,7 @@ describe("the upload", () => {
   });
 
   it("says what went wrong in words a person can act on", async () => {
-    const run = (script: { code: number | null; stderr?: string } | "missing") => uploadFile(contentHost({}, { spawn: { upload: script } }).host, PUT, "/tmp/a.mp4");
+    const run = (script: { code: number | null; stderr?: string } | "missing") => uploadFile(contentHost({}, { spawn: { upload: script } }).host, PUT, "/tmp/a.mp4", MEDIA);
     await expect(run({ code: 26, stderr: "curl: (26) Failed to open/read local data\n" })).rejects.toThrow("Could not read that file. Check the path. curl: (26) Failed to open/read local data");
     await expect(run({ code: 22, stderr: "curl: (22) The requested URL returned error: 403\n" })).rejects.toThrow("The bucket refused the upload. Try again: the link may have run out.");
     await expect(run({ code: 6 })).rejects.toThrow("The upload failed (curl 6).");
