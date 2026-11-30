@@ -261,7 +261,8 @@ describe("the plugin's AGENTS.md", () => {
       "the desktop route from a stranger's own install: no install through the Git importer in the desktop app (the plugin was already installed on that Mac);",
       "the address way of signing in to Claude;",
       "the desktop app on Windows and on Linux;",
-      "Docker Desktop (the engine Buzz's docs expect) and other Docker engines.",
+      "Docker Desktop (the engine Buzz's docs expect) and other Docker engines;",
+      "the content machine in the desktop app, a real purchase, and a machine made, started or removed (its sign-in and routes were run once against Megatech's staging order service, without Buzz; see the README).",
     ]) {
       expect(section(agents, "What has and has not been run")).toContain(`  - ${notRun}`);
     }
@@ -295,12 +296,12 @@ describe("the repository's README and AGENTS.md", () => {
 });
 
 describe("what the docs say of the Megatech Harness entry and the hand run", () => {
-  it("README: the browser suite row names the Megatech entry, the disabled choice and the content machine's held-back Create", () => {
+  it("README: the browser suite row names the Megatech entry, the disabled choice and the content machine's Create held back until paid", () => {
     const row = readme.split("\n").find((line) => line.startsWith("| Browser suite (`test/web`) |")) ?? "";
     for (const part of [
       "the type in the Harness list as Megatech (one entry, and none still named GHOST Protocol)",
       "**Personal agent, hosted** disabled with *coming soon* and no call",
-      "**Content machine, hosted** showing the megatech sign-in text, hiding the two questions and holding Create back",
+      "**Content machine, hosted** showing its buy step, hiding the two questions and holding Create back until its order is paid",
       "starting nothing from a press of Create, Enter in the name, the form submitted by the page, the button's own click method or a submit event",
     ]) {
       expect(row, part).toContain(part);

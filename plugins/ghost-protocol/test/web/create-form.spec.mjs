@@ -70,7 +70,7 @@ test("Personal agent, hosted is shown, disabled, and says coming soon; it makes 
   expect(await gp(page)).toEqual({ calls: [], kills: 0 });
 });
 
-test("each choice says where it runs, and Content machine, hosted says it needs a megatech sign-in, hides the personal agent's questions, and holds Create back", async ({ page, app }) => {
+test("each choice says where it runs, and Content machine, hosted shows its buy step, hides the personal agent's questions, and holds Create back until paid", async ({ page, app }) => {
   const fake = await arrange(page, app);
   const dialog = await openForm(page);
   const personal = form(page).getByRole("radio", { name: "Personal agent, this computer" });
@@ -90,9 +90,11 @@ test("each choice says where it runs, and Content machine, hosted says it needs 
   await content.check();
   await expect(content).toBeChecked();
   await expect(personal).not.toBeChecked();
-  const signIn = form(page).locator('[data-gp="content-machine"]');
-  await expect(signIn).toContainText("The content machine runs on a megatech machine. It needs a megatech sign-in, and sign-up is coming soon.");
-  await expect(signIn).toContainText("Nothing is made and nothing is charged.");
+  const buy = form(page).locator('[data-gp="content-machine"]');
+  await expect(buy).toContainText("Buy a content machine");
+  // Nothing is asked of Megatech until a button is pressed: the first step is a button, and the order field is empty.
+  await expect(buy.getByRole("button", { name: "Get a buy link" })).toBeVisible();
+  await expect(buy.getByLabel("Megatech order")).toHaveValue("");
   // The personal agent's two questions are not shown, and there are no steps to press Create for.
   await expect(form(page).getByText(QUESTION, { exact: true })).toHaveCount(0);
   await expect(form(page).getByLabel("Claude setup token")).toHaveCount(0);
@@ -104,7 +106,7 @@ test("each choice says where it runs, and Content machine, hosted says it needs 
   // Choosing back gives the personal agent's form again, still answered, and Create is open again.
   await personal.check();
   await expect(personal).toBeChecked();
-  await expect(signIn).toHaveCount(0);
+  await expect(buy).toHaveCount(0);
   await expect(form(page).getByText(QUESTION, { exact: true })).toBeVisible();
   await expect(form(page).getByRole("radio", { name: "Yes", exact: true })).toBeChecked();
   await expect(submit).toBeEnabled();
@@ -112,7 +114,7 @@ test("each choice says where it runs, and Content machine, hosted says it needs 
   expect(fake.calls()).toEqual([]);
 });
 
-test("a content machine makes nothing by any way Create can be reached: no call, no step, no intro, no agent", async ({ page, app }) => {
+test("a content machine whose order is not paid makes nothing by any way Create can be reached: no call, no step, no intro, no agent", async ({ page, app }) => {
   const fake = await arrange(page, app);
   const dialog = await openForm(page);
   await fill(dialog);

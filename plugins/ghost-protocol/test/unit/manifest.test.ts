@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { manifestProblems } from "../../../../.github/plugin-assets/check.mjs";
+import { MEDIA_PROCESS } from "../../src/content/media";
 import { COMMAND, PROCESS } from "../../src/docker";
 import { IMAGE } from "../../src/gp/constants";
 import { inject } from "../../src/index";
@@ -44,13 +45,15 @@ describe("manifest.json", () => {
       { id: "stop", program: "docker", args: ["stop"] },
       { id: "rm", program: "docker", args: ["rm", "-f"] },
       { id: "volume-rm", program: "docker", args: ["volume", "rm"] },
+      { id: "upload", program: "curl", args: ["--fail", "--silent", "--show-error", "--globoff", "--proto", "=https", "--config", "-"] },
+      { id: "pick-video", program: "osascript", args: ["-e", 'POSIX path of (choose file with prompt "Choose a video for your content machine" of type {"public.movie"})'] },
     ]);
     // The ids the code spawns are the ones declared, and the other way round.
-    expect(manifest.host.processes.map(({ id }) => id).sort()).toEqual(Object.values(PROCESS).sort());
+    expect(manifest.host.processes.map(({ id }) => id).sort()).toEqual([...Object.values(PROCESS), ...Object.values(MEDIA_PROCESS)].sort());
     expect(manifest.host.processes.map(({ id }) => id)).not.toContain(COMMAND.version);
     // The verbs that would give the plugin more than it needs are not among them: copying files, building, killing, creating or starting a
     // container by another way, or touching Docker's login, system, networks, images or compose.
-    const verbs = [...manifest.host.commands, ...manifest.host.processes].map(({ args }) => args[0]);
+    const verbs = [...manifest.host.commands, ...manifest.host.processes.filter(({ program }) => program === "docker")].map(({ args }) => args[0]);
     for (const verb of ["cp", "build", "kill", "create", "start", "push", "login", "system", "network", "compose", "image", "container"]) {
       expect(verbs, verb).not.toContain(verb);
     }
@@ -80,16 +83,31 @@ describe("manifest.json", () => {
     expect(pulled).toEqual(["pull", IMAGE]);
   });
 
-  it("is not a shell: nothing runs through `sh`, `bash`, `cmd` or an interpreter, and no argument is a script", () => {
+  it("is not a shell: nothing runs through `sh`, `bash`, `cmd` or an interpreter, and no argument is a script, but for the one fixed file chooser", () => {
     for (const process of [...manifest.host.commands, ...manifest.host.processes]) {
-      expect(process.program).toBe("docker");
+      expect(["docker", "curl", "osascript"]).toContain(process.program);
       expect(process.program).not.toMatch(/^(sh|bash|zsh|cmd|powershell|pwsh|python3?|node|env)$/);
       for (const argument of process.args ?? []) expect(argument).not.toMatch(/[;&|`$\n]|-c$/);
     }
+    // osascript runs one script, fixed here, that only shows macOS's file chooser for a movie and prints the path chosen. Nothing in it
+    // runs a shell, reads or writes a file, or talks to another app.
+    const chooser = manifest.host.processes.filter(({ program }) => program === "osascript");
+    expect(chooser.map(({ id }) => id)).toEqual(["pick-video"]);
+    expect(chooser[0]?.args?.[1]).not.toMatch(/do shell script|tell |read |write |open |run script|load script/i);
+    // curl takes the URL and the file only from its config on stdin; https alone; no globbing; failures as an exit code.
+    const curl = manifest.host.processes.filter(({ program }) => program === "curl");
+    expect(curl.map(({ id }) => id)).toEqual(["upload"]);
+    expect(curl[0]?.args).toEqual(expect.arrayContaining(["--proto", "=https", "--globoff", "--fail", "--config", "-"]));
   });
 
-  it("asks Buzz for the one command and the processes and nothing else: no network origins, files, bundled program or other grants", () => {
-    expect(Object.keys(manifest.host)).toEqual(["commands", "processes"]);
+  it("asks Buzz for the one command, the processes and the content machine's four origins, and nothing else: no files, bundled program or other grants", () => {
+    expect(Object.keys(manifest.host)).toEqual(["commands", "processes", "networkOrigins"]);
+    expect(manifest.host.networkOrigins).toEqual([
+      "https://content-api.megatech.systems",
+      "https://content-api.megatech-staging.systems",
+      "https://d1b59827fd00f22e15134cd7528f2468.r2.cloudflarestorage.com",
+      "https://6b04048c38c73e01c0a910397df2f45e.r2.cloudflarestorage.com",
+    ]);
     for (const process of manifest.host.processes) expect(Object.keys(process).sort()).toEqual(["args", "id", "program"]);
     expect(Object.keys(manifest).sort()).toEqual(["apiVersion", "description", "discovery", "host", "id", "name"]);
   });

@@ -35,15 +35,24 @@ describe("apply", () => {
     expect(Object.keys(ctx.agents.register.mock.calls[0]?.[0].remote).sort()).toEqual(["activate", "profile", "provision", "remove"]);
   });
 
-  it("adds a tab for the agents of its own type, and for no other agent's", () => {
+  it("adds a tab for the agents of its own type, and for no other agent's: GHOST Protocol's for a personal agent, Content machine's for a content machine", () => {
     const { ctx } = setup();
-    expect(ctx.agents.registerTab).toHaveBeenCalledTimes(1);
+    expect(ctx.agents.registerTab).toHaveBeenCalledTimes(2);
     const tab = ctx.agents.registerTab.mock.calls[0]?.[0];
+    const content = ctx.agents.registerTab.mock.calls[1]?.[0];
     expect(tab).toMatchObject({ id: "ghost-protocol", title: "GHOST Protocol" });
+    expect(content).toMatchObject({ id: "content-machine", title: "Content machine" });
     // Buzz keys a type `<plugin id>/<type id>`, and the plugin id is the manifest's.
-    expect(tab.when({ pubkey: "a".repeat(64), name: "Maple", type: `${manifest.id}/ghost-protocol` })).toBe(true);
-    expect(tab.when({ pubkey: "a".repeat(64), name: "Maple", type: "buzz.claude-code/claude-code" })).toBe(false);
-    expect(tab.when({ pubkey: "a".repeat(64), name: "Maple", type: "someone.else/ghost-protocol" })).toBe(false);
+    const ours = { pubkey: "a".repeat(64), name: "Maple", type: `${manifest.id}/ghost-protocol` };
+    expect(tab.when(ours)).toBe(true);
+    expect(tab.when({ ...ours, config: { place: "local", selfUpdate: true, claudeWay: "token" } })).toBe(true);
+    expect(tab.when({ ...ours, config: { machine: "content" } })).toBe(false);
+    expect(content.when({ ...ours, config: { machine: "content" } })).toBe(true);
+    expect(content.when(ours)).toBe(false);
+    for (const type of ["buzz.claude-code/claude-code", "someone.else/ghost-protocol"]) {
+      expect(tab.when({ ...ours, type }), type).toBe(false);
+      expect(content.when({ ...ours, type, config: { machine: "content" } }), type).toBe(false);
+    }
     expect(ctx.pages.register.mock.calls[0]?.[0]).toMatchObject({ id: "ghost-protocol", title: "GHOST Protocol", primary: true, layout: "workspace" });
   });
 

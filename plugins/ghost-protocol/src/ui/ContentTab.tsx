@@ -1,0 +1,331 @@
+// The tab a content machine has in its agent panel: the machine's state from Megatech's order service, the Claude sign-in (the agent asks
+// for it in a direct message), its social accounts (each connected on Zernio's page, which the order service gives an address for) and its
+// videos (footage uploaded into the machine's `raw/` folder, reels read from `edited/`). Every call uses the owner's session with the
+// order service, made again without asking when it has ended (src/content/session.ts).
+import type { Relay, TabAgent } from "../agents.d";
+import type { Host } from "../buzz";
+import { getMachine, mediaLink, PLATFORMS, socialsLink, uploadLink, type Machine, type Platform } from "../content/api";
+import { mediaOrigin, NOT_STARTED_AGAIN, sessionDeps, type MachineDeps } from "../content/machine";
+import { objectKey, pickVideo, readListing, safeName, sizeText, uploadFile, type Folder, type MediaFile } from "../content/media";
+import { withSession } from "../content/session";
+import { communityOf } from "../content/stage";
+import type { ContentStore } from "../content/store";
+import { React } from "../react";
+import { CLAUDE_NOTE } from "./ContentForm";
+
+export type ContentTabDeps = Readonly<{ host: Host; relay: Relay; store: ContentStore; now?: () => number }>;
+
+const PLATFORM_NAMES: Readonly<Record<Platform, string>> = {
+  instagram: "Instagram",
+  tiktok: "TikTok",
+  youtube: "YouTube",
+  facebook: "Facebook",
+  linkedin: "LinkedIn",
+  threads: "Threads",
+  x: "X",
+  pinterest: "Pinterest",
+  bluesky: "Bluesky",
+};
+
+/** What a machine's state means to its owner. */
+export function stateText(machine: Machine): string {
+  switch (machine.state) {
+    case "created":
+      return "Made, not started yet. Finish its setup in Buzz to start it.";
+    case "starting":
+      return "Starting. The machine boots and connects; this takes a few minutes.";
+    case "running":
+      return "Running.";
+    case "removed":
+      return "Removed.";
+    case "failed":
+      return NOT_STARTED_AGAIN;
+  }
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const when = (ms: number | null) => (ms === null || ms <= 0 ? "" : new Date(ms).toLocaleString());
+
+/** How often the tab looks at the machine again while it is open. */
+const LOOK_MS = 20_000;
+
+export function createContentTab(deps: ContentTabDeps) {
+  const { host, relay, store } = deps;
+  const now = deps.now ?? (() => Date.now());
+
+  return function ContentMachineTab({ agent }: { agent: TabAgent }) {
+    const snapshot = relay.snapshot();
+    const viewer = snapshot.status === "ready" ? snapshot.session?.viewer : undefined;
+    const community = agent.relay ?? store.machine(agent.pubkey)?.community ?? (snapshot.origin === undefined ? undefined : communityOf(snapshot.origin));
+    const pubkey = agent.pubkey;
+    const ownerOk = viewer !== undefined && (agent.owner === undefined || agent.owner === viewer);
+
+    const [machine, setMachine] = React.useState<Machine | undefined>(undefined);
+    const [problem, setProblem] = React.useState("");
+    const [look, setLook] = React.useState(0);
+
+    const machineDeps: MachineDeps = { host, store, owner: () => viewer ?? "", now };
+    const session = () => sessionDeps(machineDeps, community ?? "", undefined, viewer ?? "");
+    const call = <T,>(run: (token: string, api: ReturnType<typeof session>["api"]) => Promise<T>) => {
+      const deps = session();
+      return withSession(deps, (token) => run(token, deps.api));
+    };
+
+    React.useEffect(() => {
+      if (!ownerOk || community === undefined) return;
+      let gone = false;
+      const read = () =>
+        call((token, api) => getMachine(api, token, pubkey))
+          .then((next) => {
+            if (gone) return;
+            setMachine(next);
+            setProblem("");
+          })
+          .catch((error: unknown) => !gone && setProblem(messageOf(error)));
+      void read();
+      const timer = setInterval(() => void read(), LOOK_MS);
+      return () => {
+        gone = true;
+        clearInterval(timer);
+      };
+    }, [ownerOk, community, pubkey, look]);
+
+    if (!ownerOk || community === undefined) {
+      return (
+        <p className="gp-create gp-hint" role="status" data-gp="content-tab-signed-out">
+          Sign in to this agent&rsquo;s community as its owner to see its content machine.
+        </p>
+      );
+    }
+
+    return (
+      <div className="gp-root gp-in-tab" data-gp="content-tab">
+        <section className="gp-create" aria-label="Machine">
+          <h3 className="gp-section-title">Machine</h3>
+          <p className="gp-hint" role="status" data-gp="machine-state">
+            {machine === undefined ? (problem === "" ? "Asking Megatech…" : "") : stateText(machine)}
+          </p>
+          {machine?.lastSeenAt ? <p className="gp-hint">Last heard from {when(machine.lastSeenAt)}{machine.lastStatus ? ` (${machine.lastStatus})` : ""}.</p> : null}
+          {problem !== "" && (
+            <p className="gp-hint gp-problem" role="alert">
+              {problem}
+            </p>
+          )}
+          <div className="gp-row">
+            <button type="button" className="gp-button" onClick={() => setLook((n) => n + 1)}>
+              Look again
+            </button>
+          </div>
+          <p className="gp-hint">Deleting this agent in Buzz stops and removes the machine, but does not end the subscription: ask Megatech to end it.</p>
+        </section>
+
+        <section className="gp-create" aria-label="Claude">
+          <h3 className="gp-section-title">Claude</h3>
+          <p className="gp-hint">{CLAUDE_NOTE}</p>
+        </section>
+
+        <Socials call={call} pubkey={pubkey} started={machine?.state === "starting" || machine?.state === "running"} />
+        <Videos call={call} pubkey={pubkey} mediaOrigin={() => mediaOrigin(machineDeps, community ?? "")} />
+      </div>
+    );
+  };
+
+  type Call = <T>(run: (token: string, api: Parameters<typeof getMachine>[0]) => Promise<T>) => Promise<T>;
+
+  function Socials({ call, pubkey, started }: { call: Call; pubkey: string; started: boolean }) {
+    const [platform, setPlatform] = React.useState<Platform>("instagram");
+    const [link, setLink] = React.useState<{ platform: Platform; url: string } | undefined>(undefined);
+    const [busy, setBusy] = React.useState(false);
+    const [problem, setProblem] = React.useState("");
+    const get = async () => {
+      setBusy(true);
+      setProblem("");
+      setLink(undefined);
+      try {
+        setLink({ platform, url: await call((token, api) => socialsLink(api, token, pubkey, platform)) });
+      } catch (error) {
+        setProblem(messageOf(error));
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <section className="gp-create" aria-label="Social accounts" data-gp="socials">
+        <h3 className="gp-section-title">Social accounts</h3>
+        <p className="gp-hint">Connect the accounts the machine posts to. Each opens the platform&rsquo;s own sign-in in your browser.{started ? "" : " The machine must be started first."}</p>
+        <div className="gp-row">
+          <select className="gp-input gp-select" aria-label="Platform" value={platform} disabled={busy} onChange={(event) => setPlatform(event.target.value as Platform)}>
+            {PLATFORMS.map((p) => (
+              <option key={p} value={p}>
+                {PLATFORM_NAMES[p]}
+              </option>
+            ))}
+          </select>
+          <button type="button" className="gp-button" disabled={busy} onClick={() => void get()}>
+            {busy ? "Asking…" : "Get the connect link"}
+          </button>
+        </div>
+        {link !== undefined && (
+          <p className="gp-hint">
+            <a className="gp-button" href={link.url} target="_blank" rel="noopener noreferrer">
+              Connect {PLATFORM_NAMES[link.platform]}
+            </a>
+          </p>
+        )}
+        {problem !== "" && (
+          <p className="gp-hint gp-problem" role="alert">
+            {problem}
+          </p>
+        )}
+      </section>
+    );
+  }
+
+  function Videos({ call, pubkey, mediaOrigin }: { call: Call; pubkey: string; mediaOrigin: () => string }) {
+    const [path, setPath] = React.useState("");
+    const [busy, setBusy] = React.useState<"" | "pick" | "upload">("");
+    const [note, setNote] = React.useState("");
+    const [problem, setProblem] = React.useState("");
+    const [lists, setLists] = React.useState<Readonly<Record<Folder, MediaFile[] | undefined>>>({ raw: undefined, edited: undefined });
+    const [links, setLinks] = React.useState<Readonly<Record<string, string>>>({});
+
+    const list = async () => {
+      setProblem("");
+      try {
+        const next: Record<Folder, MediaFile[]> = { raw: [], edited: [] };
+        for (const folder of ["raw", "edited"] as const) {
+          const prefix = objectKey(pubkey, folder);
+          const link = await call((token, api) => mediaLink(api, token, pubkey, "list", prefix));
+          next[folder] = await readListing(host, link.url, prefix);
+        }
+        setLists(next);
+      } catch (error) {
+        setProblem(messageOf(error));
+      }
+    };
+    const pick = async () => {
+      setBusy("pick");
+      setProblem("");
+      try {
+        const chosen = await pickVideo(host);
+        if (chosen !== undefined) setPath(chosen);
+        else setNote("No file chosen. On a Mac the chooser opens here; elsewhere, paste the file's full path.");
+      } finally {
+        setBusy("");
+      }
+    };
+    const upload = async () => {
+      const file = path.trim();
+      const name = safeName(file);
+      if (file === "" || name === undefined) {
+        setProblem("Give the full path of a video file.");
+        return;
+      }
+      setBusy("upload");
+      setProblem("");
+      setNote(`Uploading ${name}… Large videos take a while; keep Buzz open.`);
+      try {
+        const link = await call((token, api) => uploadLink(api, token, pubkey, objectKey(pubkey, "raw", name)));
+        await uploadFile(host, link.url, file, mediaOrigin());
+        setNote(`Uploaded ${name}.`);
+        setPath("");
+        await list();
+      } catch (error) {
+        setNote("");
+        setProblem(messageOf(error));
+      } finally {
+        setBusy("");
+      }
+    };
+    const open = async (file: MediaFile) => {
+      setProblem("");
+      try {
+        const link = await call((token, api) => mediaLink(api, token, pubkey, "get", file.key));
+        setLinks((all) => ({ ...all, [file.key]: link.url }));
+      } catch (error) {
+        setProblem(messageOf(error));
+      }
+    };
+
+    const rows = (folder: Folder, title: string, empty: string) => {
+      const files = lists[folder];
+      return (
+        <div className="gp-create-fields" data-gp={`files-${folder}`}>
+          <h4 className="gp-subtitle">{title}</h4>
+          {files === undefined ? null : files.length === 0 ? (
+            <p className="gp-hint">{empty}</p>
+          ) : (
+            <ul className="gp-files">
+              {files.map((file) => (
+                <li key={file.key} className="gp-file">
+                  <span className="gp-file-name">{file.name}</span>
+                  <span className="gp-hint">{sizeText(file.size)}</span>
+                  {links[file.key] !== undefined ? (
+                    <a className="gp-button" href={links[file.key]} target="_blank" rel="noopener noreferrer">
+                      Open
+                    </a>
+                  ) : (
+                    <button type="button" className="gp-button" onClick={() => void open(file)}>
+                      Get link
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      );
+    };
+
+    return (
+      <section className="gp-create" aria-label="Videos" data-gp="videos">
+        <h3 className="gp-section-title">Videos</h3>
+        <p className="gp-hint">Upload your footage; the machine cuts reels from it and puts them under Reels.</p>
+        <div className="gp-row">
+          <button type="button" className="gp-button" disabled={busy !== ""} onClick={() => void pick()}>
+            {busy === "pick" ? "Choosing…" : "Choose a video…"}
+          </button>
+        </div>
+        <div className="gp-row">
+          <input
+            className="gp-input gp-grow"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            aria-label="Video file path"
+            placeholder="/Users/you/Movies/clip.mp4"
+            value={path}
+            disabled={busy !== ""}
+            onChange={(event) => setPath(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void upload();
+              }
+            }}
+          />
+          <button type="button" className="gp-button" disabled={busy !== "" || path.trim() === ""} onClick={() => void upload()}>
+            {busy === "upload" ? "Uploading…" : "Upload"}
+          </button>
+        </div>
+        {note !== "" && (
+          <p className="gp-hint" role="status">
+            {note}
+          </p>
+        )}
+        {problem !== "" && (
+          <p className="gp-hint gp-problem" role="alert">
+            {problem}
+          </p>
+        )}
+        <div className="gp-row">
+          <button type="button" className="gp-button" disabled={busy === "upload"} onClick={() => void list()}>
+            {lists.raw === undefined ? "Show videos" : "Refresh videos"}
+          </button>
+        </div>
+        {rows("raw", "Your footage", "No footage yet.")}
+        {rows("edited", "Reels", "No reels yet.")}
+      </section>
+    );
+  }
+}

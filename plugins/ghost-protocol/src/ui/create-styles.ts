@@ -47,4 +47,13 @@ export const CREATE_CSS = /* css */ `
   background: transparent; color: var(--gp-ink); font: inherit; font-weight: 500; cursor: pointer; }
 .gp-create .gp-button:hover:not(:disabled) { background: var(--gp-hover); }
 .gp-create .gp-button:disabled { opacity: 0.5; cursor: default; }
+.gp-create a.gp-button { text-decoration: none; }
+.gp-grow { flex: 1 1 220px; }
+.gp-select { width: auto; flex: none; }
+.gp-problem { color: var(--text-danger, var(--gp-ink)); }
+.gp-section-title { margin: 0; font-size: 13px; font-weight: 600; }
+.gp-subtitle { margin: 6px 0 0; font-size: 12px; font-weight: 600; color: var(--gp-muted); }
+.gp-files { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.gp-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.gp-file-name { overflow-wrap: anywhere; min-width: 0; }
 `;

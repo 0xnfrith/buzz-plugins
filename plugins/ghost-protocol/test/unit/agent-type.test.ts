@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { agentType } from "../../src/agent-type";
+import { NOT_STARTED_AGAIN, START_RUNNING } from "../../src/content/machine";
+import { createContentStore, scopeOf } from "../../src/content/store";
 import { createBook } from "../../src/gp/book";
 import { CreateError } from "../../src/gp/flow";
 import { CLAUDE_LEADS } from "../../src/gp/constants";
 import { createProgress, createSecrets } from "../../src/gp/progress";
 import { authOf, hostFrom, OWNER, RELAY, SIGNAL, TOKEN } from "./support";
 import { createFakeDocker, type FakeDocker, type ScenarioInput } from "../fake-docker/index.mjs";
+import * as cm from "./support/content-host";
 
 // The registered type, driven the way Buzz drives it: `provision`, then `activate`, with the process the host would start made from the
 // fake docker.
@@ -24,8 +27,9 @@ function setup(scenario: ScenarioInput = "ok", options: { ready?: boolean; spawn
   const progress = createProgress();
   const secrets = createSecrets();
   const book = createBook(() => storage);
+  const content = createContentStore(() => storage);
   const relay = { snapshot: () => (options.ready === false ? { status: "connecting" } : { status: "ready", session: { viewer: OWNER } }) };
-  const type = agentType({ host: options.spawn === false ? {} : (host as never), relay, progress, secrets, book, CreateConfiguration: undefined, Create: undefined });
+  const type = agentType({ host: options.spawn === false ? {} : (host as never), relay, progress, secrets, book, content, CreateConfiguration: undefined, Create: undefined });
   return { fake, calls, progress, secrets, book, type, memory };
 }
 
@@ -42,6 +46,7 @@ describe("the type", () => {
     expect(type.defaults()).toEqual({ config: { place: "local", selfUpdate: null, claudeWay: CLAUDE_LEADS } });
     expect(type.defaults().config).not.toHaveProperty("machine");
     expect(type.summary?.({})).toBe("On this computer");
+    expect(type.summary?.({ config: { ...type.defaults().config, machine: "content" } })).toBe("Content machine, hosted by Megatech");
   });
 
   it("goes from the form's answers to a running agent, and back to nothing", async () => {
@@ -83,6 +88,7 @@ describe("the type", () => {
       progress: createProgress(),
       secrets: createSecrets(),
       book: createBook(() => undefined),
+      content: createContentStore(() => undefined),
       CreateConfiguration: undefined,
       Create: undefined,
     });
@@ -100,13 +106,11 @@ describe("the type", () => {
     expect(calls).toEqual([]);
   });
 
-  it("makes nothing for the content machine: provision and activate refuse it before any call, whatever else the config holds", async () => {
-    const { type, calls, fake, secrets, book } = setup();
-    secrets.setToken(TOKEN);
-    const soon = "The content machine runs on a megatech machine. It needs a megatech sign-in, and sign-up is coming soon.";
-    for (const machine of [{ ...config, machine: "content" }, { place: "hosted", machine: "content" }, { machine: "content" }]) {
-      await expect(type.remote.provision(provisionInput({ config: machine }))).rejects.toThrow(soon);
-      await expect(type.remote.activate(activateInput("a".repeat(64), { config: machine }))).rejects.toThrow(soon);
+  it("runs no docker for a content machine, and makes none before its order is paid: no order in the config, no call", async () => {
+    const { type, calls, fake, book } = setup();
+    for (const machine of [{ ...config, machine: "content" }, { place: "hosted", machine: "content" }, { machine: "content" }, { machine: "content", orderId: "not-an-id" }]) {
+      await expect(type.remote.provision(provisionInput({ config: machine }))).rejects.toThrow("Buy the content machine first: Create agent waits until the order is paid.");
+      await expect(type.remote.activate(activateInput("a".repeat(64), { config: machine }))).rejects.toThrow("Buy the content machine first");
     }
     await expect(type.remote.provision(provisionInput({ config: { ...config, machine: "other" } }))).rejects.toThrow("Choose which agent to make.");
     expect(calls).toEqual([]);
@@ -151,5 +155,139 @@ describe("the type", () => {
     expect(book.get("a".repeat(64))).toBeUndefined();
     book.set("a".repeat(64), "maple");
     expect(book.get("a".repeat(64))).toBe("maple");
+  });
+});
+
+// The content machine, driven the way Buzz drives it, against a host whose requests answer as the order service's contract says.
+describe("the type, for a content machine", () => {
+  const paid = { place: "local", selfUpdate: null, claudeWay: "token", machine: "content", orderId: cm.ORDER } as const;
+  const AUTH = ["auth", cm.OWNER, "", cm.SIG] as const;
+  const signIn = { "POST /v1/identity/challenge": cm.json(200, cm.challengeBody()), "POST /v1/identity/verify": cm.json(200, cm.sessionBody()) };
+
+  function contentSetup(routes: cm.Routes, viewer = cm.OWNER) {
+    const fake = cm.contentHost({ ...signIn, ...routes });
+    const { memory, storage } = cm.memoryStorage();
+    const content = createContentStore(storage);
+    const type = agentType({
+      host: fake.host,
+      relay: { snapshot: () => ({ status: "ready", session: { viewer } }) },
+      progress: createProgress(),
+      secrets: createSecrets(),
+      book: createBook(storage),
+      content,
+      CreateConfiguration: undefined,
+      Create: undefined,
+    });
+    return { ...fake, type, content, memory };
+  }
+  const input = (over: Record<string, unknown> = {}) => ({ name: "Reels", community: cm.COMMUNITY, config: paid, signal: SIGNAL, ...over });
+
+  it("provision claims the machine of the paid order for this community and returns its key; the purchase stays until activate", async () => {
+    const { type, sent, signed, content, spawned } = contentSetup({ "POST /v1/machines": cm.json(201, cm.machineBody()) });
+    content.setPurchase(scopeOf(cm.COMMUNITY, cm.OWNER), { orderId: cm.ORDER });
+    expect(await type.remote.provision(input())).toEqual({ pubkey: cm.AGENT });
+    expect(sent.map((s) => `${s.method} ${s.url}`)).toEqual([
+      `POST ${cm.API}/v1/identity/challenge`,
+      `POST ${cm.API}/v1/identity/verify`,
+      `POST ${cm.API}/v1/machines`,
+    ]);
+    expect(sent[2]?.body).toEqual({ orderId: cm.ORDER, relayUrl: cm.COMMUNITY });
+    expect(sent[2]?.headers.authorization).toBe(`Bearer ${cm.TOKEN}`);
+    // Buzz signed the code's digest for the session, and nothing else yet: the agent's own attestation is Buzz's, between the two steps.
+    expect(signed).toEqual(["3f6ef8b81165ce5f174cd8184ca774b4b091ba4f9ab2ff71026f2ee9761e296a"]);
+    expect(content.machine(cm.AGENT)).toEqual({ community: cm.COMMUNITY, orderId: cm.ORDER });
+    // Kept: if activate fails, Back still shows the paid order.
+    expect(content.purchase(scopeOf(cm.COMMUNITY, cm.OWNER))).toEqual({ orderId: cm.ORDER });
+    expect(spawned).toEqual([]);
+  });
+
+  it("activate spends the purchase of its own order once the machine starts, and leaves a newer purchase alone", async () => {
+    const scope = scopeOf(cm.COMMUNITY, cm.OWNER);
+    const failing = contentSetup({ [`POST /v1/machines/${cm.AGENT}/activate`]: cm.fail(502, "provisioner_unavailable") });
+    failing.content.setPurchase(scope, { orderId: cm.ORDER });
+    await expect(failing.type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL })).rejects.toThrow(NOT_STARTED_AGAIN);
+    expect(failing.content.purchase(scope)).toEqual({ orderId: cm.ORDER });
+
+    const { type, content } = contentSetup({ [`POST /v1/machines/${cm.AGENT}/activate`]: cm.json(200, cm.machineBody("starting")) });
+    content.setPurchase(scope, { orderId: cm.ORDER });
+    await type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL });
+    expect(content.purchase(scope)).toBeUndefined();
+
+    const newer = "99999999-2222-4333-8444-555555555555";
+    content.setPurchase(scope, { code: cm.CODE, codeExpiresAt: 1, orderId: newer });
+    await type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL });
+    expect(content.purchase(scope)).toEqual({ code: cm.CODE, codeExpiresAt: 1, orderId: newer });
+  });
+
+  it("provision and activate can be called again, as Buzz does after a failure: the same machine, and one session for both", async () => {
+    const { type, sent } = contentSetup({
+      "POST /v1/machines": [cm.json(201, cm.machineBody()), cm.json(200, cm.machineBody())],
+      [`POST /v1/machines/${cm.AGENT}/activate`]: cm.json(200, cm.machineBody("starting")),
+    });
+    expect((await type.remote.provision(input())).pubkey).toBe(cm.AGENT);
+    expect((await type.remote.provision(input())).pubkey).toBe(cm.AGENT);
+    await type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL });
+    await type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL });
+    expect(sent.filter((s) => s.path === "/v1/identity/verify")).toHaveLength(1);
+    const activations = sent.filter((s) => s.path.endsWith("/activate"));
+    expect(activations.map((s) => s.body)).toEqual([{ attestation: [...AUTH] }, { attestation: [...AUTH] }]);
+    expect(activations.every((s) => s.timeoutMs === 180_000)).toBe(true);
+  });
+
+  it("says plainly when the machine cannot be started again, and when a removal meets a start still running", async () => {
+    const { type, content } = contentSetup({
+      [`POST /v1/machines/${cm.AGENT}/activate`]: cm.fail(409, "conflict"),
+      [`DELETE /v1/machines/${cm.AGENT}`]: cm.fail(409, "conflict"),
+    });
+    await expect(type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL })).rejects.toThrow(NOT_STARTED_AGAIN);
+    content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
+    await expect(type.remote.remove({ pubkey: cm.AGENT, community: cm.COMMUNITY, signal: SIGNAL })).rejects.toThrow(START_RUNNING);
+    expect(content.machine(cm.AGENT)).toBeDefined();
+  });
+
+  it("passes on the order service's refusals of the order in its own words", async () => {
+    for (const [error, status, words] of [
+      ["not_paid", 409, "The order is not paid yet."],
+      ["order_closed", 409, "That order is closed (ended, expired or failed). Buy again."],
+      ["not_allowed", 403, "Your Megatech account is not on the list for content machines yet."],
+      ["not_found", 404, "Megatech has no such order or machine for your Buzz key."],
+    ] as const) {
+      const { type, content } = contentSetup({ "POST /v1/machines": cm.fail(status, error) });
+      await expect(type.remote.provision(input())).rejects.toThrow(words);
+      expect(content.machine(cm.AGENT)).toBeUndefined();
+    }
+  });
+
+  it("remove retires a content machine this computer knows, and forgets it; it touches no docker", async () => {
+    const { type, sent, content, spawned } = contentSetup({ [`DELETE /v1/machines/${cm.AGENT}`]: cm.json(200, { ok: true }) });
+    content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
+    await type.remote.remove({ pubkey: cm.AGENT, community: cm.COMMUNITY, signal: SIGNAL });
+    expect(sent.map((s) => `${s.method} ${s.path}`).pop()).toBe(`DELETE /v1/machines/${cm.AGENT}`);
+    expect(sent.at(-1)?.timeoutMs).toBe(180_000);
+    expect(content.machine(cm.AGENT)).toBeUndefined();
+    expect(spawned).toEqual([]);
+  });
+
+  it("calls the staging order service for a community under megatech-staging.systems", async () => {
+    const { type, sent } = contentSetup({ "POST /v1/machines": cm.json(201, cm.machineBody()) });
+    await type.remote.provision(input({ community: "wss://relay.megatech-staging.systems" }));
+    expect(sent.every((s) => s.url.startsWith("https://content-api.megatech-staging.systems/v1/"))).toBe(true);
+    expect(sent.at(-1)?.body).toEqual({ orderId: cm.ORDER, relayUrl: "wss://relay.megatech-staging.systems" });
+  });
+
+  it("needs the owner signed in, and Buzz's signature in that owner's name", async () => {
+    const notReady = cm.contentHost(signIn);
+    const type = agentType({
+      host: notReady.host,
+      relay: { snapshot: () => ({ status: "connecting" }) },
+      progress: createProgress(),
+      secrets: createSecrets(),
+      book: createBook(() => undefined),
+      content: createContentStore(() => undefined),
+      CreateConfiguration: undefined,
+      Create: undefined,
+    });
+    await expect(type.remote.provision(input())).rejects.toThrow(/Connect to your community and sign in/);
+    expect(notReady.sent).toEqual([]);
   });
 });

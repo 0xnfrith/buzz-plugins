@@ -1,14 +1,18 @@
 import type { Agents, Relay } from "./agents.d";
 import { agentType, TYPE_ID } from "./agent-type";
 import type { Context } from "./buzz";
+import { createContentStore } from "./content/store";
 import { createBook } from "./gp/book";
 import { createProgress, createSecrets } from "./gp/progress";
 import { provideReact } from "./react";
 import { createAgentTab } from "./ui/AgentTab";
+import { createContentForm } from "./ui/ContentForm";
+import { createContentTab } from "./ui/ContentTab";
 import { createParts } from "./ui/CreateForm";
 import { CREATE_CSS } from "./ui/create-styles";
 import { PAGE_ICON } from "./ui/icons";
 import { CSS } from "./ui/styles";
+import { isContent } from "./gp/config";
 import { createPage } from "./ui/Page";
 
 export const inject = ["react", "pages", "host", "agents", "relay"];
@@ -41,12 +45,23 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
   const progress = createProgress();
   const secrets = createSecrets();
   const book = createBook();
-  ctx.agents.register(agentType({ host: ctx.host, relay: ctx.relay, progress, secrets, book, ...createParts(progress, secrets) }));
-  // Its own tab in the panel of the agents of this type, and in no other agent's.
+  // The content machines' sessions with Megatech, purchases in progress and agents, in this computer's storage.
+  const content = createContentStore();
+  const ContentForm = createContentForm({ host: ctx.host, relay: ctx.relay, store: content });
+  ctx.agents.register(agentType({ host: ctx.host, relay: ctx.relay, progress, secrets, book, content, ...createParts(progress, secrets, ContentForm) }));
+  // Its own tabs in the panel of the agents of this type, and in no other agent's: GHOST Protocol's for a personal agent, and a content
+  // machine's for a content machine (its config says which).
+  const ours = (agent: { type: string }) => agent.type === `${PLUGIN_ID}/${TYPE_ID}`;
   ctx.agents.registerTab({
     id: "ghost-protocol",
     title: "GHOST Protocol",
     component: createAgentTab(ctx.host, book),
-    when: (agent) => agent.type === `${PLUGIN_ID}/${TYPE_ID}`,
+    when: (agent) => ours(agent) && !isContent(agent.config),
+  });
+  ctx.agents.registerTab({
+    id: "content-machine",
+    title: "Content machine",
+    component: createContentTab({ host: ctx.host, relay: ctx.relay, store: content }),
+    when: (agent) => ours(agent) && isContent(agent.config),
   });
 }
