@@ -198,7 +198,7 @@ The same steps, with the screens (the pictures are in the light theme; [how they
 
 ![The Choose a plugin window: the repository's plugins listed from Agent Skills Highlighter down, with GHOST Protocol picked](screenshots/choose-a-plugin.png)
 
-**5. Read the review, then press Install plugin.** Beside the **Computer access** row that every plugin gets, it must show one **Run docker**, eleven **Start docker**, one **Start curl**, one **Start osascript** and four HTTPS origins, eighteen rows in all, and nothing else (see [What it asks for](#what-it-asks-for)). The list scrolls: the picture is its top, and the rows below the fold are more **Start docker**, then the other two processes and the origins. Each row opens to show its program and arguments. **Enable plugin** is on, so the plugin is turned on as it is installed.
+**5. Read the review, then press Install plugin.** Beside the **Computer access** row that every plugin gets, it must show one **Run docker**, eleven **Start docker**, one **Start curl**, one **Start osascript** and four **Connect to** rows (the HTTPS origins), eighteen rows in all, and nothing else (see [What it asks for](#what-it-asks-for)). The list scrolls: the picture is its top, and the rows below the fold are more **Start docker**, then **Start curl**, **Start osascript** and the four **Connect to**. Each row opens to show its program and arguments. **Enable plugin** is on, so the plugin is turned on as it is installed.
 
 ![The top of the Review plugin access window for GHOST Protocol: a Computer access row, a Run docker row and the first Start docker rows, each one closed, with more below, Enable plugin switched on, and the Install plugin button](screenshots/review-access.png)
 
