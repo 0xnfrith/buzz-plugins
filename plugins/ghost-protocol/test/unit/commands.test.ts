@@ -38,7 +38,7 @@ describe("the docker calls about an agent, to the letter (GHOST Protocol's inter
       create.claudeToken("maple"), create.status("maple"), create.remove("maple"), create.removeData("maple"),
     ];
     const used = new Set<string>([...BUILDERS.map((build) => build("maple").process), ...created.map((call) => call.process)]);
-    expect([...used].sort()).toEqual(manifest.host.processes.map(({ id }) => id).sort());
+    expect([...used].sort()).toEqual(manifest.host.processes.filter(({ program }) => program === "docker").map(({ id }) => id).sort());
     expect([...used].sort()).toEqual(Object.values(PROCESS).sort());
   });
 
@@ -101,9 +101,9 @@ describe("where the source asks docker anything", () => {
     readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? files(new URL(`${entry.name}/`, dir)) : [new URL(entry.name, dir)]));
   const sources = files(src).filter((file) => /\.tsx?$/.test(file.pathname) && !file.pathname.endsWith(".d.ts"));
 
-  it("starts a process in one place only, src/docker.ts", () => {
+  it("starts a process in two places only: docker in src/docker.ts, and the content machine's curl and file chooser in src/content/media.ts", () => {
     const callers = sources.filter((file) => /\.spawn\b|\bspawn\(/.test(readFileSync(file, "utf8").replace(/\/\/.*$/gm, "")));
-    expect(callers.map((file) => file.pathname.split("/").at(-1))).toEqual(["docker.ts"]);
+    expect(callers.map((file) => file.pathname.split("/").slice(-2).join("/")).sort()).toEqual(["content/media.ts", "src/docker.ts"]);
   });
 
   it("runs a command in one place only, src/docker.ts, and only the version check", () => {

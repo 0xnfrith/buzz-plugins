@@ -49,8 +49,11 @@ export type AgentType<Config> = {
   remote: RemoteAgentType;
 };
 
-/** What a tab is given of an agent: its public key, its name and its type's key (`<plugin id>/<type id>`). */
-export type TabAgent = Readonly<{ pubkey: string; name: string; type: string }>;
+/**
+ * What a tab is given of an agent: its public key, its name and its type's key (`<plugin id>/<type id>`), and, in the Buzz versions this
+ * plugin is tested on, its type's config, its community (`relay`, `wss://`) and its owner's key.
+ */
+export type TabAgent = Readonly<{ pubkey: string; name: string; type: string; config?: unknown; relay?: string; owner?: string }>;
 
 /** A tab added to the settings of agents, after Activity and before History and Settings. */
 export type AgentTab = Readonly<{
@@ -66,8 +69,8 @@ export type Agents = {
   registerTab(tab: AgentTab): void;
 };
 
-/** `ctx.relay.snapshot()`: the session for the community the person is in, once it is ready. */
-export type RelaySnapshot = Readonly<{ status: string; session?: Readonly<{ viewer?: string }> }>;
+/** `ctx.relay.snapshot()`: the session for the community the person is in, once it is ready, and that community's origin. */
+export type RelaySnapshot = Readonly<{ status: string; origin?: string; session?: Readonly<{ viewer?: string }> }>;
 
 export type Relay = {
   snapshot(): RelaySnapshot;

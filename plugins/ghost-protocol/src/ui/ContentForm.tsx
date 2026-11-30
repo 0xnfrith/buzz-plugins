@@ -1,0 +1,227 @@
+// The content machine's part of the New agent form: buy it, then Create. "Get a buy link" proves the person's Buzz key to Megatech's order
+// service (a code, Buzz's signature over its digest, a session) and gives the website's buy page for that code, where the person signs in
+// to Megatech and pays. The order's id comes back only to that page, so the person pastes it (or the page's whole address) here; the form
+// then asks after the order until it is paid, puts the order in the config and lets Create go. Nothing is called until a button is pressed,
+// unless this computer already holds a purchase in progress for this community and owner.
+import type { Relay } from "../agents.d";
+import type { Host } from "../buzz";
+import type { Order } from "../content/api";
+import { sessionDeps, type MachineDeps } from "../content/machine";
+import { CLOSED_TEXT, parseOrderId, stageOf, waitForPaid } from "../content/order";
+import { signIn, withSession } from "../content/session";
+import { buyUrl, communityOf, readOverride, stageFor } from "../content/stage";
+import { scopeOf, type ContentStore } from "../content/store";
+import { sleep } from "../gp/host";
+import type { Config } from "../gp/config";
+import { React } from "../react";
+
+export type ContentFormProps = Readonly<{
+  config: Config;
+  onChange(config: Config): void;
+  disabled: boolean;
+  onReadyChange?: (ready: boolean) => void;
+}>;
+
+export type ContentFormDeps = Readonly<{ host: Host; relay: Relay; store: ContentStore; now?: () => number }>;
+
+/** What the person reads about Claude, here and in the agent's tab. */
+export const CLAUDE_NOTE =
+  "Once it runs, the agent sends you a direct message with a “Sign in to Claude” link. Open it, sign in with your Claude account, and paste the code it shows back into that message thread.";
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const timeOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+export function createContentForm(deps: ContentFormDeps) {
+  const { host, relay, store } = deps;
+  const now = deps.now ?? (() => Date.now());
+
+  return function ContentForm({ config, onChange, disabled, onReadyChange }: ContentFormProps) {
+    React.useSyncExternalStore(store.subscribe, store.version);
+    const snapshot = relay.snapshot();
+    const owner = snapshot.status === "ready" ? snapshot.session?.viewer : undefined;
+    const community = snapshot.origin === undefined ? undefined : communityOf(snapshot.origin);
+    const who = owner !== undefined && /^[0-9a-f]{64}$/.test(owner) && community !== undefined ? { owner, community } : undefined;
+    const signedIn = who !== undefined;
+    const scope = who === undefined ? "" : scopeOf(who.community, who.owner);
+    const purchase = who === undefined ? undefined : store.purchase(scope);
+    const stage = community === undefined ? "production" : stageFor(community, readOverride());
+
+    const [busy, setBusy] = React.useState(false);
+    const [problem, setProblem] = React.useState("");
+    const [pasted, setPasted] = React.useState("");
+    const [order, setOrder] = React.useState<Order | undefined>(undefined);
+    const [again, setAgain] = React.useState(0);
+    // The clock, so an expired link says so without a press.
+    const [, setTick] = React.useState(0);
+    React.useEffect(() => {
+      const timer = setInterval(() => setTick((n) => n + 1), 15_000);
+      return () => clearInterval(timer);
+    }, []);
+
+    const machineDeps: MachineDeps = { host, store, owner: () => owner ?? "", now };
+    const orderId = purchase?.orderId;
+    const paid = order !== undefined && order.id === orderId && stageOf(order.state) === "paid";
+    const ready = paid && config.orderId === orderId;
+    React.useEffect(() => {
+      onReadyChange?.(ready);
+    }, [ready, onReadyChange]);
+
+    // Asks after the pasted order until it is paid or over. Paid puts it in the config, which is what Create reads.
+    React.useEffect(() => {
+      if (who === undefined || orderId === undefined) return;
+      const abort = new AbortController();
+      const session = sessionDeps(machineDeps, who.community, abort.signal, who.owner);
+      setProblem("");
+      void waitForPaid({ session: (call) => withSession(session, call), api: session.api, sleep, signal: abort.signal, onOrder: (next) => !abort.signal.aborted && setOrder(next) }, orderId)
+        .then((last) => {
+          if (abort.signal.aborted || last === undefined) return;
+          if (stageOf(last.state) === "paid") onChange({ ...config, machine: "content", orderId: last.id });
+        })
+        .catch((error: unknown) => {
+          if (!abort.signal.aborted) setProblem(messageOf(error));
+        });
+      return () => abort.abort();
+    }, [signedIn, scope, orderId, again]);
+
+    if (who === undefined) {
+      return (
+        <fieldset className="gp-create-group" data-gp="content-machine">
+          <legend>Buy a content machine</legend>
+          <p className="gp-hint" role="status">
+            Connect to your community and sign in to Buzz first.
+          </p>
+        </fieldset>
+      );
+    }
+
+    const getLink = async () => {
+      setBusy(true);
+      setProblem("");
+      try {
+        const { challenge } = await signIn(sessionDeps(machineDeps, who.community, undefined, who.owner));
+        store.setPurchase(scope, { code: challenge.code, codeExpiresAt: challenge.expiresAt || now() + 5 * 60_000 });
+        setOrder(undefined);
+      } catch (error) {
+        setProblem(messageOf(error));
+      } finally {
+        setBusy(false);
+      }
+    };
+    const usePasted = () => {
+      const id = parseOrderId(pasted);
+      if (id === undefined) {
+        setProblem("That is not an order number. Paste the address of the Megatech page you came back to after paying, or the order number on it.");
+        return;
+      }
+      setPasted("");
+      setOrder(undefined);
+      store.setPurchase(scope, { ...(purchase ?? {}), orderId: id });
+      setAgain((n) => n + 1);
+    };
+    const startOver = () => {
+      store.clearPurchase(scope);
+      setOrder(undefined);
+      setProblem("");
+      const { orderId: _gone, ...rest } = config;
+      onChange({ ...rest, machine: "content" });
+    };
+
+    const code = purchase?.code;
+    const live = code !== undefined && (purchase?.codeExpiresAt ?? 0) > now();
+    const closed = order !== undefined && order.id === orderId && stageOf(order.state) === "closed";
+    const off = busy || disabled;
+
+    return (
+      <>
+        <fieldset className="gp-create-group" data-gp="content-machine">
+          <legend>Buy a content machine</legend>
+          {orderId === undefined || closed ? (
+            <>
+              <p className="gp-hint">
+                It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech&rsquo;s website; this form waits for the payment.
+              </p>
+              {live ? (
+                <div className="gp-create-fields" data-gp="buy-link">
+                  <div className="gp-row">
+                    <a className="gp-button" href={buyUrl(stage, code ?? "")} target="_blank" rel="noopener noreferrer">
+                      Open Megatech to buy
+                    </a>
+                    <button type="button" className="gp-button" disabled={off} onClick={() => void getLink()}>
+                      Get a new link
+                    </button>
+                  </div>
+                  <p className="gp-hint">This link works until {timeOf(purchase?.codeExpiresAt ?? 0)} (five minutes). If it runs out before you pay, get a new one.</p>
+                </div>
+              ) : (
+                <div className="gp-row">
+                  <button type="button" className="gp-button" disabled={off} onClick={() => void getLink()} data-gp="get-link">
+                    {busy ? "Getting a link…" : code === undefined ? "Get a buy link" : "Get a new buy link"}
+                  </button>
+                </div>
+              )}
+              <p className="gp-hint">
+                After paying, Megatech&rsquo;s page shows an address ending in <code>?order=…</code>. Copy that address, or the order number, and paste it here.
+              </p>
+              <div className="gp-row">
+                <input
+                  className="gp-input gp-grow"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label="Megatech order"
+                  placeholder="Order number or the page's address"
+                  value={pasted}
+                  disabled={off}
+                  onChange={(event) => setPasted(event.target.value)}
+                  onKeyDown={(event) => {
+                    // The form is inside Buzz's own form: Enter here must not submit it.
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      usePasted();
+                    }
+                  }}
+                />
+                <button type="button" className="gp-button" disabled={off || pasted.trim() === ""} onClick={usePasted}>
+                  Use this order
+                </button>
+              </div>
+              {closed && <p className="gp-hint" role="alert">{CLOSED_TEXT[order?.state ?? ""] ?? "That order is over. Buy again."}</p>}
+            </>
+          ) : (
+            <div className="gp-create-fields" data-gp="order">
+              <p className="gp-hint" role="status" data-gp="order-state">
+                {paid
+                  ? "Paid. Press Create agent: Megatech makes the machine and starts it."
+                  : order === undefined
+                    ? "Looking up the order…"
+                    : "Waiting for the payment to come through…"}
+              </p>
+              <p className="gp-hint">
+                Order <code>{orderId}</code>
+              </p>
+              <div className="gp-row">
+                {problem !== "" && (
+                  <button type="button" className="gp-button" disabled={off} onClick={() => setAgain((n) => n + 1)}>
+                    Check again
+                  </button>
+                )}
+                <button type="button" className="gp-button" disabled={off} onClick={startOver}>
+                  Use another order
+                </button>
+              </div>
+            </div>
+          )}
+          {problem !== "" && (
+            <p className="gp-hint gp-problem" role="alert" data-gp="content-problem">
+              {problem}
+            </p>
+          )}
+        </fieldset>
+        <fieldset className="gp-create-group">
+          <legend>Your Claude account</legend>
+          <p className="gp-hint">{CLAUDE_NOTE}</p>
+        </fieldset>
+      </>
+    );
+  };
+}

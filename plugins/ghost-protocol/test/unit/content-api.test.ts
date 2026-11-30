@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import { activateMachine, createApi, createMachine, getMachine, getOrder, mediaLink, PLATFORMS, removeMachine, SLOW_MS, socialsLink, uploadLink } from "../../src/content/api";
+import { AGENT, API, COMMUNITY, contentHost, json, machineBody, ORDER, OWNER, SIG, TOKEN } from "./support/content-host";
+
+// Each route the plugin calls, as the order service's contract has it: the method, the path, the bearer, the body and how long it waits,
+// and what of the answer is read.
+
+const LINK = "https://6b04048c38c73e01c0a910397df2f45e.r2.cloudflarestorage.com/s9-content-machine-media-staging/machines/x?X-Amz-Signature=1";
+
+describe("the routes", () => {
+  it("send what the contract asks, with the session as a bearer", async () => {
+    const { host, sent } = contentHost({
+      "GET /v1/orders/11111111-2222-4333-8444-555555555555": json(200, { ok: true, order: { id: ORDER, state: "paid", createdAt: 1, updatedAt: 2, paidAt: 3 } }),
+      "POST /v1/machines": json(201, machineBody()),
+      [`POST /v1/machines/${AGENT}/activate`]: json(200, machineBody("starting")),
+      [`GET /v1/machines/${AGENT}`]: json(200, machineBody("running", { lastStatus: "idle", lastSeenAt: 9 })),
+      [`DELETE /v1/machines/${AGENT}`]: json(200, { ok: true }),
+      [`POST /v1/machines/${AGENT}/socials`]: json(200, { ok: true, url: "https://connect.example/x" }),
+      [`POST /v1/machines/${AGENT}/uploads`]: json(200, { ok: true, link: { method: "PUT", url: LINK, expiresAt: 5 } }),
+      [`POST /v1/machines/${AGENT}/media`]: json(200, { ok: true, link: { method: "GET", url: LINK, expiresAt: 5 } }),
+    });
+    const api = createApi(host, API);
+    const auth = ["auth", OWNER, "", SIG] as const;
+
+    expect(await getOrder(api, TOKEN, ORDER)).toEqual({ id: ORDER, state: "paid", paidAt: 3 });
+    expect((await createMachine(api, TOKEN, ORDER, COMMUNITY)).agentPubkey).toBe(AGENT);
+    expect((await activateMachine(api, TOKEN, AGENT, auth)).state).toBe("starting");
+    expect(await getMachine(api, TOKEN, AGENT)).toMatchObject({ state: "running", lastStatus: "idle", lastSeenAt: 9, orderId: ORDER });
+    await removeMachine(api, TOKEN, AGENT);
+    expect(await socialsLink(api, TOKEN, AGENT, "tiktok")).toBe("https://connect.example/x");
+    expect(await uploadLink(api, TOKEN, AGENT, `machines/${AGENT}/raw/a.mp4`)).toEqual({ method: "PUT", url: LINK, expiresAt: 5 });
+    expect(await mediaLink(api, TOKEN, AGENT, "list", `machines/${AGENT}/raw/`)).toEqual({ method: "GET", url: LINK, expiresAt: 5 });
+
+    expect(sent.map((s) => [s.method, s.path, s.body, s.timeoutMs])).toEqual([
+      ["GET", `/v1/orders/${ORDER}`, undefined, 30_000],
+      ["POST", "/v1/machines", { orderId: ORDER, relayUrl: COMMUNITY }, SLOW_MS],
+      ["POST", `/v1/machines/${AGENT}/activate`, { attestation: ["auth", OWNER, "", SIG] }, SLOW_MS],
+      ["GET", `/v1/machines/${AGENT}`, undefined, 30_000],
+      ["DELETE", `/v1/machines/${AGENT}`, undefined, SLOW_MS],
+      ["POST", `/v1/machines/${AGENT}/socials`, { platform: "tiktok" }, 30_000],
+      ["POST", `/v1/machines/${AGENT}/uploads`, { key: `machines/${AGENT}/raw/a.mp4` }, 30_000],
+      ["POST", `/v1/machines/${AGENT}/media`, { op: "list", key: `machines/${AGENT}/raw/` }, 30_000],
+    ]);
+    expect(SLOW_MS).toBe(180_000);
+    for (const s of sent) {
+      expect(s.url.startsWith(`${API}/v1/`), s.path).toBe(true);
+      expect(s.headers.authorization, s.path).toBe(`Bearer ${TOKEN}`);
+      expect(s.headers["content-type"], s.path).toBe(s.body === undefined ? undefined : "application/json");
+    }
+  });
+
+  it("offers the contract's nine platforms, in its order", () => {
+    expect(PLATFORMS).toEqual(["instagram", "tiktok", "youtube", "facebook", "linkedin", "threads", "x", "pinterest", "bluesky"]);
+  });
+
+  it("does not take an answer without what it needs: a machine with no key, a state it does not know, a link of the other method or not https", async () => {
+    const { host } = contentHost({
+      "POST /v1/machines": json(201, { ok: true, machine: { state: "created" } }),
+      [`GET /v1/machines/${AGENT}`]: json(200, machineBody("sleeping")),
+      "GET /v1/orders/11111111-2222-4333-8444-555555555555": json(200, { ok: true, order: { id: ORDER, state: "refunded" } }),
+      [`POST /v1/machines/${AGENT}/uploads`]: json(200, { ok: true, link: { method: "GET", url: LINK, expiresAt: 5 } }),
+      [`POST /v1/machines/${AGENT}/media`]: json(200, { ok: true, link: { method: "GET", url: "http://plain.example/x", expiresAt: 5 } }),
+      [`POST /v1/machines/${AGENT}/socials`]: json(200, { ok: true, url: "javascript:alert(1)" }),
+    });
+    const api = createApi(host, API);
+    await expect(createMachine(api, TOKEN, ORDER, COMMUNITY)).rejects.toMatchObject({ code: "unexpected" });
+    await expect(getMachine(api, TOKEN, AGENT)).rejects.toMatchObject({ code: "unexpected" });
+    await expect(getOrder(api, TOKEN, ORDER)).rejects.toMatchObject({ code: "unexpected" });
+    await expect(uploadLink(api, TOKEN, AGENT, "k")).rejects.toMatchObject({ code: "unexpected" });
+    await expect(mediaLink(api, TOKEN, AGENT, "get", "k")).rejects.toMatchObject({ code: "unexpected" });
+    await expect(socialsLink(api, TOKEN, AGENT, "x")).rejects.toMatchObject({ code: "unexpected" });
+  });
+});

@@ -1,0 +1,124 @@
+// What the content machine keeps on this computer, in browser storage next to the personal agents' book (src/gp/book.ts): the session
+// with Megatech's order service (per community and owner; it lasts two hours and only reads and acts for that owner's key), the purchase
+// in progress (the code and the order id the person pasted), and which agents are content machines, with their community. None of it is
+// a key: the agent's secret key never leaves Megatech, and Buzz holds the owner's.
+import type { Session } from "./api";
+
+const KEY = "megatech.ghost-protocol.content";
+
+type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
+
+export type Purchase = Readonly<{
+  /** The code the buy link carries; the website spends it on the order. Good until `codeExpiresAt` (five minutes). */
+  code?: string;
+  codeExpiresAt?: number;
+  /** The order the person pasted back, once they have. */
+  orderId?: string;
+}>;
+
+export type MachineEntry = Readonly<{ community: string; orderId: string }>;
+
+type Data = {
+  sessions: Record<string, Session>;
+  purchases: Record<string, Purchase>;
+  machines: Record<string, MachineEntry>;
+};
+
+export type ContentStore = Readonly<{
+  session(scope: string): Session | undefined;
+  setSession(scope: string, session: Session): void;
+  clearSession(scope: string): void;
+  purchase(scope: string): Purchase | undefined;
+  setPurchase(scope: string, purchase: Purchase): void;
+  clearPurchase(scope: string): void;
+  machine(pubkey: string): MachineEntry | undefined;
+  setMachine(pubkey: string, entry: MachineEntry): void;
+  deleteMachine(pubkey: string): void;
+  /** Calls `listener` after every change made through this store. */
+  subscribe(listener: () => void): () => void;
+  /** A number that changes with every change, for `useSyncExternalStore`. */
+  version(): number;
+}>;
+
+/** The key a session and a purchase are kept under: one per community and owner. */
+export const scopeOf = (community: string, owner: string): string => `${community}|${owner}`;
+
+const HEX32 = /^[0-9a-f]{32}$/;
+const HEX64 = /^[0-9a-f]{64}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const record = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+
+/** Reads what is stored, dropping anything not of the right shape. */
+function parse(text: string | null): Data {
+  let raw: Record<string, unknown> = {};
+  try {
+    raw = record(JSON.parse(text ?? "{}"));
+  } catch {
+    raw = {};
+  }
+  const sessions: Record<string, Session> = {};
+  for (const [scope, value] of Object.entries(record(raw.sessions))) {
+    const v = record(value);
+    if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = { token: v.token, pubkey: v.pubkey, expiresAt: v.expiresAt };
+  }
+  const purchases: Record<string, Purchase> = {};
+  for (const [scope, value] of Object.entries(record(raw.purchases))) {
+    const v = record(value);
+    const code = typeof v.code === "string" && HEX32.test(v.code) && typeof v.codeExpiresAt === "number" ? { code: v.code, codeExpiresAt: v.codeExpiresAt } : {};
+    const order = typeof v.orderId === "string" && UUID.test(v.orderId) ? { orderId: v.orderId } : {};
+    if ("code" in code || "orderId" in order) purchases[scope] = { ...code, ...order };
+  }
+  const machines: Record<string, MachineEntry> = {};
+  for (const [pubkey, value] of Object.entries(record(raw.machines))) {
+    const v = record(value);
+    if (HEX64.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = { community: v.community, orderId: v.orderId };
+  }
+  return { sessions, purchases, machines };
+}
+
+export function createContentStore(storage: () => Storage | undefined = defaultStorage): ContentStore {
+  const listeners = new Set<() => void>();
+  let version = 0;
+  const read = (): Data => {
+    try {
+      return parse(storage()?.getItem(KEY) ?? null);
+    } catch {
+      return parse(null);
+    }
+  };
+  const write = (change: (data: Data) => void) => {
+    const data = read();
+    change(data);
+    try {
+      storage()?.setItem(KEY, JSON.stringify(data));
+    } catch {
+      // Storage is full or blocked: nothing is kept, and the next step asks again.
+    }
+    version += 1;
+    for (const listener of [...listeners]) listener();
+  };
+  return {
+    session: (scope) => read().sessions[scope],
+    setSession: (scope, session) => write((data) => void (data.sessions[scope] = session)),
+    clearSession: (scope) => write((data) => void delete data.sessions[scope]),
+    purchase: (scope) => read().purchases[scope],
+    setPurchase: (scope, purchase) => write((data) => void (data.purchases[scope] = purchase)),
+    clearPurchase: (scope) => write((data) => void delete data.purchases[scope]),
+    machine: (pubkey) => read().machines[pubkey],
+    setMachine: (pubkey, entry) => write((data) => void (data.machines[pubkey] = entry)),
+    deleteMachine: (pubkey) => write((data) => void delete data.machines[pubkey]),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    version: () => version,
+  };
+}
+
+function defaultStorage(): Storage | undefined {
+  try {
+    return typeof localStorage === "undefined" ? undefined : localStorage;
+  } catch {
+    return undefined;
+  }
+}

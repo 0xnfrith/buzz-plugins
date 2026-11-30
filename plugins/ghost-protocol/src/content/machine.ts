@@ -1,0 +1,68 @@
+// The content machine's half of the type's `remote` (src/agent-type.ts): Buzz calls `provision`, signs the owner's attestation over the key
+// it returns, then calls `activate`; it calls each again after a failure, and the order service answers a repeat with the same machine,
+// so each is safe to repeat. `remove` retires the machine. Megatech holds the agent's key: the plugin never sees it.
+import type { OwnerAuthorization } from "../buzz";
+import type { Host } from "../buzz";
+import { activateMachine, ContentError, createApi, createMachine, removeMachine, type Machine } from "./api";
+import { withSession, type SessionDeps } from "./session";
+import { readOverride, STAGES, stageFor } from "./stage";
+import { scopeOf, type ContentStore } from "./store";
+
+export type MachineDeps = Readonly<{
+  host: Host;
+  store: ContentStore;
+  /** The signed-in owner: the key the session proves, and the agent's owner. Throws when nobody is signed in. */
+  owner(): string;
+  now(): number;
+  /** The stage override a tester set (src/content/stage.ts). */
+  override?(): string | null;
+}>;
+
+/** The session deps for a community: its stage's order service, this owner. */
+export function sessionDeps(deps: MachineDeps, community: string, signal?: AbortSignal, owner = deps.owner()): SessionDeps {
+  const stage = stageFor(community, (deps.override ?? readOverride)());
+  return { host: deps.host, api: createApi(deps.host, STAGES[stage].api), store: deps.store, community, owner, now: deps.now, ...(signal ? { signal } : {}) };
+}
+
+/** `POST /v1/machines` for the paid order the form found: resolves with the agent's public key. */
+export async function provisionContent(deps: MachineDeps, input: Readonly<{ community: string; orderId: string; signal: AbortSignal }>): Promise<Machine> {
+  const session = sessionDeps(deps, input.community, input.signal);
+  const machine = await withSession(session, (token) => createMachine(session.api, token, input.orderId, input.community));
+  deps.store.setMachine(machine.agentPubkey, { community: input.community, orderId: machine.orderId || input.orderId });
+  // The purchase is spent: the next New agent dialog starts a new one, and does not offer this order (Buzz would refuse its machine's key).
+  deps.store.clearPurchase(scopeOf(input.community, session.owner));
+  return machine;
+}
+
+/** The words for a machine the service will not start again (it failed, or was removed). */
+export const NOT_STARTED_AGAIN = "Megatech could not start this machine, and it cannot be started again from here. Contact Megatech with the agent's public key; your order is kept.";
+
+/** `POST /v1/machines/{pubkey}/activate` with the owner's attestation Buzz signed. */
+export async function activateContent(deps: MachineDeps, input: Readonly<{ pubkey: string; community: string; auth: OwnerAuthorization; signal: AbortSignal }>): Promise<Machine> {
+  const session = sessionDeps(deps, input.community, input.signal);
+  try {
+    const machine = await withSession(session, (token) => activateMachine(session.api, token, input.pubkey, input.auth));
+    deps.store.setMachine(input.pubkey, { community: input.community, orderId: machine.orderId });
+    return machine;
+  } catch (error) {
+    if (error instanceof ContentError && error.code === "conflict") throw new ContentError("conflict", error.status, NOT_STARTED_AGAIN);
+    if (error instanceof ContentError && error.code === "provisioner_unavailable") throw new ContentError(error.code, error.status, `${error.message} ${NOT_STARTED_AGAIN}`);
+    throw error;
+  }
+}
+
+/** The words for a removal while a start still runs. */
+export const START_RUNNING = "The machine is still starting. Wait two minutes, then delete the agent again.";
+
+/** `DELETE /v1/machines/{pubkey}`. A machine that is not there counts as removed. The subscription is not ended by this. */
+export async function removeContent(deps: MachineDeps, input: Readonly<{ pubkey: string; community: string; signal: AbortSignal }>): Promise<void> {
+  const community = deps.store.machine(input.pubkey)?.community ?? input.community;
+  const session = sessionDeps(deps, community, input.signal);
+  try {
+    await withSession(session, (token) => removeMachine(session.api, token, input.pubkey));
+  } catch (error) {
+    if (error instanceof ContentError && error.code === "conflict") throw new ContentError("conflict", error.status, START_RUNNING);
+    throw error;
+  }
+  deps.store.deleteMachine(input.pubkey);
+}

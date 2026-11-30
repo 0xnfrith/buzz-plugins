@@ -1,8 +1,513 @@
+// src/content/api.ts
+/** The service's error codes, and what the person reads for each. */
+var MESSAGES = {
+	bad_request: "Megatech refused the request as malformed. Update this plugin, or try again.",
+	invalid_code: "That buy link has expired or was used. Get a new one.",
+	bad_attestation: "Megatech did not accept Buzz's signature for your key. Sign in to Buzz again and retry.",
+	conflict: "The machine is busy, failed or was removed. Wait a minute and try again; if it keeps saying so, contact Megatech.",
+	forbidden: "That file is not this machine's to reach.",
+	method_not_allowed: "Megatech does not take that request. Update this plugin.",
+	misconfigured: "Megatech's order service is misconfigured. Try again later.",
+	not_allowed: "Your Megatech account is not on the list for content machines yet.",
+	not_found: "Megatech has no such order or machine for your Buzz key.",
+	not_paid: "The order is not paid yet.",
+	order_closed: "That order is closed (ended, expired or failed). Buy again.",
+	payment_unavailable: "Megatech could not start the payment. Buy again.",
+	provisioner_unavailable: "Megatech could not start or stop the machine. Contact Megatech: the machine may need a hand.",
+	rate_limited: "Too many tries. Wait a minute and try again.",
+	too_large: "That request is too large.",
+	unauthorized: "Your Megatech session ended. Try again: the plugin signs in afresh.",
+	unavailable: "Megatech's order service is unavailable. Try again shortly.",
+	zernio_unavailable: "The social-account service did not answer. Try again."
+};
+var ContentError = class extends Error {
+	/** The service's code (`not_paid`…), or `network` (no answer) or `unexpected` (an answer the plugin cannot read). */
+	code;
+	/** The HTTP status, or 0 with no answer. */
+	status;
+	constructor(code, status, message) {
+		super(message);
+		this.name = "ContentError";
+		this.code = code;
+		this.status = status;
+	}
+};
+/** The ContentError for an answer that is not 2xx. */
+function errorOf(response) {
+	let code = "";
+	try {
+		const parsed = JSON.parse(response.body);
+		if (typeof parsed === "object" && parsed !== null && typeof parsed.error === "string") code = parsed.error;
+	} catch {}
+	if (code === "rate_limited") {
+		const after = Number(response.headers["retry-after"] ?? response.headers["Retry-After"]);
+		if (Number.isFinite(after) && after > 0) return new ContentError(code, response.status, `Too many tries. Wait ${Math.ceil(after)} seconds and try again.`);
+	}
+	const message = MESSAGES[code];
+	if (code !== "" && message !== void 0) return new ContentError(code, response.status, message);
+	return new ContentError("unexpected", response.status, `Megatech answered something this plugin does not read (HTTP ${response.status}). Try again, or update this plugin.`);
+}
+/** How long a call waits: the routes that start or retire a machine wait for the provisioner, which can take more than the default. */
+var SLOW_MS = 18e4;
+var QUICK_MS = 3e4;
+function createApi(host, base) {
+	return {
+		base,
+		async call({ method, path, token, body, timeoutMs = QUICK_MS }) {
+			if (typeof host.request !== "function") throw new ContentError("unsupported", 0, "This Buzz cannot reach Megatech. Use the Buzz desktop app.");
+			const headers = { accept: "application/json" };
+			if (token !== void 0) headers.authorization = `Bearer ${token}`;
+			if (body !== void 0) headers["content-type"] = "application/json";
+			const input = {
+				url: `${base}${path}`,
+				method,
+				headers,
+				timeoutMs,
+				...body === void 0 ? {} : { body: JSON.stringify(body) }
+			};
+			let response;
+			try {
+				response = await host.request(input);
+			} catch {
+				throw new ContentError("network", 0, `Could not reach Megatech (${new URL(base).host}). Check your connection and try again.`);
+			}
+			if (response.status < 200 || response.status > 299) throw errorOf(response);
+			try {
+				const parsed = JSON.parse(response.body);
+				if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) return parsed;
+			} catch {}
+			throw new ContentError("unexpected", response.status, `Megatech answered something this plugin does not read (HTTP ${response.status}). Try again, or update this plugin.`);
+		}
+	};
+}
+var HEX32$1 = /^[0-9a-f]{32}$/;
+var HEX64$2 = /^[0-9a-f]{64}$/;
+var unread = (what) => new ContentError("unexpected", 200, `Megatech's answer had no ${what}. Update this plugin, or try again.`);
+/** The platforms the service can connect, in its order. */
+var PLATFORMS = [
+	"instagram",
+	"tiktok",
+	"youtube",
+	"facebook",
+	"linkedin",
+	"threads",
+	"x",
+	"pinterest",
+	"bluesky"
+];
+var ORDER_STATES = [
+	"created",
+	"checkout",
+	"paid",
+	"claimed",
+	"ended",
+	"expired",
+	"failed"
+];
+var MACHINE_STATES = [
+	"created",
+	"starting",
+	"running",
+	"removed",
+	"failed"
+];
+/** `POST /v1/identity/challenge`: a code to prove the Buzz key over, good for five minutes. */
+async function challenge(api) {
+	const answer = await api.call({
+		method: "POST",
+		path: "/v1/identity/challenge",
+		body: {}
+	});
+	if (typeof answer.code !== "string" || !HEX32$1.test(answer.code)) throw unread("code");
+	return {
+		code: answer.code,
+		expiresAt: typeof answer.expiresAt === "number" ? answer.expiresAt : 0
+	};
+}
+/** `POST /v1/identity/verify`: the code and the owner's tag over its digest; a session of two hours. */
+async function verify(api, code, attestation) {
+	const answer = await api.call({
+		method: "POST",
+		path: "/v1/identity/verify",
+		body: {
+			code,
+			attestation: [...attestation]
+		}
+	});
+	if (typeof answer.sessionToken !== "string" || !HEX32$1.test(answer.sessionToken)) throw unread("session");
+	if (typeof answer.pubkey !== "string" || !HEX64$2.test(answer.pubkey)) throw unread("key");
+	return {
+		token: answer.sessionToken,
+		pubkey: answer.pubkey,
+		expiresAt: typeof answer.expiresAt === "number" ? answer.expiresAt : 0
+	};
+}
+/** `GET /v1/orders/{id}`: the order's state, for the key the session proved. */
+async function getOrder(api, token, id) {
+	const order = (await api.call({
+		method: "GET",
+		path: `/v1/orders/${encodeURIComponent(id)}`,
+		token
+	})).order;
+	if (typeof order !== "object" || order === null || typeof order.state !== "string" || !ORDER_STATES.includes(order.state)) throw unread("order");
+	return {
+		id: typeof order.id === "string" ? order.id : id,
+		state: order.state,
+		paidAt: typeof order.paidAt === "number" ? order.paidAt : null
+	};
+}
+function machineOf(answer) {
+	const machine = answer.machine;
+	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$2.test(machine.agentPubkey)) throw unread("machine");
+	if (typeof machine.state !== "string" || !MACHINE_STATES.includes(machine.state)) throw unread("machine state");
+	const num = (value) => typeof value === "number" ? value : null;
+	return {
+		agentPubkey: machine.agentPubkey,
+		orderId: typeof machine.orderId === "string" ? machine.orderId : "",
+		state: machine.state,
+		relayUrl: typeof machine.relayUrl === "string" ? machine.relayUrl : "",
+		createdAt: num(machine.createdAt) ?? 0,
+		updatedAt: num(machine.updatedAt) ?? 0,
+		lastStatus: typeof machine.lastStatus === "string" ? machine.lastStatus : null,
+		lastSeenAt: num(machine.lastSeenAt)
+	};
+}
+/** `POST /v1/machines`: the machine a paid order of this key bought. The same order again answers the same machine. */
+async function createMachine(api, token, orderId, relayUrl) {
+	return machineOf(await api.call({
+		method: "POST",
+		path: "/v1/machines",
+		token,
+		body: {
+			orderId,
+			relayUrl
+		},
+		timeoutMs: SLOW_MS
+	}));
+}
+/** `POST /v1/machines/{pubkey}/activate`: the owner's NIP-OA tag over the agent's key; starts the machine. A second call starts nothing. */
+async function activateMachine(api, token, pubkey, attestation) {
+	return machineOf(await api.call({
+		method: "POST",
+		path: `/v1/machines/${pubkey}/activate`,
+		token,
+		body: { attestation: [...attestation] },
+		timeoutMs: SLOW_MS
+	}));
+}
+/** `GET /v1/machines/{pubkey}`: the machine's state. */
+async function getMachine(api, token, pubkey) {
+	return machineOf(await api.call({
+		method: "GET",
+		path: `/v1/machines/${pubkey}`,
+		token
+	}));
+}
+/** `DELETE /v1/machines/{pubkey}`: retires it and ends the order. A machine already gone is a success. It does not end the subscription. */
+async function removeMachine(api, token, pubkey) {
+	await api.call({
+		method: "DELETE",
+		path: `/v1/machines/${pubkey}`,
+		token,
+		timeoutMs: SLOW_MS
+	});
+}
+/** `POST /v1/machines/{pubkey}/socials`: Zernio's address to connect one platform's account to the machine. */
+async function socialsLink(api, token, pubkey, platform) {
+	const answer = await api.call({
+		method: "POST",
+		path: `/v1/machines/${pubkey}/socials`,
+		token,
+		body: { platform }
+	});
+	if (typeof answer.url !== "string" || !/^https:\/\/[^ ]+$/.test(answer.url)) throw unread("address");
+	return answer.url;
+}
+function linkOf(answer, method) {
+	const link = answer.link;
+	if (typeof link !== "object" || link === null || link.method !== method || typeof link.url !== "string" || !link.url.startsWith("https://")) throw unread("link");
+	return {
+		method,
+		url: link.url,
+		expiresAt: typeof link.expiresAt === "number" ? link.expiresAt : 0
+	};
+}
+/** `POST /v1/machines/{pubkey}/uploads`: a PUT link for one object of the machine's `raw/` folder. */
+async function uploadLink(api, token, pubkey, key) {
+	return linkOf(await api.call({
+		method: "POST",
+		path: `/v1/machines/${pubkey}/uploads`,
+		token,
+		body: { key }
+	}), "PUT");
+}
+/** `POST /v1/machines/{pubkey}/media`: a GET link for one object (`get`) or for a folder's listing (`list`, the key ending at the folder). */
+async function mediaLink(api, token, pubkey, op, key) {
+	return linkOf(await api.call({
+		method: "POST",
+		path: `/v1/machines/${pubkey}/media`,
+		token,
+		body: {
+			op,
+			key
+		}
+	}), "GET");
+}
+// src/content/store.ts
+var KEY$1 = "megatech.ghost-protocol.content";
+/** The key a session and a purchase are kept under: one per community and owner. */
+var scopeOf = (community, owner) => `${community}|${owner}`;
+var HEX32 = /^[0-9a-f]{32}$/;
+var HEX64$1 = /^[0-9a-f]{64}$/;
+var UUID$1 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var record = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+/** Reads what is stored, dropping anything not of the right shape. */
+function parse(text) {
+	let raw = {};
+	try {
+		raw = record(JSON.parse(text ?? "{}"));
+	} catch {
+		raw = {};
+	}
+	const sessions = {};
+	for (const [scope, value] of Object.entries(record(raw.sessions))) {
+		const v = record(value);
+		if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64$1.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = {
+			token: v.token,
+			pubkey: v.pubkey,
+			expiresAt: v.expiresAt
+		};
+	}
+	const purchases = {};
+	for (const [scope, value] of Object.entries(record(raw.purchases))) {
+		const v = record(value);
+		const code = typeof v.code === "string" && HEX32.test(v.code) && typeof v.codeExpiresAt === "number" ? {
+			code: v.code,
+			codeExpiresAt: v.codeExpiresAt
+		} : {};
+		const order = typeof v.orderId === "string" && UUID$1.test(v.orderId) ? { orderId: v.orderId } : {};
+		if ("code" in code || "orderId" in order) purchases[scope] = {
+			...code,
+			...order
+		};
+	}
+	const machines = {};
+	for (const [pubkey, value] of Object.entries(record(raw.machines))) {
+		const v = record(value);
+		if (HEX64$1.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
+			community: v.community,
+			orderId: v.orderId
+		};
+	}
+	return {
+		sessions,
+		purchases,
+		machines
+	};
+}
+function createContentStore(storage = defaultStorage$1) {
+	const listeners = /* @__PURE__ */ new Set();
+	let version = 0;
+	const read = () => {
+		try {
+			return parse(storage()?.getItem(KEY$1) ?? null);
+		} catch {
+			return parse(null);
+		}
+	};
+	const write = (change) => {
+		const data = read();
+		change(data);
+		try {
+			storage()?.setItem(KEY$1, JSON.stringify(data));
+		} catch {}
+		version += 1;
+		for (const listener of [...listeners]) listener();
+	};
+	return {
+		session: (scope) => read().sessions[scope],
+		setSession: (scope, session) => write((data) => void (data.sessions[scope] = session)),
+		clearSession: (scope) => write((data) => void delete data.sessions[scope]),
+		purchase: (scope) => read().purchases[scope],
+		setPurchase: (scope, purchase) => write((data) => void (data.purchases[scope] = purchase)),
+		clearPurchase: (scope) => write((data) => void delete data.purchases[scope]),
+		machine: (pubkey) => read().machines[pubkey],
+		setMachine: (pubkey, entry) => write((data) => void (data.machines[pubkey] = entry)),
+		deleteMachine: (pubkey) => write((data) => void delete data.machines[pubkey]),
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+		version: () => version
+	};
+}
+function defaultStorage$1() {
+	try {
+		return typeof localStorage === "undefined" ? void 0 : localStorage;
+	} catch {
+		return;
+	}
+}
+// src/content/session.ts
+var DOMAIN = "megatech-content:v1:";
+/** N for a code: the lowercase hex sha256 of the domain and the code. */
+async function challengeDigest(code) {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(DOMAIN + code));
+	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+/** The owner's tag over a 64-hex value, from Buzz. Refuses a tag of anyone else, or with conditions. */
+async function ownerTag(host, owner, value, signal) {
+	if (typeof host.prepareRemoteAgentAuthorization !== "function") throw new ContentError("unsupported", 0, "This Buzz cannot sign for your key. Update Buzz.");
+	let tag;
+	try {
+		tag = await host.prepareRemoteAgentAuthorization(value, signal);
+	} catch (error) {
+		throw new ContentError("sign", 0, `Buzz did not sign for your key: ${error instanceof Error ? error.message : String(error)}`);
+	}
+	if (!Array.isArray(tag) || tag.length !== 4 || tag[0] !== "auth" || tag[2] !== "" || !/^[0-9a-f]{128}$/.test(tag[3] ?? "")) throw new ContentError("sign", 0, "Buzz's signature was not a usable owner attestation.");
+	if (tag[1] !== owner) throw new ContentError("sign", 0, "Buzz signed with another key than the one signed in here. Sign in again.");
+	return tag;
+}
+/** A minute of margin: a session that ends within it is made again rather than used. */
+var MARGIN_MS = 6e4;
+/** A new code, proven for the owner's key; the session it gives is kept. Answers the code, for a buy link. */
+async function signIn$1(deps) {
+	const { host, api, store, community, owner, signal } = deps;
+	const code = await challenge(api);
+	const tag = await ownerTag(host, owner, await challengeDigest(code.code), signal);
+	const session = await verify(api, code.code, tag);
+	if (session.pubkey !== owner) throw new ContentError("sign", 0, "Megatech proved another key than the one signed in here.");
+	store.setSession(scopeOf(community, owner), session);
+	return {
+		challenge: code,
+		session
+	};
+}
+/** The kept session while it lasts, or a new one. */
+async function currentSession(deps) {
+	const kept = deps.store.session(scopeOf(deps.community, deps.owner));
+	if (kept !== void 0 && kept.pubkey === deps.owner && kept.expiresAt - MARGIN_MS > deps.now()) return kept;
+	return (await signIn$1(deps)).session;
+}
+/** Runs `call` with a session; when the service says the session is not one (401), signs in again once and runs it again. */
+async function withSession(deps, call) {
+	const session = await currentSession(deps);
+	try {
+		return await call(session.token);
+	} catch (error) {
+		if (!(error instanceof ContentError) || error.status !== 401) throw error;
+		deps.store.clearSession(scopeOf(deps.community, deps.owner));
+		const fresh = (await signIn$1(deps)).session;
+		return call(fresh.token);
+	}
+}
+// src/content/stage.ts
+var STAGES = {
+	production: {
+		api: "https://content-api.megatech.systems",
+		site: "https://megatech.systems",
+		media: "https://d1b59827fd00f22e15134cd7528f2468.r2.cloudflarestorage.com"
+	},
+	staging: {
+		api: "https://content-api.megatech-staging.systems",
+		site: "https://megatech-staging.systems",
+		media: "https://6b04048c38c73e01c0a910397df2f45e.r2.cloudflarestorage.com"
+	}
+};
+/** The browser-storage key a tester sets to `staging` (or `production`) to choose the stage whatever the community. */
+var STAGE_OVERRIDE_KEY = "megatech.ghost-protocol.content-stage";
+var STAGING_ZONE = "megatech-staging.systems";
+/** A community's `wss://` address, as Buzz hands it to a type: an `https:` origin becomes `wss:`, the host is lower case, no trailing slash. */
+function communityOf(origin) {
+	const swapped = origin.trim().replace(/\/+$/, "").replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
+	try {
+		const url = new URL(swapped);
+		return `${url.protocol}//${url.host.toLowerCase()}${url.pathname === "/" ? "" : url.pathname.replace(/\/+$/, "")}`;
+	} catch {
+		return swapped;
+	}
+}
+function stageFor(community, override) {
+	if (override === "staging" || override === "production") return override;
+	let host = "";
+	try {
+		host = new URL(community).hostname.toLowerCase();
+	} catch {
+		return "production";
+	}
+	return host === STAGING_ZONE || host.endsWith(`.${STAGING_ZONE}`) ? "staging" : "production";
+}
+/** The override, read from this computer's browser storage, or null. */
+function readOverride() {
+	try {
+		return typeof localStorage === "undefined" ? null : localStorage.getItem(STAGE_OVERRIDE_KEY);
+	} catch {
+		return null;
+	}
+}
+/** The website's buy page for a code the plugin has proven: Megatech's sign-in and the payment are there. */
+var buyUrl = (stage, code) => `${STAGES[stage].site}/buy/content-machine/?code=${encodeURIComponent(code)}`;
+// src/content/machine.ts
+/** The session deps for a community: its stage's order service, this owner. */
+function sessionDeps(deps, community, signal, owner = deps.owner()) {
+	const stage = stageFor(community, (deps.override ?? readOverride)());
+	return {
+		host: deps.host,
+		api: createApi(deps.host, STAGES[stage].api),
+		store: deps.store,
+		community,
+		owner,
+		now: deps.now,
+		...signal ? { signal } : {}
+	};
+}
+/** `POST /v1/machines` for the paid order the form found: resolves with the agent's public key. */
+async function provisionContent(deps, input) {
+	const session = sessionDeps(deps, input.community, input.signal);
+	const machine = await withSession(session, (token) => createMachine(session.api, token, input.orderId, input.community));
+	deps.store.setMachine(machine.agentPubkey, {
+		community: input.community,
+		orderId: machine.orderId || input.orderId
+	});
+	deps.store.clearPurchase(scopeOf(input.community, session.owner));
+	return machine;
+}
+/** The words for a machine the service will not start again (it failed, or was removed). */
+var NOT_STARTED_AGAIN = "Megatech could not start this machine, and it cannot be started again from here. Contact Megatech with the agent's public key; your order is kept.";
+/** `POST /v1/machines/{pubkey}/activate` with the owner's attestation Buzz signed. */
+async function activateContent(deps, input) {
+	const session = sessionDeps(deps, input.community, input.signal);
+	try {
+		const machine = await withSession(session, (token) => activateMachine(session.api, token, input.pubkey, input.auth));
+		deps.store.setMachine(input.pubkey, {
+			community: input.community,
+			orderId: machine.orderId
+		});
+		return machine;
+	} catch (error) {
+		if (error instanceof ContentError && error.code === "conflict") throw new ContentError("conflict", error.status, NOT_STARTED_AGAIN);
+		if (error instanceof ContentError && error.code === "provisioner_unavailable") throw new ContentError(error.code, error.status, `${error.message} ${NOT_STARTED_AGAIN}`);
+		throw error;
+	}
+}
+/** The words for a removal while a start still runs. */
+var START_RUNNING = "The machine is still starting. Wait two minutes, then delete the agent again.";
+/** `DELETE /v1/machines/{pubkey}`. A machine that is not there counts as removed. The subscription is not ended by this. */
+async function removeContent(deps, input) {
+	const session = sessionDeps(deps, deps.store.machine(input.pubkey)?.community ?? input.community, input.signal);
+	try {
+		await withSession(session, (token) => removeMachine(session.api, token, input.pubkey));
+	} catch (error) {
+		if (error instanceof ContentError && error.code === "conflict") throw new ContentError("conflict", error.status, START_RUNNING);
+		throw error;
+	}
+	deps.store.deleteMachine(input.pubkey);
+}
 var manifest_default = {
 	id: "megatech.ghost-protocol",
 	name: "GHOST Protocol",
 	apiVersion: 1,
-	description: "Makes a GHOST Protocol agent in Docker on your computer from New agent, and shows how it is doing: its state, version and relay, with Update, Roll back, Restart and Stop. Needs Docker Desktop.",
+	description: "Makes a GHOST Protocol agent in Docker on your computer from New agent, and shows how it is doing: its state, version and relay, with Update, Roll back, Restart and Stop. Needs Docker Desktop. Also buys and sets up a content machine hosted by Megatech.",
 	discovery: {
 		"category": "agents",
 		"tags": [
@@ -102,7 +607,32 @@ var manifest_default = {
 				"id": "volume-rm",
 				"program": "docker",
 				"args": ["volume", "rm"]
+			},
+			{
+				"id": "upload",
+				"program": "curl",
+				"args": [
+					"--fail",
+					"--silent",
+					"--show-error",
+					"--globoff",
+					"--proto",
+					"=https",
+					"--config",
+					"-"
+				]
+			},
+			{
+				"id": "pick-video",
+				"program": "osascript",
+				"args": ["-e", "POSIX path of (choose file with prompt \"Choose a video for your content machine\" of type {\"public.movie\"})"]
 			}
+		],
+		"networkOrigins": [
+			"https://content-api.megatech.systems",
+			"https://content-api.megatech-staging.systems",
+			"https://d1b59827fd00f22e15134cd7528f2468.r2.cloudflarestorage.com",
+			"https://6b04048c38c73e01c0a910397df2f45e.r2.cloudflarestorage.com"
 		]
 	}
 };
@@ -372,11 +902,21 @@ var startingConfig = (leads = CLAUDE_LEADS) => ({
 	selfUpdate: null,
 	claudeWay: leads
 });
-/** What Create says of the content machine, and what its form says when it is chosen. */
-var CONTENT_MACHINE_SOON = "The content machine runs on a megatech machine. It needs a megatech sign-in, and sign-up is coming soon.";
+/** What Create says of a content machine whose order is not paid yet. */
+var CONTENT_NOT_PAID = "Buy the content machine first: Create agent waits until the order is paid.";
+/** Whether a saved config is a content machine's. */
+var isContent = (config) => typeof config === "object" && config !== null && config.machine === "content";
+/** A content machine's paid order, or why there is none. */
+function contentFrom(config) {
+	const value = typeof config === "object" && config !== null ? config : {};
+	if (value.machine !== "content") return { problem: "Choose which agent to make." };
+	if (typeof value.orderId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value.orderId)) return { problem: CONTENT_NOT_PAID };
+	return { orderId: value.orderId };
+}
+/** A personal agent's choices. A content machine is read by `contentFrom`, never here: this runs docker. */
 function chosenFrom(config) {
 	const value = typeof config === "object" && config !== null ? config : {};
-	if (value.machine !== void 0) return { problem: value.machine === "content" ? CONTENT_MACHINE_SOON : "Choose which agent to make." };
+	if (value.machine !== void 0) return { problem: value.machine === "content" ? "A content machine is not made on this computer." : "Choose which agent to make." };
 	if (value.place === "hosted") return { problem: "Hosted is coming soon." };
 	if (value.place !== "local") return { problem: "Choose where the agent runs." };
 	if (typeof value.selfUpdate !== "boolean") return { problem: "Answer the question about updating itself." };
@@ -691,7 +1231,7 @@ async function run(start, command, options) {
 	return running.done;
 }
 /** The last non-empty line docker or GP printed on stderr, trimmed to one short line for a message. */
-function lastLine(text, max = 160) {
+function lastLine$1(text, max = 160) {
 	const line = text.split(/\r?\n/).map((part) => part.trim()).filter((part) => part !== "").pop();
 	return line === void 0 ? "" : line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
@@ -864,7 +1404,7 @@ async function ensureRunning(d, step, container, create, what, signal) {
 	}
 	const exit = await docker(d, step, where === "missing" ? create : commands$1.restart(container), signal, { timeoutMs: LIMITS.start });
 	if (exit.code !== 0) {
-		const why = lastLine(exit.stderr);
+		const why = lastLine$1(exit.stderr);
 		stop(d, step, `Docker could not start ${what}${why === "" ? "." : `: ${why}`}`);
 	}
 	d.progress.set(step, "done");
@@ -887,7 +1427,7 @@ async function provision(d, input) {
 		onLine: (line) => d.progress.set("pull", "running", line.length > 120 ? `${line.slice(0, 119)}…` : line)
 	});
 	if (pulled.code !== 0) {
-		const why = lastLine(pulled.stderr);
+		const why = lastLine$1(pulled.stderr);
 		stop(d, "pull", `Docker could not download GHOST Protocol${why === "" ? "." : `: ${why}`}`);
 	}
 	d.progress.set("pull", "done");
@@ -897,7 +1437,7 @@ async function provision(d, input) {
 	checkInterface(d, "init", made);
 	const pubkey = made.gp.values.get("AGENT_PUBKEY");
 	if (made.code !== 0 || made.gp.error) {
-		const why = made.gp.error?.message || lastLine(made.stderr);
+		const why = made.gp.error?.message || lastLine$1(made.stderr);
 		stop(d, "init", `GHOST Protocol could not set up the agent${why === "" ? "." : `: ${why}`}`);
 	}
 	if (pubkey === void 0 || !HEX64.test(pubkey)) stop(d, "init", "GHOST Protocol did not return the agent's public key.");
@@ -989,7 +1529,7 @@ async function waitUntilRunning(d, slug, pubkey, signal, atNeedsClaude) {
 			if (status.state === "error") stop(d, "wait", `GHOST Protocol reports an error${status.error?.message ? `: ${status.error.message}` : "."}`);
 			last = status.relay === "unreachable" ? `GHOST Protocol could not reach your relay (${status.relayUrl}).` : `GHOST Protocol is still ${status.state.replace(/-/g, " ")}.`;
 			d.progress.set("wait", "running", status.state.replace(/-/g, " "));
-		} else last = lastLine(exit.stderr) || "GHOST Protocol did not answer.";
+		} else last = lastLine$1(exit.stderr) || "GHOST Protocol did not answer.";
 		if (d.now() >= deadline) stop(d, "wait", `${last} Press Create to try again.`);
 		await d.sleep(LIMITS.pollMs, signal);
 		if (signal.aborted) throw new CreateError("Stopped.");
@@ -1005,7 +1545,7 @@ async function remove(start, slug, signal) {
 		signal
 	});
 	if (gone.kind === "aborted") throw new CreateError("Stopped.");
-	if (gone.kind !== "exit" || gone.code !== 0) throw new CreateError(gone.kind === "cannot-start" ? WORDS.docker : `Docker could not remove the agent's container${gone.kind === "exit" && lastLine(gone.stderr) ? `: ${lastLine(gone.stderr)}` : "."}`);
+	if (gone.kind !== "exit" || gone.code !== 0) throw new CreateError(gone.kind === "cannot-start" ? WORDS.docker : `Docker could not remove the agent's container${gone.kind === "exit" && lastLine$1(gone.stderr) ? `: ${lastLine$1(gone.stderr)}` : "."}`);
 	const data = await run(start, commands$1.removeData(slug), {
 		timeoutMs: LIMITS.start,
 		signal
@@ -1013,7 +1553,7 @@ async function remove(start, slug, signal) {
 	if (data.kind === "aborted") throw new CreateError("Stopped.");
 	if (data.kind === "exit" && data.code === 0) return;
 	if (data.kind === "exit" && /no such volume/i.test(`${data.stderr}\n${data.stdout}`)) return;
-	throw new CreateError(data.kind === "cannot-start" ? WORDS.docker : `Docker could not remove the agent's data${data.kind === "exit" && lastLine(data.stderr) ? `: ${lastLine(data.stderr)}` : "."}`);
+	throw new CreateError(data.kind === "cannot-start" ? WORDS.docker : `Docker could not remove the agent's data${data.kind === "exit" && lastLine$1(data.stderr) ? `: ${lastLine$1(data.stderr)}` : "."}`);
 }
 // src/gp/host.ts
 /** Waits `ms`, or less when `signal` aborts. */
@@ -1030,7 +1570,7 @@ var sleep = (ms, signal) => new Promise((resolve) => {
 // src/agent-type.ts
 var TYPE_ID = "ghost-protocol";
 function agentType(deps) {
-	const { host, relay, progress, secrets, book } = deps;
+	const { host, relay, progress, secrets, book, content } = deps;
 	const startOrThrow = () => {
 		const start = startOn(host);
 		if (!start) throw new CreateError("This Buzz cannot start programs. Use the Buzz desktop app.");
@@ -1052,6 +1592,17 @@ function agentType(deps) {
 		if (viewer === void 0 || !/^[0-9a-f]{64}$/.test(viewer)) throw new CreateError("Connect to your community and sign in before you make the agent.");
 		return viewer;
 	};
+	const machineDeps = {
+		host,
+		store: content,
+		owner: ownerOf,
+		now: () => Date.now()
+	};
+	const orderOf = (config) => {
+		const result = contentFrom(config);
+		if ("problem" in result) throw new CreateError(result.problem);
+		return result.orderId;
+	};
 	const chosen = (config) => {
 		const result = chosenFrom(config);
 		if ("problem" in result) throw new CreateError(result.problem);
@@ -1060,13 +1611,18 @@ function agentType(deps) {
 	return {
 		id: TYPE_ID,
 		title: "Megatech",
-		description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer. Hosted agents are coming soon.",
+		description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or a content machine, hosted by Megatech.",
 		defaults: () => ({ config: startingConfig() }),
-		summary: () => "On this computer",
+		summary: (agent) => isContent(agent.config) ? "Content machine, hosted by Megatech" : "On this computer",
 		...deps.CreateConfiguration ? { CreateConfiguration: deps.CreateConfiguration } : {},
 		...deps.Create ? { Create: deps.Create } : {},
 		remote: {
 			async provision({ name, community, config, signal }) {
+				if (isContent(config)) return { pubkey: (await provisionContent(machineDeps, {
+					community,
+					orderId: orderOf(config),
+					signal
+				})).agentPubkey };
 				const { selfUpdate } = chosen(config);
 				const made = await provision(flowDeps(), {
 					name: name.trim(),
@@ -1078,7 +1634,17 @@ function agentType(deps) {
 				book.set(made.pubkey, made.slug);
 				return { pubkey: made.pubkey };
 			},
-			async activate({ pubkey, name, auth, config, signal }) {
+			async activate({ pubkey, name, community, auth, config, signal }) {
+				if (isContent(config)) {
+					orderOf(config);
+					await activateContent(machineDeps, {
+						pubkey,
+						community,
+						auth,
+						signal
+					});
+					return;
+				}
 				const { selfUpdate, claudeWay } = chosen(config);
 				const slug = slugFromName(name.trim());
 				await activate(flowDeps(), {
@@ -1092,7 +1658,12 @@ function agentType(deps) {
 				if (slug !== void 0) book.set(pubkey, slug);
 			},
 			async profile() {},
-			async remove({ pubkey, signal }) {
+			async remove({ pubkey, community, signal }) {
+				if (content.machine(pubkey) !== void 0) return removeContent(machineDeps, {
+					pubkey,
+					community,
+					signal
+				});
 				const slug = book.get(pubkey);
 				if (slug === void 0) return;
 				await remove(startOrThrow(), slug, signal);
@@ -1471,7 +2042,7 @@ function gpLines(stdout) {
 }
 // src/observe.ts
 /** About how often the screen looks, in milliseconds. */
-var POLL_MS = 1e4;
+var POLL_MS$1 = 1e4;
 var NOTHING_YET = {
 	lastState: void 0,
 	gapSince: void 0,
@@ -1690,7 +2261,7 @@ var WAYS = {
 /** The two ways to sign in to Claude, the leading one first. */
 var waysFor = (leads) => leads === "token" ? ["token", "login"] : ["login", "token"];
 var ORDER = waysFor(CLAUDE_LEADS);
-function createParts(progress, secrets) {
+function createParts(progress, secrets, ContentForm) {
 	function Configuration({ config, onChange, disabled, harnessControl, onReadyChange }) {
 		const token = React.useSyncExternalStore(secrets.subscribe, secrets.token);
 		const claude = React.useSyncExternalStore(progress.subscribe, progress.view).steps.find((step) => step.id === "claude");
@@ -1698,8 +2269,12 @@ function createParts(progress, secrets) {
 		const content = config.machine === "content";
 		const ready = !content && config.selfUpdate !== null && (config.claudeWay === "login" || signedIn || tokenFit(token));
 		React.useEffect(() => {
-			onReadyChange?.(ready);
-		}, [ready, onReadyChange]);
+			if (!content) onReadyChange?.(ready);
+		}, [
+			ready,
+			content,
+			onReadyChange
+		]);
 		React.useEffect(() => {
 			progress.reset();
 			return () => secrets.clear();
@@ -1739,13 +2314,16 @@ function createParts(progress, secrets) {
 				...config,
 				machine: "content"
 			})
-		}), /* @__PURE__ */ React.createElement("span", null, "Content machine, hosted")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Runs on a megatech machine, not on your computer.")), content ? /* @__PURE__ */ React.createElement("fieldset", {
-			className: "gp-create-group",
-			"data-gp": "content-machine"
-		}, /* @__PURE__ */ React.createElement("legend", null, "Megatech sign-in"), /* @__PURE__ */ React.createElement("p", {
+		}), /* @__PURE__ */ React.createElement("span", null, "Content machine, hosted")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Runs on a megatech machine, not on your computer.")), content ? ContentForm ? /* @__PURE__ */ React.createElement(ContentForm, {
+			config,
+			onChange,
+			disabled,
+			...onReadyChange ? { onReadyChange } : {}
+		}) : /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
-			role: "status"
-		}, CONTENT_MACHINE_SOON), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Create agent stays off until then. Nothing is made and nothing is charged.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("fieldset", { className: "gp-create-group" }, /* @__PURE__ */ React.createElement("legend", null, "Your Claude account"), /* @__PURE__ */ React.createElement("p", {
+			role: "status",
+			"data-gp": "content-machine"
+		}, "This Buzz cannot make a content machine.") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("fieldset", { className: "gp-create-group" }, /* @__PURE__ */ React.createElement("legend", null, "Your Claude account"), /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
 			role: "status",
 			"data-gp": "claude-status"
@@ -1947,7 +2525,7 @@ function createClaudePanel(host) {
 					if (answer.ok && answer.active) setFailure(void 0);
 					if (answer.ok && !answer.active) setAccepted(false);
 				}
-				timer = setTimeout(() => void look(), POLL_MS);
+				timer = setTimeout(() => void look(), POLL_MS$1);
 			};
 			look();
 			return () => {
@@ -2244,7 +2822,7 @@ function createStatusScreen(host) {
 				if (seen === void 0 || abort.signal.aborted) return;
 				memory.current = seen.memory;
 				setView(seen.view);
-				timer = setTimeout(() => void look(), POLL_MS);
+				timer = setTimeout(() => void look(), POLL_MS$1);
 			};
 			look();
 			return () => {
@@ -2370,6 +2948,677 @@ function createAgentTab(host, book) {
 		}));
 	};
 }
+// src/content/order.ts
+var UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+/** The order id in what the person pasted: a bare id, or an address with `order=<id>`, or any text holding one id. */
+function parseOrderId(text) {
+	const trimmed = text.trim();
+	if (trimmed === "") return void 0;
+	try {
+		const param = new URL(trimmed).searchParams.get("order");
+		if (param !== null && new RegExp(`^${UUID.source}$`, "i").test(param)) return param.toLowerCase();
+	} catch {}
+	return UUID.exec(trimmed)?.[0].toLowerCase();
+}
+function stageOf(state) {
+	if (state === "paid" || state === "claimed") return "paid";
+	if (state === "created" || state === "checkout") return "waiting";
+	return "closed";
+}
+var CLOSED_TEXT = {
+	ended: "That order has ended. Buy again.",
+	expired: "That checkout expired before it was paid. Buy again.",
+	failed: "That payment could not be started. Buy again."
+};
+/** How often the form asks after an order that is not paid yet. */
+var POLL_MS = 4e3;
+/**
+* Asks after the order until it is paid or closed, or `signal` aborts. Resolves with the last order read. A failure that may pass (no
+* answer, the service unavailable, a rate limit) is waited out; any other rejects.
+*/
+async function waitForPaid(deps, orderId) {
+	const { session, api, sleep, signal, onOrder } = deps;
+	while (!signal.aborted) {
+		try {
+			const order = await session((token) => getOrder(api, token, orderId));
+			onOrder?.(order);
+			if (stageOf(order.state) !== "waiting") return order;
+		} catch (error) {
+			if (!(error instanceof ContentError && (error.code === "network" || error.code === "unavailable" || error.code === "rate_limited"))) throw error;
+		}
+		await sleep(POLL_MS, signal);
+	}
+}
+// src/ui/ContentForm.tsx
+/** What the person reads about Claude, here and in the agent's tab. */
+var CLAUDE_NOTE = "Once it runs, the agent sends you a direct message with a “Sign in to Claude” link. Open it, sign in with your Claude account, and paste the code it shows back into that message thread.";
+var messageOf$1 = (error) => error instanceof Error ? error.message : String(error);
+var timeOf = (ms) => new Date(ms).toLocaleTimeString([], {
+	hour: "2-digit",
+	minute: "2-digit"
+});
+function createContentForm(deps) {
+	const { host, relay, store } = deps;
+	const now = deps.now ?? (() => Date.now());
+	return function ContentForm({ config, onChange, disabled, onReadyChange }) {
+		React.useSyncExternalStore(store.subscribe, store.version);
+		const snapshot = relay.snapshot();
+		const owner = snapshot.status === "ready" ? snapshot.session?.viewer : void 0;
+		const community = snapshot.origin === void 0 ? void 0 : communityOf(snapshot.origin);
+		const who = owner !== void 0 && /^[0-9a-f]{64}$/.test(owner) && community !== void 0 ? {
+			owner,
+			community
+		} : void 0;
+		const signedIn = who !== void 0;
+		const scope = who === void 0 ? "" : scopeOf(who.community, who.owner);
+		const purchase = who === void 0 ? void 0 : store.purchase(scope);
+		const stage = community === void 0 ? "production" : stageFor(community, readOverride());
+		const [busy, setBusy] = React.useState(false);
+		const [problem, setProblem] = React.useState("");
+		const [pasted, setPasted] = React.useState("");
+		const [order, setOrder] = React.useState(void 0);
+		const [again, setAgain] = React.useState(0);
+		const [, setTick] = React.useState(0);
+		React.useEffect(() => {
+			const timer = setInterval(() => setTick((n) => n + 1), 15e3);
+			return () => clearInterval(timer);
+		}, []);
+		const machineDeps = {
+			host,
+			store,
+			owner: () => owner ?? "",
+			now
+		};
+		const orderId = purchase?.orderId;
+		const paid = order !== void 0 && order.id === orderId && stageOf(order.state) === "paid";
+		const ready = paid && config.orderId === orderId;
+		React.useEffect(() => {
+			onReadyChange?.(ready);
+		}, [ready, onReadyChange]);
+		React.useEffect(() => {
+			if (who === void 0 || orderId === void 0) return;
+			const abort = new AbortController();
+			const session = sessionDeps(machineDeps, who.community, abort.signal, who.owner);
+			setProblem("");
+			waitForPaid({
+				session: (call) => withSession(session, call),
+				api: session.api,
+				sleep,
+				signal: abort.signal,
+				onOrder: (next) => !abort.signal.aborted && setOrder(next)
+			}, orderId).then((last) => {
+				if (abort.signal.aborted || last === void 0) return;
+				if (stageOf(last.state) === "paid") onChange({
+					...config,
+					machine: "content",
+					orderId: last.id
+				});
+			}).catch((error) => {
+				if (!abort.signal.aborted) setProblem(messageOf$1(error));
+			});
+			return () => abort.abort();
+		}, [
+			signedIn,
+			scope,
+			orderId,
+			again
+		]);
+		if (who === void 0) return /* @__PURE__ */ React.createElement("fieldset", {
+			className: "gp-create-group",
+			"data-gp": "content-machine"
+		}, /* @__PURE__ */ React.createElement("legend", null, "Buy a content machine"), /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "status"
+		}, "Connect to your community and sign in to Buzz first."));
+		const getLink = async () => {
+			setBusy(true);
+			setProblem("");
+			try {
+				const { challenge } = await signIn$1(sessionDeps(machineDeps, who.community, void 0, who.owner));
+				store.setPurchase(scope, {
+					code: challenge.code,
+					codeExpiresAt: challenge.expiresAt || now() + 3e5
+				});
+				setOrder(void 0);
+			} catch (error) {
+				setProblem(messageOf$1(error));
+			} finally {
+				setBusy(false);
+			}
+		};
+		const usePasted = () => {
+			const id = parseOrderId(pasted);
+			if (id === void 0) {
+				setProblem("That is not an order number. Paste the address of the Megatech page you came back to after paying, or the order number on it.");
+				return;
+			}
+			setPasted("");
+			setOrder(void 0);
+			store.setPurchase(scope, {
+				...purchase ?? {},
+				orderId: id
+			});
+			setAgain((n) => n + 1);
+		};
+		const startOver = () => {
+			store.clearPurchase(scope);
+			setOrder(void 0);
+			setProblem("");
+			const { orderId: _gone, ...rest } = config;
+			onChange({
+				...rest,
+				machine: "content"
+			});
+		};
+		const code = purchase?.code;
+		const live = code !== void 0 && (purchase?.codeExpiresAt ?? 0) > now();
+		const closed = order !== void 0 && order.id === orderId && stageOf(order.state) === "closed";
+		const off = busy || disabled;
+		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("fieldset", {
+			className: "gp-create-group",
+			"data-gp": "content-machine"
+		}, /* @__PURE__ */ React.createElement("legend", null, "Buy a content machine"), orderId === void 0 || closed ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech’s website; this form waits for the payment."), live ? /* @__PURE__ */ React.createElement("div", {
+			className: "gp-create-fields",
+			"data-gp": "buy-link"
+		}, /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("a", {
+			className: "gp-button",
+			href: buyUrl(stage, code ?? ""),
+			target: "_blank",
+			rel: "noopener noreferrer"
+		}, "Open Megatech to buy"), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			disabled: off,
+			onClick: () => void getLink()
+		}, "Get a new link")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "This link works until ", timeOf(purchase?.codeExpiresAt ?? 0), " (five minutes). If it runs out before you pay, get a new one.")) : /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			disabled: off,
+			onClick: () => void getLink(),
+			"data-gp": "get-link"
+		}, busy ? "Getting a link…" : code === void 0 ? "Get a buy link" : "Get a new buy link")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "After paying, Megatech’s page shows an address ending in ", /* @__PURE__ */ React.createElement("code", null, "?order=…"), ". Copy that address, or the order number, and paste it here."), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("input", {
+			className: "gp-input gp-grow",
+			type: "text",
+			autoComplete: "off",
+			spellCheck: false,
+			"aria-label": "Megatech order",
+			placeholder: "Order number or the page's address",
+			value: pasted,
+			disabled: off,
+			onChange: (event) => setPasted(event.target.value),
+			onKeyDown: (event) => {
+				if (event.key === "Enter") {
+					event.preventDefault();
+					usePasted();
+				}
+			}
+		}), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			disabled: off || pasted.trim() === "",
+			onClick: usePasted
+		}, "Use this order")), closed && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "alert"
+		}, CLOSED_TEXT[order?.state ?? ""] ?? "That order is over. Buy again.")) : /* @__PURE__ */ React.createElement("div", {
+			className: "gp-create-fields",
+			"data-gp": "order"
+		}, /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "status",
+			"data-gp": "order-state"
+		}, paid ? "Paid. Press Create agent: Megatech makes the machine and starts it." : order === void 0 ? "Looking up the order…" : "Waiting for the payment to come through…"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Order ", /* @__PURE__ */ React.createElement("code", null, orderId)), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, problem !== "" && /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			disabled: off,
+			onClick: () => setAgain((n) => n + 1)
+		}, "Check again"), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			disabled: off,
+			onClick: startOver
+		}, "Use another order"))), problem !== "" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint gp-problem",
+			role: "alert",
+			"data-gp": "content-problem"
+		}, problem)), /* @__PURE__ */ React.createElement("fieldset", { className: "gp-create-group" }, /* @__PURE__ */ React.createElement("legend", null, "Your Claude account"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAUDE_NOTE)));
+	};
+}
+// src/content/media.ts
+/** The ids of the two processes manifest.json declares for this. */
+var MEDIA_PROCESS = {
+	/** `curl --fail --silent --show-error --globoff --proto =https --config -`: the URL and the file come on stdin. */
+	upload: "upload",
+	/** `osascript -e <a fixed script>`: macOS's own file chooser, for a video. It prints the chosen path. */
+	pickVideo: "pick-video"
+};
+/** The whole object key of a file of a machine's folder, or of the folder itself (for a listing) when `name` is empty. */
+var objectKey = (pubkey, folder, name = "") => `machines/${pubkey}/${folder}/${name}`;
+/**
+* The name a local file gets in the bucket: its last path segment, with every character other than letters, digits, `.`, `_` and `-`
+* made a `-`, starting with a letter or digit, at most 200 characters, never with `..`. The service allows a few more characters (space
+* and brackets); they are left out so that no name depends on how a signed URL encodes them.
+*/
+function safeName(path) {
+	if (/[\\/]\s*$/.test(path)) return void 0;
+	let name = (path.split(/[\\/]/).filter((part) => part !== "").pop() ?? "").replace(/[^A-Za-z0-9._-]/g, "-").replace(/\.{2,}/g, ".").replace(/^[^A-Za-z0-9]+/, "");
+	if (name.length > 200) {
+		const dot = name.lastIndexOf(".");
+		const ext = dot > 0 && name.length - dot <= 10 ? name.slice(dot) : "";
+		name = name.slice(0, 200 - ext.length) + ext;
+	}
+	return /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(name) && !name.includes("..") ? name : void 0;
+}
+/** A value in a curl config file: double-quoted, with `\` and `"` escaped. A value with a line break or a NUL is refused. */
+function quoted(value) {
+	if (/[\r\n\0]/.test(value)) throw new Error("A path or a link with a line break cannot be uploaded.");
+	return `"${value.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")}"`;
+}
+/** What `curl --config -` reads on stdin for one upload: the link and the file. */
+function curlConfig(url, path) {
+	if (!url.startsWith("https://")) throw new Error("The upload link is not an https address.");
+	return `url = ${quoted(url)}\nupload-file = ${quoted(path)}\n`;
+}
+var decode = (text) => text.replace(/&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos);/gi, (whole, entity) => {
+	const lower = entity.toLowerCase();
+	if (lower === "amp") return "&";
+	if (lower === "lt") return "<";
+	if (lower === "gt") return ">";
+	if (lower === "quot") return "\"";
+	if (lower === "apos") return "'";
+	const code = lower.startsWith("#x") ? parseInt(lower.slice(2), 16) : parseInt(lower.slice(1), 10);
+	return Number.isFinite(code) && code > 0 && code <= 1114111 ? String.fromCodePoint(code) : whole;
+});
+var field = (block, tag) => {
+	const match = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(block);
+	return match === null ? void 0 : decode(match[1] ?? "");
+};
+/** The files of an S3 ListObjectsV2 answer whose keys are directly under `prefix`, newest first. */
+function parseListing(xml, prefix) {
+	const files = [];
+	for (const match of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+		const block = match[1] ?? "";
+		const key = field(block, "Key");
+		if (key === void 0 || !key.startsWith(prefix)) continue;
+		const name = key.slice(prefix.length);
+		if (name === "" || name.includes("/")) continue;
+		const size = Number(field(block, "Size") ?? "0");
+		files.push({
+			key,
+			name,
+			size: Number.isFinite(size) ? size : 0,
+			lastModified: field(block, "LastModified") ?? ""
+		});
+	}
+	return files.sort((a, b) => a.lastModified < b.lastModified ? 1 : a.lastModified > b.lastModified ? -1 : a.name.localeCompare(b.name));
+}
+/** A size for people: bytes, KB, MB or GB. */
+function sizeText(bytes) {
+	if (bytes < 1e3) return `${bytes} B`;
+	const units = [
+		"KB",
+		"MB",
+		"GB",
+		"TB"
+	];
+	let value = bytes;
+	let unit = "B";
+	for (const next of units) {
+		if (value < 1e3) break;
+		value /= 1e3;
+		unit = next;
+	}
+	return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${unit}`;
+}
+/** Reads a listing through Buzz's request: the link's origin is declared. */
+async function readListing(host, url, prefix) {
+	if (typeof host.request !== "function") throw new Error("This Buzz cannot read the machine's files. Use the Buzz desktop app.");
+	let response;
+	try {
+		response = await host.request({
+			url,
+			method: "GET",
+			timeoutMs: 3e4
+		});
+	} catch {
+		throw new Error("Could not reach the machine's files. Check your connection and try again.");
+	}
+	if (response.status !== 200) throw new Error(`The machine's files did not answer (HTTP ${response.status}). Try again.`);
+	return parseListing(response.body, prefix);
+}
+async function runProcess(host, id, stdin, signal) {
+	if (typeof host.spawn !== "function") return { started: false };
+	let stdout = "";
+	let stderr = "";
+	let proc;
+	try {
+		proc = await host.spawn(id, {
+			onStdout: (data) => void (stdout.length < 65536 && (stdout += data)),
+			onStderr: (data) => void (stderr.length < 65536 && (stderr += data))
+		});
+	} catch {
+		return { started: false };
+	}
+	const onAbort = () => void proc.kill().catch(() => void 0);
+	signal?.addEventListener("abort", onAbort, { once: true });
+	try {
+		await (stdin === void 0 ? proc.end() : proc.end(stdin)).catch(() => void 0);
+		return {
+			started: true,
+			code: await proc.exited,
+			stdout,
+			stderr
+		};
+	} finally {
+		signal?.removeEventListener("abort", onAbort);
+	}
+}
+var lastLine = (text) => text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "").pop() ?? "";
+/** Puts the file at `path` to the presigned `url` with curl. Resolves when it is there; rejects with one line otherwise. */
+async function uploadFile(host, url, path, signal) {
+	const ended = await runProcess(host, MEDIA_PROCESS.upload, curlConfig(url, path), signal);
+	if (!ended.started) throw new Error("Could not start curl, which uploads the file. It comes with macOS and Windows; check that it is on the PATH.");
+	if (signal?.aborted) throw new Error("The upload was stopped.");
+	if (ended.code === 0) return;
+	const said = lastLine(ended.stderr);
+	if (ended.code === 26) throw new Error(`Could not read that file. Check the path. ${said}`.trim());
+	if (ended.code === 22) throw new Error(`The bucket refused the upload. Try again: the link may have run out. ${said}`.trim());
+	throw new Error(`The upload failed (curl ${ended.code ?? "stopped"}). ${said}`.trim());
+}
+/** macOS's file chooser, for one video. Resolves with its path, or undefined when the person cancels or this is not a Mac. */
+async function pickVideo(host) {
+	const ended = await runProcess(host, MEDIA_PROCESS.pickVideo, void 0);
+	if (!ended.started || ended.code !== 0) return void 0;
+	const path = ended.stdout.replace(/\r?\n$/, "");
+	return path.startsWith("/") && !/[\r\n\0]/.test(path) ? path : void 0;
+}
+// src/ui/ContentTab.tsx
+var PLATFORM_NAMES = {
+	instagram: "Instagram",
+	tiktok: "TikTok",
+	youtube: "YouTube",
+	facebook: "Facebook",
+	linkedin: "LinkedIn",
+	threads: "Threads",
+	x: "X",
+	pinterest: "Pinterest",
+	bluesky: "Bluesky"
+};
+/** What a machine's state means to its owner. */
+function stateText(machine) {
+	switch (machine.state) {
+		case "created": return "Made, not started yet. Finish its setup in Buzz to start it.";
+		case "starting": return "Starting. The machine boots and connects; this takes a few minutes.";
+		case "running": return "Running.";
+		case "removed": return "Removed.";
+		case "failed": return NOT_STARTED_AGAIN;
+	}
+}
+var messageOf = (error) => error instanceof Error ? error.message : String(error);
+var when = (ms) => ms === null || ms <= 0 ? "" : new Date(ms).toLocaleString();
+/** How often the tab looks at the machine again while it is open. */
+var LOOK_MS = 2e4;
+function createContentTab(deps) {
+	const { host, relay, store } = deps;
+	const now = deps.now ?? (() => Date.now());
+	return function ContentMachineTab({ agent }) {
+		const snapshot = relay.snapshot();
+		const viewer = snapshot.status === "ready" ? snapshot.session?.viewer : void 0;
+		const community = agent.relay ?? store.machine(agent.pubkey)?.community ?? (snapshot.origin === void 0 ? void 0 : communityOf(snapshot.origin));
+		const pubkey = agent.pubkey;
+		const ownerOk = viewer !== void 0 && (agent.owner === void 0 || agent.owner === viewer);
+		const [machine, setMachine] = React.useState(void 0);
+		const [problem, setProblem] = React.useState("");
+		const [look, setLook] = React.useState(0);
+		const machineDeps = {
+			host,
+			store,
+			owner: () => viewer ?? "",
+			now
+		};
+		const session = () => sessionDeps(machineDeps, community ?? "", void 0, viewer ?? "");
+		const call = (run) => {
+			const deps = session();
+			return withSession(deps, (token) => run(token, deps.api));
+		};
+		React.useEffect(() => {
+			if (!ownerOk || community === void 0) return;
+			let gone = false;
+			const read = () => call((token, api) => getMachine(api, token, pubkey)).then((next) => {
+				if (gone) return;
+				setMachine(next);
+				setProblem("");
+			}).catch((error) => !gone && setProblem(messageOf(error)));
+			read();
+			const timer = setInterval(() => void read(), LOOK_MS);
+			return () => {
+				gone = true;
+				clearInterval(timer);
+			};
+		}, [
+			ownerOk,
+			community,
+			pubkey,
+			look
+		]);
+		if (!ownerOk || community === void 0) return /* @__PURE__ */ React.createElement("p", {
+			className: "gp-create gp-hint",
+			role: "status",
+			"data-gp": "content-tab-signed-out"
+		}, "Sign in to this agent’s community as its owner to see its content machine.");
+		return /* @__PURE__ */ React.createElement("div", {
+			className: "gp-root gp-in-tab",
+			"data-gp": "content-tab"
+		}, /* @__PURE__ */ React.createElement("section", {
+			className: "gp-create",
+			"aria-label": "Machine"
+		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Machine"), /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "status",
+			"data-gp": "machine-state"
+		}, machine === void 0 ? problem === "" ? "Asking Megatech…" : "" : stateText(machine)), machine?.lastSeenAt ? /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Last heard from ", when(machine.lastSeenAt), machine.lastStatus ? ` (${machine.lastStatus})` : "", ".") : null, problem !== "" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint gp-problem",
+			role: "alert"
+		}, problem), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			onClick: () => setLook((n) => n + 1)
+		}, "Look again")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Deleting this agent in Buzz stops and removes the machine, but does not end the subscription: ask Megatech to end it.")), /* @__PURE__ */ React.createElement("section", {
+			className: "gp-create",
+			"aria-label": "Claude"
+		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Claude"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAUDE_NOTE)), /* @__PURE__ */ React.createElement(Socials, {
+			call,
+			pubkey,
+			started: machine?.state === "starting" || machine?.state === "running"
+		}), /* @__PURE__ */ React.createElement(Videos, {
+			call,
+			pubkey
+		}));
+	};
+	function Socials({ call, pubkey, started }) {
+		const [platform, setPlatform] = React.useState("instagram");
+		const [link, setLink] = React.useState(void 0);
+		const [busy, setBusy] = React.useState(false);
+		const [problem, setProblem] = React.useState("");
+		const get = async () => {
+			setBusy(true);
+			setProblem("");
+			setLink(void 0);
+			try {
+				setLink({
+					platform,
+					url: await call((token, api) => socialsLink(api, token, pubkey, platform))
+				});
+			} catch (error) {
+				setProblem(messageOf(error));
+			} finally {
+				setBusy(false);
+			}
+		};
+		return /* @__PURE__ */ React.createElement("section", {
+			className: "gp-create",
+			"aria-label": "Social accounts",
+			"data-gp": "socials"
+		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Social accounts"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Connect the accounts the machine posts to. Each opens the platform’s own sign-in in your browser.", started ? "" : " The machine must be started first."), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("select", {
+			className: "gp-input gp-select",
+			"aria-label": "Platform",
+			value: platform,
+			disabled: busy,
+			onChange: (event) => setPlatform(event.target.value)
+		}, PLATFORMS.map((p) => /* @__PURE__ */ React.createElement("option", {
+			key: p,
+			value: p
+		}, PLATFORM_NAMES[p]))), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			disabled: busy,
+			onClick: () => void get()
+		}, busy ? "Asking…" : "Get the connect link")), link !== void 0 && /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, /* @__PURE__ */ React.createElement("a", {
+			className: "gp-button",
+			href: link.url,
+			target: "_blank",
+			rel: "noopener noreferrer"
+		}, "Connect ", PLATFORM_NAMES[link.platform])), problem !== "" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint gp-problem",
+			role: "alert"
+		}, problem));
+	}
+	function Videos({ call, pubkey }) {
+		const [path, setPath] = React.useState("");
+		const [busy, setBusy] = React.useState("");
+		const [note, setNote] = React.useState("");
+		const [problem, setProblem] = React.useState("");
+		const [lists, setLists] = React.useState({
+			raw: void 0,
+			edited: void 0
+		});
+		const [links, setLinks] = React.useState({});
+		const list = async () => {
+			setProblem("");
+			try {
+				const next = {
+					raw: [],
+					edited: []
+				};
+				for (const folder of ["raw", "edited"]) {
+					const prefix = objectKey(pubkey, folder);
+					const link = await call((token, api) => mediaLink(api, token, pubkey, "list", prefix));
+					next[folder] = await readListing(host, link.url, prefix);
+				}
+				setLists(next);
+			} catch (error) {
+				setProblem(messageOf(error));
+			}
+		};
+		const pick = async () => {
+			setBusy("pick");
+			setProblem("");
+			try {
+				const chosen = await pickVideo(host);
+				if (chosen !== void 0) setPath(chosen);
+				else setNote("No file chosen. On a Mac the chooser opens here; elsewhere, paste the file's full path.");
+			} finally {
+				setBusy("");
+			}
+		};
+		const upload = async () => {
+			const file = path.trim();
+			const name = safeName(file);
+			if (file === "" || name === void 0) {
+				setProblem("Give the full path of a video file.");
+				return;
+			}
+			setBusy("upload");
+			setProblem("");
+			setNote(`Uploading ${name}… Large videos take a while; keep Buzz open.`);
+			try {
+				const link = await call((token, api) => uploadLink(api, token, pubkey, objectKey(pubkey, "raw", name)));
+				await uploadFile(host, link.url, file);
+				setNote(`Uploaded ${name}.`);
+				setPath("");
+				await list();
+			} catch (error) {
+				setNote("");
+				setProblem(messageOf(error));
+			} finally {
+				setBusy("");
+			}
+		};
+		const open = async (file) => {
+			setProblem("");
+			try {
+				const link = await call((token, api) => mediaLink(api, token, pubkey, "get", file.key));
+				setLinks((all) => ({
+					...all,
+					[file.key]: link.url
+				}));
+			} catch (error) {
+				setProblem(messageOf(error));
+			}
+		};
+		const rows = (folder, title, empty) => {
+			const files = lists[folder];
+			return /* @__PURE__ */ React.createElement("div", {
+				className: "gp-create-fields",
+				"data-gp": `files-${folder}`
+			}, /* @__PURE__ */ React.createElement("h4", { className: "gp-subtitle" }, title), files === void 0 ? null : files.length === 0 ? /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, empty) : /* @__PURE__ */ React.createElement("ul", { className: "gp-files" }, files.map((file) => /* @__PURE__ */ React.createElement("li", {
+				key: file.key,
+				className: "gp-file"
+			}, /* @__PURE__ */ React.createElement("span", { className: "gp-file-name" }, file.name), /* @__PURE__ */ React.createElement("span", { className: "gp-hint" }, sizeText(file.size)), links[file.key] !== void 0 ? /* @__PURE__ */ React.createElement("a", {
+				className: "gp-button",
+				href: links[file.key],
+				target: "_blank",
+				rel: "noopener noreferrer"
+			}, "Open") : /* @__PURE__ */ React.createElement("button", {
+				type: "button",
+				className: "gp-button",
+				onClick: () => void open(file)
+			}, "Get link")))));
+		};
+		return /* @__PURE__ */ React.createElement("section", {
+			className: "gp-create",
+			"aria-label": "Videos",
+			"data-gp": "videos"
+		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Videos"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Upload your footage; the machine cuts reels from it and puts them under Reels."), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			disabled: busy !== "",
+			onClick: () => void pick()
+		}, busy === "pick" ? "Choosing…" : "Choose a video…")), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("input", {
+			className: "gp-input gp-grow",
+			type: "text",
+			autoComplete: "off",
+			spellCheck: false,
+			"aria-label": "Video file path",
+			placeholder: "/Users/you/Movies/clip.mp4",
+			value: path,
+			disabled: busy !== "",
+			onChange: (event) => setPath(event.target.value),
+			onKeyDown: (event) => {
+				if (event.key === "Enter") {
+					event.preventDefault();
+					upload();
+				}
+			}
+		}), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			disabled: busy !== "" || path.trim() === "",
+			onClick: () => void upload()
+		}, busy === "upload" ? "Uploading…" : "Upload")), note !== "" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "status"
+		}, note), problem !== "" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint gp-problem",
+			role: "alert"
+		}, problem), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			disabled: busy === "upload",
+			onClick: () => void list()
+		}, lists.raw === void 0 ? "Show videos" : "Refresh videos")), rows("raw", "Your footage", "No footage yet."), rows("edited", "Reels", "No reels yet."));
+	}
+}
 // src/ui/create-styles.ts
 var CREATE_CSS = `
 .gp-create {
@@ -2418,6 +3667,15 @@ var CREATE_CSS = `
   background: transparent; color: var(--gp-ink); font: inherit; font-weight: 500; cursor: pointer; }
 .gp-create .gp-button:hover:not(:disabled) { background: var(--gp-hover); }
 .gp-create .gp-button:disabled { opacity: 0.5; cursor: default; }
+.gp-create a.gp-button { text-decoration: none; }
+.gp-grow { flex: 1 1 220px; }
+.gp-select { width: auto; flex: none; }
+.gp-problem { color: var(--text-danger, var(--gp-ink)); }
+.gp-section-title { margin: 0; font-size: 13px; font-weight: 600; }
+.gp-subtitle { margin: 6px 0 0; font-size: 12px; font-weight: 600; color: var(--gp-muted); }
+.gp-files { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.gp-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.gp-file-name { overflow-wrap: anywhere; min-width: 0; }
 `;
 // src/ui/icons.ts
 /**
@@ -2583,19 +3841,37 @@ function apply(ctx) {
 	const progress = createProgress();
 	const secrets = createSecrets();
 	const book = createBook();
+	const content = createContentStore();
+	const ContentForm = createContentForm({
+		host: ctx.host,
+		relay: ctx.relay,
+		store: content
+	});
 	ctx.agents.register(agentType({
 		host: ctx.host,
 		relay: ctx.relay,
 		progress,
 		secrets,
 		book,
-		...createParts(progress, secrets)
+		content,
+		...createParts(progress, secrets, ContentForm)
 	}));
+	const ours = (agent) => agent.type === `${PLUGIN_ID}/${TYPE_ID}`;
 	ctx.agents.registerTab({
 		id: "ghost-protocol",
 		title: "GHOST Protocol",
 		component: createAgentTab(ctx.host, book),
-		when: (agent) => agent.type === `${PLUGIN_ID}/${TYPE_ID}`
+		when: (agent) => ours(agent) && !isContent(agent.config)
+	});
+	ctx.agents.registerTab({
+		id: "content-machine",
+		title: "Content machine",
+		component: createContentTab({
+			host: ctx.host,
+			relay: ctx.relay,
+			store: content
+		}),
+		when: (agent) => ours(agent) && isContent(agent.config)
 	});
 }
 export { PLUGIN_ID, apply, inject };

@@ -1,14 +1,15 @@
 // The Megatech part of Buzz's "New agent" dialog: which agent to make (a personal agent on this computer, a hosted one that is coming
-// soon, or a content machine, which needs a megatech sign-in that does not exist yet), then, for the personal agent on this computer, the
-// Claude account, the question about updating itself, and the steps of Create as they happen. Buzz owns the dialog, the name, the avatar
-// and the Create button; this holds the type's own choices and reports through `onReadyChange` when they are enough for Create. The
-// content machine is never ready: Buzz holds Create back, and nothing here makes an agent for it.
+// soon, or a content machine, which is bought from Megatech and runs on Megatech's machine), then, for the personal agent on this computer,
+// the Claude account, the question about updating itself, and the steps of Create as they happen; for the content machine, its own form
+// (src/ui/ContentForm.tsx), which holds Create back until its order is paid. Buzz owns the dialog, the name, the avatar and the Create
+// button; this holds the type's own choices and reports through `onReadyChange` when they are enough for Create.
 import type { ComponentType, ReactNode } from "react";
 import type { AgentCreateProps } from "../agents.d";
-import { CONTENT_MACHINE_SOON, type Config } from "../gp/config";
+import type { Config } from "../gp/config";
 import { CLAUDE_LEADS, WORDS, type ClaudeWay } from "../gp/constants";
 import type { Progress, Secrets, Step } from "../gp/progress";
 import { React } from "../react";
+import type { ContentFormProps } from "./ContentForm";
 import { Refused } from "./Login";
 
 type Props = AgentCreateProps<Config>;
@@ -27,7 +28,7 @@ const WAYS: Readonly<Record<ClaudeWay, { label: string }>> = {
 export const waysFor = (leads: ClaudeWay): readonly ClaudeWay[] => (leads === "token" ? ["token", "login"] : ["login", "token"]);
 const ORDER = waysFor(CLAUDE_LEADS);
 
-export function createParts(progress: Progress, secrets: Secrets): Parts {
+export function createParts(progress: Progress, secrets: Secrets, ContentForm?: ComponentType<ContentFormProps>): Parts {
   function Configuration({ config, onChange, disabled, harnessControl, onReadyChange }: ConfigurationProps) {
     const token = React.useSyncExternalStore(secrets.subscribe, secrets.token);
     const view = React.useSyncExternalStore(progress.subscribe, progress.view);
@@ -36,9 +37,10 @@ export function createParts(progress: Progress, secrets: Secrets): Parts {
     const signedIn = claude?.state === "done";
     const content = config.machine === "content";
     const ready = !content && config.selfUpdate !== null && (config.claudeWay === "login" || signedIn || tokenFit(token));
+    // A content machine's form says when it is ready (its order is paid); this says it for the personal agent.
     React.useEffect(() => {
-      onReadyChange?.(ready);
-    }, [ready, onReadyChange]);
+      if (!content) onReadyChange?.(ready);
+    }, [ready, content, onReadyChange]);
     // A new dialog starts with no trace of an earlier one. A token typed here is kept in memory for the one command that takes it, and
     // goes when this form does.
     React.useEffect(() => {
@@ -78,13 +80,13 @@ export function createParts(progress: Progress, secrets: Secrets): Parts {
         </fieldset>
 
         {content ? (
-          <fieldset className="gp-create-group" data-gp="content-machine">
-            <legend>Megatech sign-in</legend>
-            <p className="gp-hint" role="status">
-              {CONTENT_MACHINE_SOON}
+          ContentForm ? (
+            <ContentForm config={config} onChange={onChange} disabled={disabled} {...(onReadyChange ? { onReadyChange } : {})} />
+          ) : (
+            <p className="gp-hint" role="status" data-gp="content-machine">
+              This Buzz cannot make a content machine.
             </p>
-            <p className="gp-hint">Create agent stays off until then. Nothing is made and nothing is charged.</p>
-          </fieldset>
+          )
         ) : (
           <>
             <fieldset className="gp-create-group">
@@ -157,7 +159,7 @@ export function createParts(progress: Progress, secrets: Secrets): Parts {
 
   function Progression({ config }: Props) {
     const view = React.useSyncExternalStore(progress.subscribe, progress.view);
-    // A content machine has no steps: Create is held back, so there is nothing to press.
+    // A content machine shows no docker steps: Megatech makes it, and Buzz shows Create's progress and any failure itself.
     if (config.machine === "content") return null;
     if (!view.active) return <p className="gp-hint gp-create">Press Create and the steps show here.</p>;
     return (

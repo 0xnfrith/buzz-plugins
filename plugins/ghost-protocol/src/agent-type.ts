@@ -1,12 +1,16 @@
 // The "Megatech" agent type (its id stays "ghost-protocol", the key of every agent made before it was renamed): a Remote type, so Buzz holds
 // no key and runs nothing. Buzz lists one entry per type in its Harness row, with no way to disable one, so the choice between a
-// personal agent and a content machine is made inside the type's own form (src/ui/CreateForm.tsx). It makes Buzz's `provision` and
-// `activate` the two halves of src/gp/flow.ts, and its `remove` the flow's removal. The type is screens and docker commands only: the
-// agent's key is made inside the agent's own data volume, and the plugin never sees it.
+// personal agent and a content machine is made inside the type's own form (src/ui/CreateForm.tsx), and kept in the config.
+// For a personal agent it makes Buzz's `provision` and `activate` the two halves of src/gp/flow.ts, and its `remove` the flow's removal:
+// screens and docker commands only, and the agent's key is made inside the agent's own data volume. For a content machine (`machine:
+// "content"` in the config) they are calls to Megatech's order service (src/content/machine.ts), which holds that agent's key. Neither
+// key is ever seen by the plugin.
 import type { AgentType, Relay } from "./agents.d";
 import type { Host } from "./buzz";
 import type { Book } from "./gp/book";
-import { chosenFrom, startingConfig, type Config } from "./gp/config";
+import { activateContent, provisionContent, removeContent } from "./content/machine";
+import type { ContentStore } from "./content/store";
+import { chosenFrom, contentFrom, isContent, startingConfig, type Config } from "./gp/config";
 import { activate, CreateError, provision, remove, type Deps } from "./gp/flow";
 import { checkDocker, startOn } from "./docker";
 import { sleep } from "./gp/host";
@@ -21,12 +25,14 @@ export type TypeDeps = Readonly<{
   progress: Progress;
   secrets: Secrets;
   book: Book;
+  /** The content machines' sessions, purchases and agents (src/content/store.ts). */
+  content: ContentStore;
   CreateConfiguration: AgentType<Config>["CreateConfiguration"];
   Create: AgentType<Config>["Create"];
 }>;
 
 export function agentType(deps: TypeDeps): AgentType<Config> {
-  const { host, relay, progress, secrets, book } = deps;
+  const { host, relay, progress, secrets, book, content } = deps;
 
   const startOrThrow = () => {
     const start = startOn(host);
@@ -49,6 +55,12 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
     if (viewer === undefined || !/^[0-9a-f]{64}$/.test(viewer)) throw new CreateError("Connect to your community and sign in before you make the agent.");
     return viewer;
   };
+  const machineDeps = { host, store: content, owner: ownerOf, now: () => Date.now() };
+  const orderOf = (config: unknown) => {
+    const result = contentFrom(config);
+    if ("problem" in result) throw new CreateError(result.problem);
+    return result.orderId;
+  };
   const chosen = (config: unknown) => {
     const result = chosenFrom(config);
     if ("problem" in result) throw new CreateError(result.problem);
@@ -58,28 +70,40 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
   return {
     id: TYPE_ID,
     title: "Megatech",
-    description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer. Hosted agents are coming soon.",
+    description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or a content machine, hosted by Megatech.",
     defaults: () => ({ config: startingConfig() }),
-    summary: () => "On this computer",
+    summary: (agent) => (isContent(agent.config) ? "Content machine, hosted by Megatech" : "On this computer"),
     ...(deps.CreateConfiguration ? { CreateConfiguration: deps.CreateConfiguration } : {}),
     ...(deps.Create ? { Create: deps.Create } : {}),
     remote: {
       async provision({ name, community, config, signal }) {
+        if (isContent(config)) {
+          const machine = await provisionContent(machineDeps, { community, orderId: orderOf(config), signal });
+          return { pubkey: machine.agentPubkey };
+        }
         const { selfUpdate } = chosen(config);
         const made = await provision(flowDeps(), { name: name.trim(), community, owner: ownerOf(), selfUpdate, signal });
         book.set(made.pubkey, made.slug);
         return { pubkey: made.pubkey };
       },
-      async activate({ pubkey, name, auth, config, signal }) {
+      async activate({ pubkey, name, community, auth, config, signal }) {
+        if (isContent(config)) {
+          orderOf(config);
+          await activateContent(machineDeps, { pubkey, community, auth, signal });
+          return;
+        }
         const { selfUpdate, claudeWay } = chosen(config);
         const slug = slugFromName(name.trim());
         await activate(flowDeps(), { name: name.trim(), pubkey, auth, selfUpdate, claudeWay, signal });
         // Written again: an agent whose first steps ran before this was installed, or before the storage was cleared, has no pair yet.
         if (slug !== undefined) book.set(pubkey, slug);
       },
-      // GHOST Protocol's interface has no command that sets a profile, so the name and picture stay Buzz's. The agent publishes none.
+      // GHOST Protocol's interface has no command that sets a profile, and Megatech's order service has no route for one, so the name and
+      // picture stay Buzz's. The agent publishes none.
       async profile() {},
-      async remove({ pubkey, signal }) {
+      async remove({ pubkey, community, signal }) {
+        // A content machine this computer made or set up: Megatech retires it. Its subscription is not ended by this (the agent's tab says so).
+        if (content.machine(pubkey) !== undefined) return removeContent(machineDeps, { pubkey, community, signal });
         const slug = book.get(pubkey);
         // Without the pair nothing here says which container is this agent's, so none is touched: it stays in Docker, in plain sight.
         if (slug === undefined) return;

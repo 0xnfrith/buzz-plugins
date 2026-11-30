@@ -1,11 +1,15 @@
 // The type's config, which Buzz keeps with each agent (and with an agent whose setup is unfinished, in its agent store). It holds the
-// person's two choices and nothing secret: a Claude token has its own in-memory holder (progress.ts) and never comes here.
+// person's choices and nothing secret: a Claude token has its own in-memory holder (progress.ts) and never comes here, and a content
+// machine's Megatech session and buy code live in this computer's storage (src/content/store.ts), not here. Buzz may sync a config to the
+// owner's other devices.
 import { CLAUDE_LEADS, type ClaudeWay } from "./constants";
 
 export type Config = Readonly<{
-  /** Which agent the person chose. Absent is a personal agent, as every agent made before this field was: its saved config has none. The
-   * content machine is shown, but it is not made yet: it needs a megatech sign-in, and nothing accepts it. */
+  /** Which agent the person chose. Absent is a personal agent, as every agent made before this field was: its saved config has none.
+   * "content" is a hosted content machine, bought from Megatech (src/content). */
   machine?: "content";
+  /** A content machine's paid order, which `provision` claims a machine for. Set by the form once the order is paid. */
+  orderId?: string;
   /** Where it runs. "hosted" is not a choice yet: the form shows it disabled, and nothing accepts it. */
   place: "local";
   /** The answer to "Let GHOST Protocol update itself?"; null until the person answers, and Create waits for an answer. */
@@ -19,13 +23,25 @@ export const startingConfig = (leads: ClaudeWay = CLAUDE_LEADS): Config => ({ pl
 /** What a saved config says, or why it cannot be used. */
 export type Chosen = Readonly<{ selfUpdate: boolean; claudeWay: ClaudeWay }>;
 
-/** What Create says of the content machine, and what its form says when it is chosen. */
-export const CONTENT_MACHINE_SOON = "The content machine runs on a megatech machine. It needs a megatech sign-in, and sign-up is coming soon.";
+/** What Create says of a content machine whose order is not paid yet. */
+export const CONTENT_NOT_PAID = "Buy the content machine first: Create agent waits until the order is paid.";
 
+/** Whether a saved config is a content machine's. */
+export const isContent = (config: unknown): boolean => typeof config === "object" && config !== null && (config as Record<string, unknown>).machine === "content";
+
+/** A content machine's paid order, or why there is none. */
+export function contentFrom(config: unknown): Readonly<{ orderId: string }> | { problem: string } {
+  const value = typeof config === "object" && config !== null ? (config as Record<string, unknown>) : {};
+  if (value.machine !== "content") return { problem: "Choose which agent to make." };
+  if (typeof value.orderId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value.orderId)) return { problem: CONTENT_NOT_PAID };
+  return { orderId: value.orderId };
+}
+
+/** A personal agent's choices. A content machine is read by `contentFrom`, never here: this runs docker. */
 export function chosenFrom(config: unknown): Chosen | { problem: string } {
   const value = typeof config === "object" && config !== null ? (config as Record<string, unknown>) : {};
-  // First, before anything else is read: whatever else the config holds, a content machine makes no agent and runs no command.
-  if (value.machine !== undefined) return { problem: value.machine === "content" ? CONTENT_MACHINE_SOON : "Choose which agent to make." };
+  // First, before anything else is read: whatever else the config holds, a content machine runs no docker command.
+  if (value.machine !== undefined) return { problem: value.machine === "content" ? "A content machine is not made on this computer." : "Choose which agent to make." };
   if (value.place === "hosted") return { problem: "Hosted is coming soon." };
   if (value.place !== "local") return { problem: "Choose where the agent runs." };
   if (typeof value.selfUpdate !== "boolean") return { problem: "Answer the question about updating itself." };
