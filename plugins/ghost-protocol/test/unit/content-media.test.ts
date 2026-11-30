@@ -5,7 +5,7 @@ import manifest from "../../manifest.json" with { type: "json" };
 
 // A content machine's videos: the object keys, the names a local file gets, the curl config on stdin, the processes, and the listing.
 
-const PUT = "https://d1b59827fd00f22e15134cd7528f2468.r2.cloudflarestorage.com/s9-content-machine-media-production/machines/b/raw/a.mp4?X-Amz-Credential=k%2F20261130%2Fauto%2Fs3%2Faws4_request&X-Amz-Signature=ab";
+const PUT = "https://d1b59827fd00f22e15134cd7528f2468.r2.cloudflarestorage.com/media-bucket/machines/b/raw/a.mp4?X-Amz-Credential=k%2F20261130%2Fauto%2Fs3%2Faws4_request&X-Amz-Signature=ab";
 
 describe("keys and names", () => {
   it("makes the whole object key, and the folder's for a listing", () => {
@@ -85,8 +85,8 @@ describe("the listing", () => {
   });
 
   it("is read with one GET of the link, through Buzz's request", async () => {
-    const { host, sent } = contentHost({ [`GET /s9-content-machine-media-production`]: json(200, XML) });
-    const files = await readListing(host, "https://d1b59827fd00f22e15134cd7528f2468.r2.cloudflarestorage.com/s9-content-machine-media-production?list-type=2", `machines/${AGENT}/raw/`);
+    const { host, sent } = contentHost({ [`GET /media-bucket`]: json(200, XML) });
+    const files = await readListing(host, "https://d1b59827fd00f22e15134cd7528f2468.r2.cloudflarestorage.com/media-bucket?list-type=2", `machines/${AGENT}/raw/`);
     expect(files.map((f) => f.name)).toEqual(["new & shiny.mp4", "old.mp4"]);
     expect(sent.map((s) => [s.method, s.headers])).toEqual([["GET", {}]]);
     const refused = contentHost({ "GET /b": json(403, "<Error/>") });

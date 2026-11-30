@@ -5,7 +5,7 @@ import { AGENT, API, COMMUNITY, contentHost, json, machineBody, ORDER, OWNER, SI
 // Each route the plugin calls, as the order service's contract has it: the method, the path, the bearer, the body and how long it waits,
 // and what of the answer is read.
 
-const LINK = "https://6b04048c38c73e01c0a910397df2f45e.r2.cloudflarestorage.com/s9-content-machine-media-staging/machines/x?X-Amz-Signature=1";
+const LINK = "https://6b04048c38c73e01c0a910397df2f45e.r2.cloudflarestorage.com/media-bucket/machines/x?X-Amz-Signature=1";
 
 describe("the routes", () => {
   it("send what the contract asks, with the session as a bearer", async () => {
