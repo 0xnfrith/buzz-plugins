@@ -52,16 +52,20 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
   // Its own tabs in the panel of the agents of this type, and in no other agent's: GHOST Protocol's for a personal agent, and a content
   // machine's for a content machine (its config says which).
   const ours = (agent: { type: string }) => agent.type === `${PLUGIN_ID}/${TYPE_ID}`;
+  // A content machine by its config, or by this computer's own record of the machines it made: Buzz does not always hand a remote
+  // agent's tab the config it was created with (seen 2026-11-30: a content machine showed the GHOST Protocol tab).
+  const machine = (agent: { pubkey?: string; config?: unknown }) =>
+    isContent(agent.config) || (typeof agent.pubkey === "string" && content.machine(agent.pubkey) !== undefined);
   ctx.agents.registerTab({
     id: "ghost-protocol",
     title: "GHOST Protocol",
     component: createAgentTab(ctx.host, book),
-    when: (agent) => ours(agent) && !isContent(agent.config),
+    when: (agent) => ours(agent) && !machine(agent),
   });
   ctx.agents.registerTab({
     id: "content-machine",
     title: "Content machine",
     component: createContentTab({ host: ctx.host, relay: ctx.relay, store: content }),
-    when: (agent) => ours(agent) && isContent(agent.config),
+    when: (agent) => ours(agent) && machine(agent),
   });
 }

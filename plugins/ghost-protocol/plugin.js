@@ -3879,11 +3879,12 @@ function apply(ctx) {
 		...createParts(progress, secrets, ContentForm)
 	}));
 	const ours = (agent) => agent.type === `${PLUGIN_ID}/${TYPE_ID}`;
+	const machine = (agent) => isContent(agent.config) || typeof agent.pubkey === "string" && content.machine(agent.pubkey) !== void 0;
 	ctx.agents.registerTab({
 		id: "ghost-protocol",
 		title: "GHOST Protocol",
 		component: createAgentTab(ctx.host, book),
-		when: (agent) => ours(agent) && !isContent(agent.config)
+		when: (agent) => ours(agent) && !machine(agent)
 	});
 	ctx.agents.registerTab({
 		id: "content-machine",
@@ -3893,7 +3894,7 @@ function apply(ctx) {
 			relay: ctx.relay,
 			store: content
 		}),
-		when: (agent) => ours(agent) && isContent(agent.config)
+		when: (agent) => ours(agent) && machine(agent)
 	});
 }
 export { PLUGIN_ID, apply, inject };
