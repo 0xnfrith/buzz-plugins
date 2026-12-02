@@ -64,6 +64,18 @@ export function readOverride(): string | null {
   }
 }
 
+/** Sets the override on this computer (`staging`), or takes it away (`null`): the switch on the buy form. False when the storage would not take it. */
+export function writeOverride(stage: Stage | null): boolean {
+  try {
+    if (typeof localStorage === "undefined") return false;
+    if (stage === null) localStorage.removeItem(STAGE_OVERRIDE_KEY);
+    else localStorage.setItem(STAGE_OVERRIDE_KEY, stage);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Each hosted machine's buy page on the website. */
 const BUY_PAGE: Readonly<Record<Product, string>> = { content: "/buy/content-machine/", ripper: "/buy/ripper/" };
 

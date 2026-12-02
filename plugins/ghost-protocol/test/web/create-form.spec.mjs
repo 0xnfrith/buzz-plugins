@@ -96,6 +96,19 @@ test("each choice says where it runs, and Content machine, hosted shows its buy 
   // Nothing is asked of Megatech until a button is pressed: the first step is a button, and the order field is empty.
   await expect(buy.getByRole("button", { name: "Get a buy link" })).toBeVisible();
   await expect(buy.getByLabel("Megatech order")).toHaveValue("");
+  // The testers' switch: off by default; on, it says how to pay on staging and keeps the stage on this computer; off again, it is gone.
+  const staging = buy.getByRole("checkbox", { name: "Use Megatech staging (for testers)" });
+  const override = () => page.evaluate(() => localStorage.getItem("megatech.ghost-protocol.content-stage"));
+  await expect(staging).not.toBeChecked();
+  await expect(buy.locator('[data-gp="staging-note"]')).toHaveCount(0);
+  await staging.check();
+  await expect(staging).toBeChecked();
+  await expect(buy.locator('[data-gp="staging-note"]')).toContainText("4242 4242 4242 4242");
+  expect(await override()).toBe("staging");
+  await staging.uncheck();
+  await expect(staging).not.toBeChecked();
+  await expect(buy.locator('[data-gp="staging-note"]')).toHaveCount(0);
+  expect(await override()).toBeNull();
   // The personal agent's two questions are not shown, and there are no steps to press Create for.
   await expect(form(page).getByText(QUESTION, { exact: true })).toHaveCount(0);
   await expect(form(page).getByLabel("Claude setup token")).toHaveCount(0);

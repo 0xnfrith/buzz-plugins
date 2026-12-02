@@ -2,14 +2,15 @@
 // service (a code, Buzz's signature over its digest, a session) and gives the website's buy page for that code, where the person signs in
 // to Megatech and pays. The order's id comes back only to that page, so the person pastes it (or the page's whole address) here; the form
 // then asks after the order until it is paid, puts the order in the config and lets Create go. Nothing is called until a button is pressed,
-// unless this computer already holds a purchase in progress for this community and owner.
+// unless this computer already holds a purchase in progress for this community and owner. A tester can switch the form to Megatech's
+// staging (test cards, staging machines) before buying: the switch sets the stage override (src/content/stage.ts) on this computer.
 import type { Relay } from "../agents.d";
 import type { Host } from "../buzz";
 import type { Order } from "../content/api";
 import { sessionDeps, type MachineDeps } from "../content/machine";
 import { activeOrderId, CLOSED_TEXT, isPaid, orderFor, parseOrderId, readyFor, stageOf, waitForPaid } from "../content/order";
 import { signIn, withSession } from "../content/session";
-import { buyUrl, communityOf, readOverride, stageFor } from "../content/stage";
+import { buyUrl, communityOf, readOverride, stageFor, writeOverride } from "../content/stage";
 import { scopeOf, type ContentStore } from "../content/store";
 import { sleep } from "../gp/host";
 import { productOf, type Config } from "../gp/config";
@@ -47,7 +48,8 @@ export function createContentForm(deps: ContentFormDeps) {
     const signedIn = who !== undefined;
     const scope = who === undefined ? "" : scopeOf(who.community, who.owner);
     const purchase = who === undefined ? undefined : store.purchase(scope);
-    const stage = community === undefined ? "production" : stageFor(community, readOverride());
+    const [override, setOverride] = React.useState(() => readOverride());
+    const stage = community === undefined ? "production" : stageFor(community, override);
     const product = productOf(config);
 
     const [busy, setBusy] = React.useState(false);
@@ -124,6 +126,15 @@ export function createContentForm(deps: ContentFormDeps) {
       store.setPurchase(scope, { ...kept, orderId: id, ...(product === "ripper" ? { product } : {}) });
       setAgain((n) => n + 1);
     };
+    // The tester's switch: a purchase begun on one stage is no use on the other, so it starts over.
+    const useStaging = (on: boolean) => {
+      // Off is "no override", unless the community is itself a staging one: then it has to say production.
+      writeOverride(on ? "staging" : community !== undefined && stageFor(community, null) === "staging" ? "production" : null);
+      setOverride(readOverride());
+      if (who !== undefined) store.clearPurchase(scope);
+      setOrder(undefined);
+      setProblem("");
+    };
     const startOver = () => {
       store.clearPurchase(scope);
       setOrder(undefined);
@@ -146,6 +157,15 @@ export function createContentForm(deps: ContentFormDeps) {
               <p className="gp-hint">
                 It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech&rsquo;s website; this form waits for the payment.
               </p>
+              <label className="gp-row" data-gp="staging-switch">
+                <input type="checkbox" checked={stage === "staging"} disabled={off} onChange={(event) => useStaging(event.target.checked)} />
+                <span>Use Megatech staging (for testers)</span>
+              </label>
+              {stage === "staging" && (
+                <p className="gp-hint" data-gp="staging-note">
+                  Staging is Megatech&rsquo;s test site: pay with the test card 4242 4242 4242 4242, any future date and any CVC, and nothing is charged. Keep this on while you use a machine bought here.
+                </p>
+              )}
               {live ? (
                 <div className="gp-create-fields" data-gp="buy-link">
                   <div className="gp-row">

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { buyUrl, communityOf, STAGES, stageFor } from "../../src/content/stage";
+import { describe, expect, it, vi } from "vitest";
+import { buyUrl, communityOf, readOverride, STAGE_OVERRIDE_KEY, STAGES, stageFor, writeOverride } from "../../src/content/stage";
 import { createContentStore, scopeOf } from "../../src/content/store";
 import manifest from "../../manifest.json" with { type: "json" };
 import { AGENT, CODE, COMMUNITY, memoryStorage, ORDER, OWNER, TOKEN } from "./support/content-host";
@@ -27,6 +27,30 @@ describe("the stage", () => {
     expect(STAGES.staging.site).toBe("https://megatech-staging.systems");
     const origins = [STAGES.production.api, STAGES.staging.api, STAGES.production.media, STAGES.staging.media];
     expect([...manifest.host.networkOrigins].sort()).toEqual([...origins].sort());
+  });
+
+  it("the buy form's switch sets the override on this computer and takes it away, and says when there is no storage to keep it", () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, String(v)),
+      removeItem: (k: string) => void data.delete(k),
+    });
+    try {
+      expect(readOverride()).toBeNull();
+      expect(writeOverride("staging")).toBe(true);
+      expect([data.get(STAGE_OVERRIDE_KEY), readOverride()]).toEqual(["staging", "staging"]);
+      expect(stageFor("wss://relay.megatech.systems", readOverride())).toBe("staging");
+      expect(writeOverride(null)).toBe(true);
+      expect([data.has(STAGE_OVERRIDE_KEY), readOverride()]).toEqual([false, null]);
+      expect(stageFor("wss://relay.megatech.systems", readOverride())).toBe("production");
+      // A staging community is switched off by saying production, not by taking the override away.
+      expect(writeOverride("production")).toBe(true);
+      expect(stageFor("wss://relay.megatech-staging.systems", readOverride())).toBe("production");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(writeOverride("staging")).toBe(false);
   });
 
   it("gives the buy page for a code", () => {

@@ -448,6 +448,17 @@ function readOverride() {
 		return null;
 	}
 }
+/** Sets the override on this computer (`staging`), or takes it away (`null`): the switch on the buy form. False when the storage would not take it. */
+function writeOverride(stage) {
+	try {
+		if (typeof localStorage === "undefined") return false;
+		if (stage === null) localStorage.removeItem(STAGE_OVERRIDE_KEY);
+		else localStorage.setItem(STAGE_OVERRIDE_KEY, stage);
+		return true;
+	} catch {
+		return false;
+	}
+}
 /** Each hosted machine's buy page on the website. */
 var BUY_PAGE = {
 	content: "/buy/content-machine/",
@@ -3056,7 +3067,8 @@ function createContentForm(deps) {
 		const signedIn = who !== void 0;
 		const scope = who === void 0 ? "" : scopeOf(who.community, who.owner);
 		const purchase = who === void 0 ? void 0 : store.purchase(scope);
-		const stage = community === void 0 ? "production" : stageFor(community, readOverride());
+		const [override, setOverride] = React.useState(() => readOverride());
+		const stage = community === void 0 ? "production" : stageFor(community, override);
 		const product = productOf(config);
 		const [busy, setBusy] = React.useState(false);
 		const [problem, setProblem] = React.useState("");
@@ -3151,6 +3163,13 @@ function createContentForm(deps) {
 			});
 			setAgain((n) => n + 1);
 		};
+		const useStaging = (on) => {
+			writeOverride(on ? "staging" : community !== void 0 && stageFor(community, null) === "staging" ? "production" : null);
+			setOverride(readOverride());
+			if (who !== void 0) store.clearPurchase(scope);
+			setOrder(void 0);
+			setProblem("");
+		};
 		const startOver = () => {
 			store.clearPurchase(scope);
 			setOrder(void 0);
@@ -3168,7 +3187,18 @@ function createContentForm(deps) {
 		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("fieldset", {
 			className: "gp-create-group",
 			"data-gp": "content-machine"
-		}, /* @__PURE__ */ React.createElement("legend", null, BUY_LEGEND[product]), orderId === void 0 || closed ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech’s website; this form waits for the payment."), live ? /* @__PURE__ */ React.createElement("div", {
+		}, /* @__PURE__ */ React.createElement("legend", null, BUY_LEGEND[product]), orderId === void 0 || closed ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech’s website; this form waits for the payment."), /* @__PURE__ */ React.createElement("label", {
+			className: "gp-row",
+			"data-gp": "staging-switch"
+		}, /* @__PURE__ */ React.createElement("input", {
+			type: "checkbox",
+			checked: stage === "staging",
+			disabled: off,
+			onChange: (event) => useStaging(event.target.checked)
+		}), /* @__PURE__ */ React.createElement("span", null, "Use Megatech staging (for testers)")), stage === "staging" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			"data-gp": "staging-note"
+		}, "Staging is Megatech’s test site: pay with the test card 4242 4242 4242 4242, any future date and any CVC, and nothing is charged. Keep this on while you use a machine bought here."), live ? /* @__PURE__ */ React.createElement("div", {
 			className: "gp-create-fields",
 			"data-gp": "buy-link"
 		}, /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("a", {

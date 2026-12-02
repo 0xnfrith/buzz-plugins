@@ -115,7 +115,7 @@ An interface number the plugin does not know stops Create with *Update this plug
 
 **Deleting it.** Buzz's **Delete** has Megatech retire the machine (`DELETE /v1/machines/<key>`). **It does not end the subscription:** ask Megatech to end it. While a start is still running (about two minutes), the removal is refused and says so; delete again after.
 
-**Which Megatech.** A community whose address is under `megatech-staging.systems` uses Megatech's staging order service and site; every other community uses production. A tester can set `megatech.ghost-protocol.content-stage` to `staging` in this computer's browser storage to use staging from any community.
+**Which Megatech.** A community whose address is under `megatech-staging.systems` uses Megatech's staging order service and site; every other community uses production. A tester can use staging from any community with **Use Megatech staging (for testers)** on the buy step of the form. It sets `megatech.ghost-protocol.content-stage` to `staging` in this computer's browser storage, and unchecking it takes that away (on a staging community, it sets `production`). On staging, the form says to pay with the test card `4242 4242 4242 4242` (any future date, any CVC), which charges nothing. Switching drops a purchase in progress, since an order on one stage is no use on the other. The machine's tab reads the same setting, so a tester keeps it on while using a machine bought on staging.
 
 ## What it asks for
 
