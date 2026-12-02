@@ -4,10 +4,15 @@
 // owner's other devices.
 import { CLAUDE_LEADS, type ClaudeWay } from "./constants";
 
+/** What a hosted machine bought from Megatech is: the content machine, or Ripper. Both are bought and made the same way (src/content); they differ in the page they are bought on. */
+export type Product = "content" | "ripper";
+
 export type Config = Readonly<{
   /** Which agent the person chose. Absent is a personal agent, as every agent made before this field was: its saved config has none.
-   * "content" is a hosted content machine, bought from Megatech (src/content). */
+   * "content" is a hosted machine, bought from Megatech (src/content): a content machine, or Ripper when `product` says so. */
   machine?: "content";
+  /** Which hosted machine "content" is. Absent is the content machine, as every one made before this field was; only "ripper" is read, any other value is the content machine. */
+  product?: "ripper";
   /** A content machine's paid order, which `provision` claims a machine for. Set by the form once the order is paid. */
   orderId?: string;
   /** Where it runs. "hosted" is not a choice yet: the form shows it disabled, and nothing accepts it. */
@@ -25,6 +30,19 @@ export type Chosen = Readonly<{ selfUpdate: boolean; claudeWay: ClaudeWay }>;
 
 /** What Create says of a content machine whose order is not paid yet. */
 export const CONTENT_NOT_PAID = "Buy the content machine first: Create agent waits until the order is paid.";
+
+/** Which hosted machine a config chose: Ripper when it says so, the content machine otherwise. */
+export const productOf = (config: unknown): Product => (typeof config === "object" && config !== null && (config as Record<string, unknown>).product === "ripper" ? "ripper" : "content");
+
+/**
+ * The config for a hosted machine of `product`. Choosing the other one drops the paid order: an order is bought on one product's page, and
+ * the machine Create makes is the order's, whatever the form says.
+ */
+export function withProduct(config: Config, product: Product): Config {
+  const { product: _was, orderId, ...rest } = config;
+  const same = productOf(config) === product && config.machine === "content";
+  return { ...rest, machine: "content", ...(product === "ripper" ? { product } : {}), ...(same && orderId !== undefined ? { orderId } : {}) };
+}
 
 /** Whether a saved config is a content machine's. */
 export const isContent = (config: unknown): boolean => typeof config === "object" && config !== null && (config as Record<string, unknown>).machine === "content";

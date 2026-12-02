@@ -8,12 +8,12 @@ import type { Relay } from "../agents.d";
 import type { Host } from "../buzz";
 import type { Order } from "../content/api";
 import { sessionDeps, type MachineDeps } from "../content/machine";
-import { activeOrderId, CLOSED_TEXT, isPaid, parseOrderId, readyFor, stageOf, waitForPaid } from "../content/order";
+import { activeOrderId, CLOSED_TEXT, isPaid, orderFor, parseOrderId, readyFor, stageOf, waitForPaid } from "../content/order";
 import { signIn, withSession } from "../content/session";
 import { buyUrl, communityOf, readOverride, stageFor, writeOverride } from "../content/stage";
 import { scopeOf, type ContentStore } from "../content/store";
 import { sleep } from "../gp/host";
-import type { Config } from "../gp/config";
+import { productOf, type Config } from "../gp/config";
 import { React } from "../react";
 
 export type ContentFormProps = Readonly<{
@@ -28,6 +28,9 @@ export type ContentFormDeps = Readonly<{ host: Host; relay: Relay; store: Conten
 /** What the person reads about Claude, here and in the agent's tab. */
 export const CLAUDE_NOTE =
   "Once it runs, the agent sends you a direct message with a “Sign in to Claude” link. Open it, sign in with your Claude account, and paste the code it shows back into that message thread.";
+
+/** The legend of the buy step: what is being bought. */
+export const BUY_LEGEND = { content: "Buy a content machine", ripper: "Buy Ripper" } as const;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const timeOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -47,6 +50,7 @@ export function createContentForm(deps: ContentFormDeps) {
     const purchase = who === undefined ? undefined : store.purchase(scope);
     const [override, setOverride] = React.useState(() => readOverride());
     const stage = community === undefined ? "production" : stageFor(community, override);
+    const product = productOf(config);
 
     const [busy, setBusy] = React.useState(false);
     const [problem, setProblem] = React.useState("");
@@ -61,8 +65,8 @@ export function createContentForm(deps: ContentFormDeps) {
     }, []);
 
     const machineDeps: MachineDeps = { host, store, owner: () => owner ?? "", now };
-    // The order pasted here, or, once Create has started (and the purchase may be spent), the one the settings name.
-    const orderId = activeOrderId(purchase?.orderId, config.orderId);
+    // The order pasted here for this product, or, once Create has started (and the purchase may be spent), the one the settings name.
+    const orderId = activeOrderId(orderFor(purchase, product), config.orderId);
     const paid = isPaid(order, orderId);
     const ready = readyFor(config.orderId, order);
     React.useEffect(() => {
@@ -89,7 +93,7 @@ export function createContentForm(deps: ContentFormDeps) {
     if (who === undefined) {
       return (
         <fieldset className="gp-create-group" data-gp="content-machine">
-          <legend>Buy a content machine</legend>
+          <legend>{BUY_LEGEND[product]}</legend>
           <p className="gp-hint" role="status">
             Connect to your community and sign in to Buzz first.
           </p>
@@ -118,7 +122,8 @@ export function createContentForm(deps: ContentFormDeps) {
       }
       setPasted("");
       setOrder(undefined);
-      store.setPurchase(scope, { ...(purchase ?? {}), orderId: id });
+      const { product: _other, ...kept } = purchase ?? {};
+      store.setPurchase(scope, { ...kept, orderId: id, ...(product === "ripper" ? { product } : {}) });
       setAgain((n) => n + 1);
     };
     // The tester's switch: a purchase begun on one stage is no use on the other, so it starts over.
@@ -146,7 +151,7 @@ export function createContentForm(deps: ContentFormDeps) {
     return (
       <>
         <fieldset className="gp-create-group" data-gp="content-machine">
-          <legend>Buy a content machine</legend>
+          <legend>{BUY_LEGEND[product]}</legend>
           {orderId === undefined || closed ? (
             <>
               <p className="gp-hint">
@@ -164,7 +169,7 @@ export function createContentForm(deps: ContentFormDeps) {
               {live ? (
                 <div className="gp-create-fields" data-gp="buy-link">
                   <div className="gp-row">
-                    <a className="gp-button" href={buyUrl(stage, code ?? "")} target="_blank" rel="noopener noreferrer">
+                    <a className="gp-button" href={buyUrl(stage, code ?? "", product)} target="_blank" rel="noopener noreferrer">
                       Open Megatech to buy
                     </a>
                     <button type="button" className="gp-button" disabled={off} onClick={() => void getLink()}>

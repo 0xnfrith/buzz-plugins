@@ -58,6 +58,13 @@ describe("the stage", () => {
     expect(buyUrl("staging", CODE)).toBe(`https://megatech-staging.systems/buy/content-machine/?code=${CODE}`);
   });
 
+  it("gives Ripper's own buy page, and the content machine's when no product is named", () => {
+    expect(buyUrl("production", CODE, "ripper")).toBe(`https://megatech.systems/buy/ripper/?code=${CODE}`);
+    expect(buyUrl("staging", CODE, "ripper")).toBe(`https://megatech-staging.systems/buy/ripper/?code=${CODE}`);
+    expect(buyUrl("production", CODE, "content")).toBe(buyUrl("production", CODE));
+    expect(buyUrl("staging", "a b&c", "ripper")).toBe("https://megatech-staging.systems/buy/ripper/?code=a%20b%26c");
+  });
+
   it("writes a community's origin the way Buzz hands it to a type: wss, lower-case host, no trailing slash", () => {
     expect(communityOf("https://Relay.Example.com/")).toBe("wss://relay.example.com");
     expect(communityOf("wss://relay.example.com")).toBe("wss://relay.example.com");
@@ -86,6 +93,21 @@ describe("the content store", () => {
     expect([store.purchase(scope), store.session(scope), store.machine(AGENT)]).toEqual([undefined, undefined, undefined]);
     expect(changes).toBe(7);
     expect(store.version()).toBe(7);
+  });
+
+  it("keeps the product a pasted order was for, and reads one with none as the content machine's", () => {
+    const { memory, storage } = memoryStorage();
+    const store = createContentStore(storage);
+    const scope = scopeOf(COMMUNITY, OWNER);
+    store.setPurchase(scope, { code: CODE, codeExpiresAt: 7, orderId: ORDER, product: "ripper" });
+    expect(createContentStore(storage).purchase(scope)).toEqual({ code: CODE, codeExpiresAt: 7, orderId: ORDER, product: "ripper" });
+    store.setPurchase(scope, { code: CODE, codeExpiresAt: 7, orderId: ORDER });
+    expect(createContentStore(storage).purchase(scope)).toEqual({ code: CODE, codeExpiresAt: 7, orderId: ORDER });
+    // Another value, or a product with no order, is not kept.
+    for (const [value, purchase] of [["content", { code: CODE, codeExpiresAt: 7, orderId: ORDER }], ["other", { code: CODE, codeExpiresAt: 7, orderId: ORDER }], ["ripper", { code: CODE, codeExpiresAt: 7 }]] as const) {
+      memory.set("megatech.ghost-protocol.content", JSON.stringify({ purchases: { [scope]: { ...purchase, product: value } } }));
+      expect(createContentStore(storage).purchase(scope), value).toEqual(purchase);
+    }
   });
 
   it("drops whatever in that storage is not of the right shape, and survives text that is not JSON", () => {

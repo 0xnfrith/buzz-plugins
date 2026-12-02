@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONTENT_NOT_PAID, chosenFrom, contentFrom, isContent, startingConfig } from "../../src/gp/config";
+import { CONTENT_NOT_PAID, chosenFrom, contentFrom, isContent, productOf, startingConfig, withProduct, type Config } from "../../src/gp/config";
 
 // The config Buzz keeps with each agent, read the way provision and activate read it: a personal agent on this computer with both
 // questions answered, or a content machine with its paid order, is a config that makes anything.
@@ -50,5 +50,40 @@ describe("contentFrom", () => {
   it("knows a content machine's config by `machine` alone", () => {
     expect(isContent({ machine: "content" })).toBe(true);
     for (const config of [saved, undefined, null, "content", { machine: "personal" }]) expect(isContent(config), String(config)).toBe(false);
+  });
+  it("reads Ripper's config like a content machine's: the same paid order, and still no docker", () => {
+    const ripper = { machine: "content", product: "ripper", orderId: ORDER };
+    expect(isContent(ripper)).toBe(true);
+    expect(contentFrom(ripper)).toEqual({ orderId: ORDER });
+    expect(contentFrom({ machine: "content", product: "ripper" })).toEqual({ problem: CONTENT_NOT_PAID });
+    expect(chosenFrom(ripper)).toEqual({ problem: "A content machine is not made on this computer." });
+    // `product` alone never makes a personal config a hosted one.
+    expect(chosenFrom({ ...saved, product: "ripper" })).toEqual({ selfUpdate: true, claudeWay: "token" });
+  });
+});
+
+describe("which hosted machine a config chose", () => {
+  const ORDER = "11111111-2222-4333-8444-555555555555";
+  it("is Ripper only when `product` says ripper: no `product`, and any other value, is the content machine", () => {
+    expect(productOf({ machine: "content", product: "ripper" })).toBe("ripper");
+    for (const config of [{ machine: "content" }, { machine: "content", product: "content" }, { machine: "content", product: "Ripper" }, { product: 5 }, saved, undefined, null, "ripper"]) {
+      expect(productOf(config), JSON.stringify(config)).toBe("content");
+    }
+  });
+  it("makes the config of the product chosen, with no `product` for the content machine", () => {
+    const start: Config = startingConfig();
+    expect(withProduct(start, "content")).toEqual({ ...start, machine: "content" });
+    expect(withProduct(start, "ripper")).toEqual({ ...start, machine: "content", product: "ripper" });
+    expect(withProduct(withProduct(start, "ripper"), "content")).not.toHaveProperty("product");
+  });
+  it("keeps the paid order when the same product is chosen again, and drops it for the other one: an order is bought on one product's page", () => {
+    const content: Config = { ...startingConfig(), machine: "content", orderId: ORDER };
+    const ripper: Config = { ...startingConfig(), machine: "content", product: "ripper", orderId: ORDER };
+    expect(withProduct(content, "content")).toEqual(content);
+    expect(withProduct(ripper, "ripper")).toEqual(ripper);
+    expect(withProduct(content, "ripper")).toEqual({ ...startingConfig(), machine: "content", product: "ripper" });
+    expect(withProduct(ripper, "content")).toEqual({ ...startingConfig(), machine: "content" });
+    // Never carries an order in from the personal agent's config, which has none.
+    for (const product of ["content", "ripper"] as const) expect(withProduct({ ...startingConfig(), orderId: ORDER }, product), product).not.toHaveProperty("orderId");
   });
 });

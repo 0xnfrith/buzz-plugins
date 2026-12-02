@@ -1,0 +1,54 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { BUY_LEGEND } from "../../src/ui/ContentForm";
+
+// The two forms that carry the product to the buy step. Their pieces are tested one by one (the product in the configuration, the buy page per
+// product and stage, the stored purchase, the order read back for its own product), but nothing runs the forms that call them in a unit test:
+// the browser spec checks the choice and the legend, and never reaches the link. A form that left the product out of one of these calls would send a
+// person who chose Ripper to the content machine's page, or show an order bought for one product on the other's form. So each call is pinned
+// here, as the source says it.
+
+const folder = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const content = readFileSync(join(folder, "src/ui/ContentForm.tsx"), "utf8");
+const create = readFileSync(join(folder, "src/ui/CreateForm.tsx"), "utf8");
+const count = (text: string, part: string): number => text.split(part).length - 1;
+
+describe("ContentForm: what the product decides", () => {
+  it("reads the product from the settings, once, and every use below is of that one", () => {
+    expect(count(content, "const product = productOf(config);")).toBe(1);
+  });
+
+  it("opens the buy page of the product: the link names the product, and no call leaves it out", () => {
+    expect(count(content, 'buyUrl(stage, code ?? "", product)')).toBe(1);
+    expect(count(content, 'buyUrl(stage, code ?? "")')).toBe(0);
+    expect(count(content, "buyUrl(")).toBe(1);
+  });
+
+  it("shows the order pasted for this product, and no other: the order is read back for its own product", () => {
+    expect(count(content, "activeOrderId(orderFor(purchase, product), config.orderId)")).toBe(1);
+    expect(count(content, "purchase?.orderId")).toBe(0);
+  });
+
+  it("keeps the product of a pasted order, and takes the other product's off a new one", () => {
+    expect(count(content, "const { product: _other, ...kept } = purchase ?? {};")).toBe(1);
+    expect(count(content, 'store.setPurchase(scope, { ...kept, orderId: id, ...(product === "ripper" ? { product } : {}) });')).toBe(1);
+  });
+
+  it("names what is being bought, in both steps of the form", () => {
+    expect(count(content, "<legend>{BUY_LEGEND[product]}</legend>")).toBe(2);
+    expect(BUY_LEGEND).toEqual({ content: "Buy a content machine", ripper: "Buy Ripper" });
+  });
+});
+
+describe("CreateForm: the choice between the two hosted machines", () => {
+  it("saves the product with the choice, and takes it away with the other", () => {
+    expect(count(create, 'onChange={() => onChange(withProduct(config, "content"))}')).toBe(1);
+    expect(count(create, 'onChange={() => onChange(withProduct(config, "ripper"))}')).toBe(1);
+    expect(count(create, 'value="content"')).toBe(1);
+    expect(count(create, 'value="ripper"')).toBe(1);
+    expect(count(create, 'checked={content && product === "content"}')).toBe(1);
+    expect(count(create, 'checked={content && product === "ripper"}')).toBe(1);
+  });
+});
