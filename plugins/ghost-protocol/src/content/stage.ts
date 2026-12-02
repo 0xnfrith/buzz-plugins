@@ -63,5 +63,17 @@ export function readOverride(): string | null {
   }
 }
 
+/** Sets the override on this computer (`staging`), or takes it away (`null`): the switch on the buy form. False when the storage would not take it. */
+export function writeOverride(stage: Stage | null): boolean {
+  try {
+    if (typeof localStorage === "undefined") return false;
+    if (stage === null) localStorage.removeItem(STAGE_OVERRIDE_KEY);
+    else localStorage.setItem(STAGE_OVERRIDE_KEY, stage);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The website's buy page for a code the plugin has proven: Megatech's sign-in and the payment are there. */
 export const buyUrl = (stage: Stage, code: string): string => `${STAGES[stage].site}/buy/content-machine/?code=${encodeURIComponent(code)}`;
