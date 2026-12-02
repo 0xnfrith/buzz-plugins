@@ -47,6 +47,7 @@ describe("the type", () => {
     expect(type.defaults().config).not.toHaveProperty("machine");
     expect(type.summary?.({})).toBe("On this computer");
     expect(type.summary?.({ config: { ...type.defaults().config, machine: "content" } })).toBe("Content machine, hosted by Megatech");
+    expect(type.summary?.({ config: { ...type.defaults().config, machine: "content", product: "ripper" } })).toBe("Ripper, hosted by Megatech");
   });
 
   it("goes from the form's answers to a running agent, and back to nothing", async () => {

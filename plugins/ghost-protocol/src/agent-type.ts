@@ -10,7 +10,7 @@ import type { Host } from "./buzz";
 import type { Book } from "./gp/book";
 import { activateContent, provisionContent, removeContent } from "./content/machine";
 import type { ContentStore } from "./content/store";
-import { chosenFrom, contentFrom, isContent, startingConfig, type Config } from "./gp/config";
+import { chosenFrom, contentFrom, isContent, productOf, startingConfig, type Config } from "./gp/config";
 import { activate, CreateError, provision, remove, type Deps } from "./gp/flow";
 import { checkDocker, startOn } from "./docker";
 import { sleep } from "./gp/host";
@@ -70,9 +70,9 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
   return {
     id: TYPE_ID,
     title: "Megatech",
-    description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or a content machine, hosted by Megatech.",
+    description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or a content machine or Ripper, hosted by Megatech.",
     defaults: () => ({ config: startingConfig() }),
-    summary: (agent) => (isContent(agent.config) ? "Content machine, hosted by Megatech" : "On this computer"),
+    summary: (agent) => (isContent(agent.config) ? (productOf(agent.config) === "ripper" ? "Ripper, hosted by Megatech" : "Content machine, hosted by Megatech") : "On this computer"),
     ...(deps.CreateConfiguration ? { CreateConfiguration: deps.CreateConfiguration } : {}),
     ...(deps.Create ? { Create: deps.Create } : {}),
     remote: {

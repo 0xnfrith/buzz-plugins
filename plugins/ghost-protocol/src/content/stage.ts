@@ -1,6 +1,7 @@
 // Where a content machine is bought and run: Megatech's order service and website, one pair per stage. A community picks its stage by its
 // host: a community under megatech-staging.systems uses staging, every other one production. A tester can point any community at staging
 // with the override key below in this computer's browser storage (the value `staging` or `production`).
+import type { Product } from "../gp/config";
 
 export type Stage = "production" | "staging";
 
@@ -63,5 +64,8 @@ export function readOverride(): string | null {
   }
 }
 
-/** The website's buy page for a code the plugin has proven: Megatech's sign-in and the payment are there. */
-export const buyUrl = (stage: Stage, code: string): string => `${STAGES[stage].site}/buy/content-machine/?code=${encodeURIComponent(code)}`;
+/** Each hosted machine's buy page on the website. */
+const BUY_PAGE: Readonly<Record<Product, string>> = { content: "/buy/content-machine/", ripper: "/buy/ripper/" };
+
+/** The website's buy page for a code the plugin has proven: Megatech's sign-in and the payment are there. The content machine's, unless `product` is Ripper. */
+export const buyUrl = (stage: Stage, code: string, product: Product = "content"): string => `${STAGES[stage].site}${BUY_PAGE[product]}?code=${encodeURIComponent(code)}`;

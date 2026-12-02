@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ContentError, createApi, getOrder, type OrderState } from "../../src/content/api";
-import { activeOrderId, isPaid, parseOrderId, POLL_MS, readyFor, stageOf, waitForPaid } from "../../src/content/order";
+import { activeOrderId, isPaid, orderFor, parseOrderId, POLL_MS, readyFor, stageOf, waitForPaid } from "../../src/content/order";
 import { API, contentHost, fail, json, ORDER, TOKEN } from "./support/content-host";
 
 // Finding the order: the id the person pastes, and the polling that waits for it to be paid.
@@ -32,6 +32,14 @@ describe("which order the form works on, and when Create can go", () => {
     expect(activeOrderId(undefined, ORDER)).toBe(ORDER);
     expect(activeOrderId(OTHER, ORDER)).toBe(OTHER);
     expect(activeOrderId(undefined, undefined)).toBeUndefined();
+  });
+  it("takes a pasted order only for the product it was pasted on: an order of one is never shown on the other's form", () => {
+    expect(orderFor({ orderId: ORDER }, "content")).toBe(ORDER);
+    expect(orderFor({ orderId: ORDER }, "ripper")).toBeUndefined();
+    expect(orderFor({ orderId: ORDER, product: "ripper" }, "ripper")).toBe(ORDER);
+    expect(orderFor({ orderId: ORDER, product: "ripper" }, "content")).toBeUndefined();
+    expect(orderFor({ code: "a".repeat(32), codeExpiresAt: 1 }, "ripper")).toBeUndefined();
+    expect(orderFor(undefined, "content")).toBeUndefined();
   });
   it("lets Create go only when the settings name the order and the last answer for that same order is paid or claimed", () => {
     expect(readyFor(ORDER, answer("paid"))).toBe(true);

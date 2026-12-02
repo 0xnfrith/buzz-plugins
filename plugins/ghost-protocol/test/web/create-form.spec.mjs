@@ -24,10 +24,10 @@ test("the type is in the Harness list as Megatech, and its form asks the three t
   const fake = await arrange(page, app);
   const dialog = await openForm(page);
   await expect(dialog.getByRole("combobox", { name: "Harness" })).toContainText("Megatech");
-  // One entry in the list, called Megatech: no entry still named GHOST Protocol, and none for each of the three agent types.
+  // One entry in the list, called Megatech: no entry still named GHOST Protocol, and none for each of the agent types.
   await dialog.getByRole("combobox", { name: "Harness" }).click();
   await expect(page.getByRole("option", { name: "Megatech" })).toHaveCount(1);
-  await expect(page.getByRole("option", { name: /GHOST Protocol|Personal agent|Content machine/ })).toHaveCount(0);
+  await expect(page.getByRole("option", { name: /GHOST Protocol|Personal agent|Content machine|Ripper/ })).toHaveCount(0);
   await page.getByRole("option", { name: "Megatech" }).click(); // the same entry again: closes the list, changes nothing
   await expect(form(page).getByText("Agent type", { exact: true })).toBeVisible();
   await expect(form(page).getByRole("radio", { name: "Personal agent, this computer" })).toBeChecked();
@@ -77,8 +77,9 @@ test("each choice says where it runs, and Content machine, hosted shows its buy 
   const content = form(page).getByRole("radio", { name: "Content machine, hosted" });
   await expect(form(page).getByText("Runs in Docker, on your own computer.", { exact: true })).toBeVisible();
   await expect(form(page).getByText("Would run on a megatech machine, not on your computer.", { exact: true })).toBeVisible();
-  await expect(form(page).getByText("Runs on a megatech machine, not on your computer.", { exact: true })).toBeVisible();
-  // None of the three lines contains "on this computer": that is a listed agent's summary, and the specs wait for it by its text.
+  // The content machine and Ripper both say it, each under its own choice.
+  await expect(form(page).getByText("Runs on a megatech machine, not on your computer.", { exact: true })).toHaveCount(2);
+  // None of the lines contains "on this computer": that is a listed agent's summary, and the specs wait for it by its text.
   await expect(page.getByText("On this computer")).toHaveCount(0);
   await expect(content).toBeEnabled();
   await expect(content).not.toBeChecked();
@@ -109,6 +110,68 @@ test("each choice says where it runs, and Content machine, hosted shows its buy 
   await expect(buy).toHaveCount(0);
   await expect(form(page).getByText(QUESTION, { exact: true })).toBeVisible();
   await expect(form(page).getByRole("radio", { name: "Yes", exact: true })).toBeChecked();
+  await expect(submit).toBeEnabled();
+  expect(await gp(page)).toEqual({ calls: [], kills: 0 });
+  expect(fake.calls()).toEqual([]);
+});
+
+test("Ripper, hosted shows its own buy step, hides the personal agent's questions, and holds Create back until paid; it and the content machine are one choice at a time", async ({ page, app }) => {
+  const fake = await arrange(page, app);
+  const dialog = await openForm(page);
+  const personal = form(page).getByRole("radio", { name: "Personal agent, this computer" });
+  const content = form(page).getByRole("radio", { name: "Content machine, hosted" });
+  const ripper = form(page).getByRole("radio", { name: "Ripper, hosted" });
+  await expect(ripper).toBeEnabled();
+  await expect(ripper).not.toBeChecked();
+  await expect(form(page).locator('[data-gp="content-machine"]')).toHaveCount(0);
+
+  await fill(dialog); // a personal agent could be made now
+  const submit = dialog.getByRole("button", { name: "Create agent" });
+  await expect(submit).toBeEnabled();
+  await ripper.check();
+  await expect(ripper).toBeChecked();
+  await expect(content).not.toBeChecked();
+  await expect(personal).not.toBeChecked();
+  const buy = form(page).locator('[data-gp="content-machine"]');
+  await expect(buy).toContainText("Buy Ripper");
+  await expect(buy).not.toContainText("content machine");
+  // As for the content machine: nothing is asked of Megatech until a button is pressed, and the personal agent's questions are not shown.
+  await expect(buy.getByRole("button", { name: "Get a buy link" })).toBeVisible();
+  await expect(buy.getByLabel("Megatech order")).toHaveValue("");
+  await expect(form(page).getByText(QUESTION, { exact: true })).toHaveCount(0);
+  await expect(form(page).getByLabel("Claude setup token")).toHaveCount(0);
+  await expect(page.getByText("Press Create and the steps show here.")).toHaveCount(0);
+  await expect(submit).toBeDisabled();
+
+  // Create makes nothing while its order is not paid: the button pressed in spite of being off, Enter in the name, the form submitted by the page.
+  const untouched = async (way) => {
+    await expect(dialog, way).toBeVisible();
+    await expect(introOf(page), way).toHaveCount(0);
+    await expect(progress(page), way).toHaveCount(0);
+    expect(await gp(page), way).toEqual({ calls: [], kills: 0 });
+    expect(fake.calls(), way).toEqual([]);
+    expect(fake.state().containers, way).toEqual({});
+  };
+  await submit.click({ force: true });
+  await untouched("a press of Create");
+  await dialog.getByPlaceholder("Name").press("Enter");
+  await untouched("Enter in the name");
+  await page.locator('form[aria-label="New agent"]').evaluate((element) => element.requestSubmit());
+  await untouched("the form submitted by the page");
+
+  // The two hosted choices are one at a time, each with its own buy step.
+  await content.check();
+  await expect(content).toBeChecked();
+  await expect(ripper).not.toBeChecked();
+  await expect(buy).toContainText("Buy a content machine");
+  await ripper.check();
+  await expect(buy).toContainText("Buy Ripper");
+  await expect(submit).toBeDisabled();
+
+  // Choosing back gives the personal agent's form again, still answered, and Create is open again.
+  await personal.check();
+  await expect(buy).toHaveCount(0);
+  await expect(form(page).getByText(QUESTION, { exact: true })).toBeVisible();
   await expect(submit).toBeEnabled();
   expect(await gp(page)).toEqual({ calls: [], kills: 0 });
   expect(fake.calls()).toEqual([]);

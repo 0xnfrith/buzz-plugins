@@ -262,7 +262,7 @@ describe("the plugin's AGENTS.md", () => {
       "the address way of signing in to Claude;",
       "the desktop app on Windows and on Linux;",
       "Docker Desktop (the engine Buzz's docs expect) and other Docker engines;",
-      "the content machine in the desktop app, a real purchase, and a machine made, started or removed (its sign-in and routes were run once against Megatech's staging order service, without Buzz; see the README).",
+      "the content machine and Ripper in the desktop app, a real purchase, and a machine made, started or removed (its sign-in and routes were run once against Megatech's staging order service, without Buzz; see the README).",
     ]) {
       expect(section(agents, "What has and has not been run")).toContain(`  - ${notRun}`);
     }
@@ -302,6 +302,7 @@ describe("what the docs say of the Megatech Harness entry and the hand run", () 
       "the type in the Harness list as Megatech (one entry, and none still named GHOST Protocol)",
       "**Personal agent, hosted** disabled with *coming soon* and no call",
       "**Content machine, hosted** showing its buy step, hiding the two questions and holding Create back until its order is paid",
+      "**Ripper, hosted** showing its own buy step (**Buy Ripper**), hiding the two questions and holding Create back until its order is paid, and chosen one at a time with the content machine",
       "starting nothing from a press of Create, Enter in the name, the form submitted by the page, the button's own click method or a submit event",
     ]) {
       expect(row, part).toContain(part);

@@ -285,7 +285,10 @@ function parse(text) {
 			code: v.code,
 			codeExpiresAt: v.codeExpiresAt
 		} : {};
-		const order = typeof v.orderId === "string" && UUID$1.test(v.orderId) ? { orderId: v.orderId } : {};
+		const order = typeof v.orderId === "string" && UUID$1.test(v.orderId) ? {
+			orderId: v.orderId,
+			...v.product === "ripper" ? { product: "ripper" } : {}
+		} : {};
 		if ("code" in code || "orderId" in order) purchases[scope] = {
 			...code,
 			...order
@@ -445,8 +448,13 @@ function readOverride() {
 		return null;
 	}
 }
-/** The website's buy page for a code the plugin has proven: Megatech's sign-in and the payment are there. */
-var buyUrl = (stage, code) => `${STAGES[stage].site}/buy/content-machine/?code=${encodeURIComponent(code)}`;
+/** Each hosted machine's buy page on the website. */
+var BUY_PAGE = {
+	content: "/buy/content-machine/",
+	ripper: "/buy/ripper/"
+};
+/** The website's buy page for a code the plugin has proven: Megatech's sign-in and the payment are there. The content machine's, unless `product` is Ripper. */
+var buyUrl = (stage, code, product = "content") => `${STAGES[stage].site}${BUY_PAGE[product]}?code=${encodeURIComponent(code)}`;
 // src/content/machine.ts
 var stageOf$1 = (deps, community) => stageFor(community, (deps.override ?? readOverride)());
 /** The session deps for a community: its stage's order service, this owner. */
@@ -907,6 +915,22 @@ var startingConfig = (leads = CLAUDE_LEADS) => ({
 });
 /** What Create says of a content machine whose order is not paid yet. */
 var CONTENT_NOT_PAID = "Buy the content machine first: Create agent waits until the order is paid.";
+/** Which hosted machine a config chose: Ripper when it says so, the content machine otherwise. */
+var productOf = (config) => typeof config === "object" && config !== null && config.product === "ripper" ? "ripper" : "content";
+/**
+* The config for a hosted machine of `product`. Choosing the other one drops the paid order: an order is bought on one product's page, and
+* the machine Create makes is the order's, whatever the form says.
+*/
+function withProduct(config, product) {
+	const { product: _was, orderId, ...rest } = config;
+	const same = productOf(config) === product && config.machine === "content";
+	return {
+		...rest,
+		machine: "content",
+		...product === "ripper" ? { product } : {},
+		...same && orderId !== void 0 ? { orderId } : {}
+	};
+}
 /** Whether a saved config is a content machine's. */
 var isContent = (config) => typeof config === "object" && config !== null && config.machine === "content";
 /** A content machine's paid order, or why there is none. */
@@ -1614,9 +1638,9 @@ function agentType(deps) {
 	return {
 		id: TYPE_ID,
 		title: "Megatech",
-		description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or a content machine, hosted by Megatech.",
+		description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or a content machine or Ripper, hosted by Megatech.",
 		defaults: () => ({ config: startingConfig() }),
-		summary: (agent) => isContent(agent.config) ? "Content machine, hosted by Megatech" : "On this computer",
+		summary: (agent) => isContent(agent.config) ? productOf(agent.config) === "ripper" ? "Ripper, hosted by Megatech" : "Content machine, hosted by Megatech" : "On this computer",
 		...deps.CreateConfiguration ? { CreateConfiguration: deps.CreateConfiguration } : {},
 		...deps.Create ? { Create: deps.Create } : {},
 		remote: {
@@ -2270,6 +2294,7 @@ function createParts(progress, secrets, ContentForm) {
 		const claude = React.useSyncExternalStore(progress.subscribe, progress.view).steps.find((step) => step.id === "claude");
 		const signedIn = claude?.state === "done";
 		const content = config.machine === "content";
+		const product = productOf(config);
 		const ready = !content && config.selfUpdate !== null && (config.claudeWay === "login" || signedIn || tokenFit(token));
 		React.useEffect(() => {
 			if (!content) onReadyChange?.(ready);
@@ -2312,12 +2337,15 @@ function createParts(progress, secrets, ContentForm) {
 			type: "radio",
 			name: "gp-machine",
 			value: "content",
-			checked: content,
-			onChange: () => onChange({
-				...config,
-				machine: "content"
-			})
-		}), /* @__PURE__ */ React.createElement("span", null, "Content machine, hosted")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Runs on a megatech machine, not on your computer.")), content ? ContentForm ? /* @__PURE__ */ React.createElement(ContentForm, {
+			checked: content && product === "content",
+			onChange: () => onChange(withProduct(config, "content"))
+		}), /* @__PURE__ */ React.createElement("span", null, "Content machine, hosted")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Runs on a megatech machine, not on your computer."), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
+			type: "radio",
+			name: "gp-machine",
+			value: "ripper",
+			checked: content && product === "ripper",
+			onChange: () => onChange(withProduct(config, "ripper"))
+		}), /* @__PURE__ */ React.createElement("span", null, "Ripper, hosted")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Runs on a megatech machine, not on your computer.")), content ? ContentForm ? /* @__PURE__ */ React.createElement(ContentForm, {
 			config,
 			onChange,
 			disabled,
@@ -2326,7 +2354,7 @@ function createParts(progress, secrets, ContentForm) {
 			className: "gp-hint",
 			role: "status",
 			"data-gp": "content-machine"
-		}, "This Buzz cannot make a content machine.") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("fieldset", { className: "gp-create-group" }, /* @__PURE__ */ React.createElement("legend", null, "Your Claude account"), /* @__PURE__ */ React.createElement("p", {
+		}, "This Buzz cannot make ", product === "ripper" ? "Ripper" : "a content machine", ".") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("fieldset", { className: "gp-create-group" }, /* @__PURE__ */ React.createElement("legend", null, "Your Claude account"), /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
 			role: "status",
 			"data-gp": "claude-status"
@@ -2973,6 +3001,8 @@ var CLOSED_TEXT = {
 	expired: "That checkout expired before it was paid. Buy again.",
 	failed: "That payment could not be started. Buy again."
 };
+/** The order a purchase holds for `product`: the one pasted while the form was on that product, and none for the other. */
+var orderFor = (purchase, product) => purchase !== void 0 && (purchase.product ?? "content") === product ? purchase.orderId : void 0;
 /** The order the form works on: the one pasted on this computer, or, when that is gone, the one the agent's settings already name. */
 var activeOrderId = (pastedOrderId, configOrderId) => pastedOrderId ?? configOrderId;
 /** Whether the last answer says this order is paid (or claimed). */
@@ -3001,6 +3031,11 @@ async function waitForPaid(deps, orderId) {
 // src/ui/ContentForm.tsx
 /** What the person reads about Claude, here and in the agent's tab. */
 var CLAUDE_NOTE = "Once it runs, the agent sends you a direct message with a “Sign in to Claude” link. Open it, sign in with your Claude account, and paste the code it shows back into that message thread.";
+/** The legend of the buy step: what is being bought. */
+var BUY_LEGEND = {
+	content: "Buy a content machine",
+	ripper: "Buy Ripper"
+};
 var messageOf$1 = (error) => error instanceof Error ? error.message : String(error);
 var timeOf = (ms) => new Date(ms).toLocaleTimeString([], {
 	hour: "2-digit",
@@ -3022,6 +3057,7 @@ function createContentForm(deps) {
 		const scope = who === void 0 ? "" : scopeOf(who.community, who.owner);
 		const purchase = who === void 0 ? void 0 : store.purchase(scope);
 		const stage = community === void 0 ? "production" : stageFor(community, readOverride());
+		const product = productOf(config);
 		const [busy, setBusy] = React.useState(false);
 		const [problem, setProblem] = React.useState("");
 		const [pasted, setPasted] = React.useState("");
@@ -3038,7 +3074,7 @@ function createContentForm(deps) {
 			owner: () => owner ?? "",
 			now
 		};
-		const orderId = activeOrderId(purchase?.orderId, config.orderId);
+		const orderId = activeOrderId(orderFor(purchase, product), config.orderId);
 		const paid = isPaid(order, orderId);
 		const ready = readyFor(config.orderId, order);
 		React.useEffect(() => {
@@ -3079,7 +3115,7 @@ function createContentForm(deps) {
 		if (who === void 0) return /* @__PURE__ */ React.createElement("fieldset", {
 			className: "gp-create-group",
 			"data-gp": "content-machine"
-		}, /* @__PURE__ */ React.createElement("legend", null, "Buy a content machine"), /* @__PURE__ */ React.createElement("p", {
+		}, /* @__PURE__ */ React.createElement("legend", null, BUY_LEGEND[product]), /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
 			role: "status"
 		}, "Connect to your community and sign in to Buzz first."));
@@ -3107,9 +3143,11 @@ function createContentForm(deps) {
 			}
 			setPasted("");
 			setOrder(void 0);
+			const { product: _other, ...kept } = purchase ?? {};
 			store.setPurchase(scope, {
-				...purchase ?? {},
-				orderId: id
+				...kept,
+				orderId: id,
+				...product === "ripper" ? { product } : {}
 			});
 			setAgain((n) => n + 1);
 		};
@@ -3130,12 +3168,12 @@ function createContentForm(deps) {
 		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("fieldset", {
 			className: "gp-create-group",
 			"data-gp": "content-machine"
-		}, /* @__PURE__ */ React.createElement("legend", null, "Buy a content machine"), orderId === void 0 || closed ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech’s website; this form waits for the payment."), live ? /* @__PURE__ */ React.createElement("div", {
+		}, /* @__PURE__ */ React.createElement("legend", null, BUY_LEGEND[product]), orderId === void 0 || closed ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech’s website; this form waits for the payment."), live ? /* @__PURE__ */ React.createElement("div", {
 			className: "gp-create-fields",
 			"data-gp": "buy-link"
 		}, /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("a", {
 			className: "gp-button",
-			href: buyUrl(stage, code ?? ""),
+			href: buyUrl(stage, code ?? "", product),
 			target: "_blank",
 			rel: "noopener noreferrer"
 		}, "Open Megatech to buy"), /* @__PURE__ */ React.createElement("button", {

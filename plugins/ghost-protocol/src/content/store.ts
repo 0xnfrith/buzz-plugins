@@ -14,6 +14,8 @@ export type Purchase = Readonly<{
   codeExpiresAt?: number;
   /** The order the person pasted back, once they have. */
   orderId?: string;
+  /** The product the form was on when they pasted it. Absent is the content machine, as every order pasted before this field was. */
+  product?: "ripper";
 }>;
 
 export type MachineEntry = Readonly<{ community: string; orderId: string }>;
@@ -65,7 +67,7 @@ function parse(text: string | null): Data {
   for (const [scope, value] of Object.entries(record(raw.purchases))) {
     const v = record(value);
     const code = typeof v.code === "string" && HEX32.test(v.code) && typeof v.codeExpiresAt === "number" ? { code: v.code, codeExpiresAt: v.codeExpiresAt } : {};
-    const order = typeof v.orderId === "string" && UUID.test(v.orderId) ? { orderId: v.orderId } : {};
+    const order = typeof v.orderId === "string" && UUID.test(v.orderId) ? { orderId: v.orderId, ...(v.product === "ripper" ? { product: "ripper" as const } : {}) } : {};
     if ("code" in code || "orderId" in order) purchases[scope] = { ...code, ...order };
   }
   const machines: Record<string, MachineEntry> = {};

@@ -1,11 +1,11 @@
 // The Megatech part of Buzz's "New agent" dialog: which agent to make (a personal agent on this computer, a hosted one that is coming
-// soon, or a content machine, which is bought from Megatech and runs on Megatech's machine), then, for the personal agent on this computer,
-// the Claude account, the question about updating itself, and the steps of Create as they happen; for the content machine, its own form
-// (src/ui/ContentForm.tsx), which holds Create back until its order is paid. Buzz owns the dialog, the name, the avatar and the Create
+// soon, a content machine, or Ripper, which are bought from Megatech and run on Megatech's machine), then, for the personal agent on this
+// computer, the Claude account, the question about updating itself, and the steps of Create as they happen; for a content machine or
+// Ripper, their own form (src/ui/ContentForm.tsx), which holds Create back until its order is paid. Buzz owns the dialog, the name, the avatar and the Create
 // button; this holds the type's own choices and reports through `onReadyChange` when they are enough for Create.
 import type { ComponentType, ReactNode } from "react";
 import type { AgentCreateProps } from "../agents.d";
-import type { Config } from "../gp/config";
+import { productOf, withProduct, type Config } from "../gp/config";
 import { CLAUDE_LEADS, WORDS, type ClaudeWay } from "../gp/constants";
 import type { Progress, Secrets, Step } from "../gp/progress";
 import { React } from "../react";
@@ -35,9 +35,11 @@ export function createParts(progress: Progress, secrets: Secrets, ContentForm?: 
     const claude = view.steps.find((step) => step.id === "claude");
     // Done in this dialog: the agent already has its sign-in (a press of Create after a later step failed needs no token again).
     const signedIn = claude?.state === "done";
+    // A hosted machine, the content machine or Ripper: both are bought and made the same way.
     const content = config.machine === "content";
+    const product = productOf(config);
     const ready = !content && config.selfUpdate !== null && (config.claudeWay === "login" || signedIn || tokenFit(token));
-    // A content machine's form says when it is ready (its order is paid); this says it for the personal agent.
+    // A hosted machine's form says when it is ready (its order is paid); this says it for the personal agent.
     React.useEffect(() => {
       if (!content) onReadyChange?.(ready);
     }, [ready, content, onReadyChange]);
@@ -73,8 +75,13 @@ export function createParts(progress: Progress, secrets: Secrets, ContentForm?: 
           </label>
           <p className="gp-hint gp-detail">Would run on a megatech machine, not on your computer.</p>
           <label className="gp-choice">
-            <input type="radio" name="gp-machine" value="content" checked={content} onChange={() => onChange({ ...config, machine: "content" })} />
+            <input type="radio" name="gp-machine" value="content" checked={content && product === "content"} onChange={() => onChange(withProduct(config, "content"))} />
             <span>Content machine, hosted</span>
+          </label>
+          <p className="gp-hint gp-detail">Runs on a megatech machine, not on your computer.</p>
+          <label className="gp-choice">
+            <input type="radio" name="gp-machine" value="ripper" checked={content && product === "ripper"} onChange={() => onChange(withProduct(config, "ripper"))} />
+            <span>Ripper, hosted</span>
           </label>
           <p className="gp-hint gp-detail">Runs on a megatech machine, not on your computer.</p>
         </fieldset>
@@ -84,7 +91,7 @@ export function createParts(progress: Progress, secrets: Secrets, ContentForm?: 
             <ContentForm config={config} onChange={onChange} disabled={disabled} {...(onReadyChange ? { onReadyChange } : {})} />
           ) : (
             <p className="gp-hint" role="status" data-gp="content-machine">
-              This Buzz cannot make a content machine.
+              This Buzz cannot make {product === "ripper" ? "Ripper" : "a content machine"}.
             </p>
           )
         ) : (
@@ -159,7 +166,7 @@ export function createParts(progress: Progress, secrets: Secrets, ContentForm?: 
 
   function Progression({ config }: Props) {
     const view = React.useSyncExternalStore(progress.subscribe, progress.view);
-    // A content machine shows no docker steps: Megatech makes it, and Buzz shows Create's progress and any failure itself.
+    // A hosted machine shows no docker steps: Megatech makes it, and Buzz shows Create's progress and any failure itself.
     if (config.machine === "content") return null;
     if (!view.active) return <p className="gp-hint gp-create">Press Create and the steps show here.</p>;
     return (

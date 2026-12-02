@@ -2,7 +2,9 @@
 // `<site>/buy/content-machine/?order=<id>&checkout=done`), and it has no route for the plugin to find an order by its code or its key. So
 // the person pastes the id, or that whole address, back into the form, and the plugin asks after the order with its session until it is
 // paid.
+import type { Product } from "../gp/config";
 import { ContentError, getOrder, type Order, type OrderState } from "./api";
+import type { Purchase } from "./store";
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
@@ -40,6 +42,9 @@ export const CLOSED_TEXT: Readonly<Record<string, string>> = {
   expired: "That checkout expired before it was paid. Buy again.",
   failed: "That payment could not be started. Buy again.",
 };
+
+/** The order a purchase holds for `product`: the one pasted while the form was on that product, and none for the other. */
+export const orderFor = (purchase: Purchase | undefined, product: Product): string | undefined => (purchase !== undefined && (purchase.product ?? "content") === product ? purchase.orderId : undefined);
 
 /** The order the form works on: the one pasted on this computer, or, when that is gone, the one the agent's settings already name. */
 export const activeOrderId = (pastedOrderId: string | undefined, configOrderId: string | undefined): string | undefined => pastedOrderId ?? configOrderId;
