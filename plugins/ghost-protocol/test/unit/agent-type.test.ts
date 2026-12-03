@@ -213,8 +213,8 @@ describe("the type, for a content machine", () => {
     }
     expect(sent).toEqual([]);
     expect(content.purchase(scope)).toEqual({ orderId: cm.ORDER });
-    await type.remote.provision(input({ name: "  ripper-staging-001 " }));
-    expect(sent.at(-1)?.body).toEqual({ orderId: cm.ORDER, relayUrl: cm.COMMUNITY, name: "ripper-staging-001" });
+    await type.remote.provision(input({ name: "  my-agent " }));
+    expect(sent.at(-1)?.body).toEqual({ orderId: cm.ORDER, relayUrl: cm.COMMUNITY, name: "my-agent" });
     await type.remote.provision(input({ name: "🎬".repeat(64) }));
     expect((sent.at(-1)?.body as { name: string }).name).toBe("🎬".repeat(64));
   });
