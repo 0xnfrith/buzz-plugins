@@ -9,6 +9,7 @@ import type { AgentType, Relay } from "./agents.d";
 import type { Host } from "./buzz";
 import type { Book } from "./gp/book";
 import { activateContent, provisionContent, removeContent } from "./content/machine";
+import { agentNameOf, NAME_PROBLEM } from "./content/name";
 import type { ContentStore } from "./content/store";
 import { chosenFrom, contentFrom, isContent, productOf, startingConfig, type Config } from "./gp/config";
 import { activate, CreateError, provision, remove, type Deps } from "./gp/flow";
@@ -78,7 +79,11 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
     remote: {
       async provision({ name, community, config, signal }) {
         if (isContent(config)) {
-          const machine = await provisionContent(machineDeps, { community, orderId: orderOf(config), signal });
+          const orderId = orderOf(config);
+          // The name typed here is the agent's for good: a name the order service would refuse is refused now, before anything is sent, and the order is kept.
+          const named = agentNameOf(name);
+          if (named === null) throw new CreateError(NAME_PROBLEM);
+          const machine = await provisionContent(machineDeps, { community, orderId, name: named, signal });
           return { pubkey: machine.agentPubkey };
         }
         const { selfUpdate } = chosen(config);

@@ -23,7 +23,7 @@ describe("the routes", () => {
     const auth = ["auth", OWNER, "", SIG] as const;
 
     expect(await getOrder(api, TOKEN, ORDER)).toEqual({ id: ORDER, state: "paid", paidAt: 3 });
-    expect((await createMachine(api, TOKEN, ORDER, COMMUNITY)).agentPubkey).toBe(AGENT);
+    expect((await createMachine(api, TOKEN, ORDER, COMMUNITY, "Reels")).agentPubkey).toBe(AGENT);
     expect((await activateMachine(api, TOKEN, AGENT, auth)).state).toBe("starting");
     expect(await getMachine(api, TOKEN, AGENT)).toMatchObject({ state: "running", lastStatus: "idle", lastSeenAt: 9, orderId: ORDER });
     await removeMachine(api, TOKEN, AGENT);
@@ -33,7 +33,7 @@ describe("the routes", () => {
 
     expect(sent.map((s) => [s.method, s.path, s.body, s.timeoutMs])).toEqual([
       ["GET", `/v1/orders/${ORDER}`, undefined, 30_000],
-      ["POST", "/v1/machines", { orderId: ORDER, relayUrl: COMMUNITY }, SLOW_MS],
+      ["POST", "/v1/machines", { orderId: ORDER, relayUrl: COMMUNITY, name: "Reels" }, SLOW_MS],
       ["POST", `/v1/machines/${AGENT}/activate`, { attestation: ["auth", OWNER, "", SIG] }, SLOW_MS],
       ["GET", `/v1/machines/${AGENT}`, undefined, 30_000],
       ["DELETE", `/v1/machines/${AGENT}`, undefined, SLOW_MS],
@@ -63,7 +63,7 @@ describe("the routes", () => {
       [`POST /v1/machines/${AGENT}/socials`]: json(200, { ok: true, url: "javascript:alert(1)" }),
     });
     const api = createApi(host, API);
-    await expect(createMachine(api, TOKEN, ORDER, COMMUNITY)).rejects.toMatchObject({ code: "unexpected" });
+    await expect(createMachine(api, TOKEN, ORDER, COMMUNITY, "Reels")).rejects.toMatchObject({ code: "unexpected" });
     await expect(getMachine(api, TOKEN, AGENT)).rejects.toMatchObject({ code: "unexpected" });
     await expect(getOrder(api, TOKEN, ORDER)).rejects.toMatchObject({ code: "unexpected" });
     await expect(uploadLink(api, TOKEN, AGENT, "k")).rejects.toMatchObject({ code: "unexpected" });

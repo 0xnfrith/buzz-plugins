@@ -28,10 +28,10 @@ export function sessionDeps(deps: MachineDeps, community: string, signal?: Abort
 /** The origin of a community's stage's media bucket: the only origin an upload link may name. */
 export const mediaOrigin = (deps: MachineDeps, community: string): string => STAGES[stageOf(deps, community)].media;
 
-/** `POST /v1/machines` for the paid order the form found: resolves with the agent's public key. */
-export async function provisionContent(deps: MachineDeps, input: Readonly<{ community: string; orderId: string; signal: AbortSignal }>): Promise<Machine> {
+/** `POST /v1/machines` for the paid order the form found, under the name typed in New agent (already checked: src/content/name.ts): resolves with the agent's public key. */
+export async function provisionContent(deps: MachineDeps, input: Readonly<{ community: string; orderId: string; name: string; signal: AbortSignal }>): Promise<Machine> {
   const session = sessionDeps(deps, input.community, input.signal);
-  const machine = await withSession(session, (token) => createMachine(session.api, token, input.orderId, input.community));
+  const machine = await withSession(session, (token) => createMachine(session.api, token, input.orderId, input.community, input.name));
   deps.store.setMachine(machine.agentPubkey, { community: input.community, orderId: machine.orderId || input.orderId });
   // The purchase stays until the machine is started: if `activate` fails, Back still shows the paid order.
   return machine;

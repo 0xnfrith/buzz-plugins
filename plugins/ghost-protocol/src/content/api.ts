@@ -164,9 +164,9 @@ function machineOf(answer: Record<string, unknown>): Machine {
   };
 }
 
-/** `POST /v1/machines`: the machine a paid order of this key bought. The same order again answers the same machine. */
-export async function createMachine(api: Api, token: string, orderId: string, relayUrl: string): Promise<Machine> {
-  return machineOf(await api.call({ method: "POST", path: "/v1/machines", token, body: { orderId, relayUrl }, timeoutMs: SLOW_MS }));
+/** `POST /v1/machines`: the machine a paid order of this key bought, under the name typed in New agent. The same order again answers the same machine, and keeps its first name. */
+export async function createMachine(api: Api, token: string, orderId: string, relayUrl: string, name: string): Promise<Machine> {
+  return machineOf(await api.call({ method: "POST", path: "/v1/machines", token, body: { orderId, relayUrl, name }, timeoutMs: SLOW_MS }));
 }
 
 /** `POST /v1/machines/{pubkey}/activate`: the owner's NIP-OA tag over the agent's key; starts the machine. A second call starts nothing. */
