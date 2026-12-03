@@ -172,15 +172,16 @@ function machineOf(answer) {
 		lastSeenAt: num(machine.lastSeenAt)
 	};
 }
-/** `POST /v1/machines`: the machine a paid order of this key bought. The same order again answers the same machine. */
-async function createMachine(api, token, orderId, relayUrl) {
+/** `POST /v1/machines`: the machine a paid order of this key bought, under the name typed in New agent. The same order again answers the same machine, and keeps its first name. */
+async function createMachine(api, token, orderId, relayUrl, name) {
 	return machineOf(await api.call({
 		method: "POST",
 		path: "/v1/machines",
 		token,
 		body: {
 			orderId,
-			relayUrl
+			relayUrl,
+			name
 		},
 		timeoutMs: SLOW_MS
 	}));
@@ -482,10 +483,10 @@ function sessionDeps(deps, community, signal, owner = deps.owner()) {
 }
 /** The origin of a community's stage's media bucket: the only origin an upload link may name. */
 var mediaOrigin = (deps, community) => STAGES[stageOf$1(deps, community)].media;
-/** `POST /v1/machines` for the paid order the form found: resolves with the agent's public key. */
+/** `POST /v1/machines` for the paid order the form found, under the name typed in New agent (already checked: src/content/name.ts): resolves with the agent's public key. */
 async function provisionContent(deps, input) {
 	const session = sessionDeps(deps, input.community, input.signal);
-	const machine = await withSession(session, (token) => createMachine(session.api, token, input.orderId, input.community));
+	const machine = await withSession(session, (token) => createMachine(session.api, token, input.orderId, input.community, input.name));
 	deps.store.setMachine(machine.agentPubkey, {
 		community: input.community,
 		orderId: machine.orderId || input.orderId
@@ -524,6 +525,17 @@ async function removeContent(deps, input) {
 		throw error;
 	}
 	deps.store.deleteMachine(input.pubkey);
+}
+/** Shown when the dialog's name is not one, before anything is sent: the order stays, and Create agent can be pressed again. */
+var NAME_PROBLEM = `The agent's name is 1 to 64 characters on one line, with no control characters. Change it and press Create agent again; your order is kept.`;
+var FORBIDDEN = new RegExp(`[\\u0000-\\u001f\\u007f-\\u009f${String.fromCharCode(8232, 8233)}]`);
+var LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+/** The name this text is, trimmed, or null when it is not one. */
+function agentNameOf(value) {
+	if (typeof value !== "string" || LONE_SURROGATE.test(value)) return null;
+	const name = value.trim();
+	const length = [...name].length;
+	return length >= 1 && length <= 64 && !FORBIDDEN.test(name) ? name : null;
 }
 var manifest_default = {
 	id: "megatech.ghost-protocol",
@@ -1656,11 +1668,17 @@ function agentType(deps) {
 		...deps.Create ? { Create: deps.Create } : {},
 		remote: {
 			async provision({ name, community, config, signal }) {
-				if (isContent(config)) return { pubkey: (await provisionContent(machineDeps, {
-					community,
-					orderId: orderOf(config),
-					signal
-				})).agentPubkey };
+				if (isContent(config)) {
+					const orderId = orderOf(config);
+					const named = agentNameOf(name);
+					if (named === null) throw new CreateError(NAME_PROBLEM);
+					return { pubkey: (await provisionContent(machineDeps, {
+						community,
+						orderId,
+						name: named,
+						signal
+					})).agentPubkey };
+				}
 				const { selfUpdate } = chosen(config);
 				const made = await provision(flowDeps(), {
 					name: name.trim(),
