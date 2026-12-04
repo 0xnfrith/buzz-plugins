@@ -75,15 +75,29 @@ describe("the routes", () => {
 describe("the order's cancel", () => {
   it("is a POST to the order's cancel path with the session as a bearer, no body and the slow wait, and reads the order's state", async () => {
     const { host, sent } = contentHost({ [`POST /v1/orders/${ORDER}/cancel`]: json(200, { ok: true, order: { id: ORDER, product: "ripper", state: "ended", createdAt: 1, updatedAt: 2, paidAt: 3 } }) });
-    expect(await cancelOrder(createApi(host, API), TOKEN, ORDER)).toBe("ended");
+    expect(await cancelOrder(createApi(host, API), TOKEN, ORDER)).toEqual({ state: "ended", subscription: null });
     expect(sent.map((s) => [s.method, s.path, s.body, s.timeoutMs])).toEqual([["POST", `/v1/orders/${ORDER}/cancel`, undefined, SLOW_MS]]);
   });
 
   it("is safe to repeat: the same answer twice is the same state", async () => {
     const { host, sent } = contentHost({ [`POST /v1/orders/${ORDER}/cancel`]: json(200, { ok: true, order: { id: ORDER, state: "ended" } }) });
     const api = createApi(host, API);
-    expect([await cancelOrder(api, TOKEN, ORDER), await cancelOrder(api, TOKEN, ORDER)]).toEqual(["ended", "ended"]);
+    expect([await cancelOrder(api, TOKEN, ORDER), await cancelOrder(api, TOKEN, ORDER)]).toEqual([{ state: "ended", subscription: null }, { state: "ended", subscription: null }]);
     expect(sent).toHaveLength(2);
+  });
+
+  it("reads what became of the subscription, in the four words of the contract and no other, and a service that does not say is read as before", async () => {
+    for (const word of ["none", "active", "ended", "to_end"]) {
+      const { host } = contentHost({ [`POST /v1/orders/${ORDER}/cancel`]: json(200, { ok: true, order: { id: ORDER, state: "ended", subscription: word } }) });
+      expect(await cancelOrder(createApi(host, API), TOKEN, ORDER), word).toEqual({ state: "ended", subscription: word });
+    }
+    for (const odd of [undefined, "cancelled", "TO_END", "to_end ", 7, null, {}, ["to_end"]]) {
+      const { host } = contentHost({ [`POST /v1/orders/${ORDER}/cancel`]: json(200, { ok: true, order: { id: ORDER, state: "ended", subscription: odd } }) });
+      expect(await cancelOrder(createApi(host, API), TOKEN, ORDER), JSON.stringify(odd)).toEqual({ state: "ended", subscription: null });
+    }
+    // The reason the service adds beside `to_end` is not read: the tab says nothing of why.
+    const { host } = contentHost({ [`POST /v1/orders/${ORDER}/cancel`]: json(200, { ok: true, subscriptionReason: "refused", order: { id: ORDER, state: "ended", subscription: "to_end" } }) });
+    expect(await cancelOrder(createApi(host, API), TOKEN, ORDER)).toEqual({ state: "ended", subscription: "to_end" });
   });
 
   it("sends nothing for an id that is not a UUID, so nothing else is ever put in the path", async () => {
