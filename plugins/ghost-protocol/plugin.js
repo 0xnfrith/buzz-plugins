@@ -558,7 +558,7 @@ var manifest_default = {
 	id: "megatech.ghost-protocol",
 	name: "GHOST Protocol",
 	apiVersion: 1,
-	description: "Makes a GHOST Protocol agent in Docker on your computer from New agent, and shows how it is doing: its state, version and relay, with Update, Roll back, Restart and Stop. Needs Docker Desktop. Also buys and sets up a content machine hosted by Megatech.",
+	description: "Makes a GHOST Protocol agent in Docker on your computer from New agent, and shows how it is doing: its state, version and relay, with Update, Roll back, Restart and Stop. Needs Docker Desktop. Also buys and sets up Ripper, hosted by Megatech.",
 	discovery: {
 		"category": "agents",
 		"tags": [
@@ -1678,7 +1678,7 @@ function agentType(deps) {
 	return {
 		id: TYPE_ID,
 		title: "Megatech",
-		description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or a content machine or Ripper, hosted by Megatech.",
+		description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or Ripper, hosted by Megatech.",
 		defaults: () => ({ config: startingConfig() }),
 		summary: (agent) => isContent(agent.config) ? productOf(agent.config) === "ripper" ? "Ripper, hosted by Megatech" : "Content machine, hosted by Megatech" : "On this computer",
 		...deps.CreateConfiguration ? { CreateConfiguration: deps.CreateConfiguration } : {},
@@ -2380,12 +2380,6 @@ function createParts(progress, secrets, ContentForm) {
 			disabled: true,
 			readOnly: true
 		}), /* @__PURE__ */ React.createElement("span", null, "Personal agent, hosted"), /* @__PURE__ */ React.createElement("span", { className: "gp-soon" }, "coming soon")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Would run on a megatech machine, not on your computer."), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
-			type: "radio",
-			name: "gp-machine",
-			value: "content",
-			checked: content && product === "content",
-			onChange: () => onChange(withProduct(config, "content"))
-		}), /* @__PURE__ */ React.createElement("span", null, "Content machine, hosted")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Runs on a megatech machine, not on your computer."), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
 			type: "radio",
 			name: "gp-machine",
 			value: "ripper",
