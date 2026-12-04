@@ -90,6 +90,22 @@ describe("the tab: nothing is sent until the owner says yes", () => {
     expect(tab).toContain("if (orderId === undefined) return;");
   });
 
+  it("clears the old words where it must: a new try starts with none, keeping closes the ask with none, and a done cancel says its line", () => {
+    // a retry: the words of the last refusal are cleared before the call is made
+    const run = tab.slice(tab.indexOf("const cancel = () => {"), tab.indexOf("cancelOrder("));
+    expect(run).toContain('setCancelStep("working");');
+    expect(run).toContain('setCancelProblem("");');
+    // keeping: both the step and the words go back
+    const keep = tab.slice(tab.indexOf('data-gp="cancel-keep"'), tab.indexOf('data-gp="cancel-keep"') + 260);
+    expect(keep).toContain('setCancelStep("idle");');
+    expect(keep).toContain('setCancelProblem("");');
+    // done: the line is rendered for that step, with its words, as a status
+    const done = tab.slice(tab.indexOf('{cancelStep === "done" && ('), tab.indexOf('{cancelStep === "done" && (') + 220);
+    expect(done).toContain('role="status"');
+    expect(done).toContain('data-gp="cancel-done"');
+    expect(done).toContain("{CANCEL.done}");
+  });
+
   it("looks at the machine again when the cancel ends, so the tab says Removed, and puts a refusal in the ask where the owner can try again", () => {
     expect(tab).toContain('setCancelStep("done");\n          setLook((n) => n + 1);');
     expect(tab).toContain("setCancelProblem(cancelFailure(error));");
