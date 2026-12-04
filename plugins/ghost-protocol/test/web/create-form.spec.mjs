@@ -80,7 +80,8 @@ test("each choice says where it runs, the content machine is not offered, and Ri
   // Ripper says it, under its own choice, and the content machine, which is retired, has no choice to say it under.
   await expect(form(page).getByText("Runs on a megatech machine, not on your computer.", { exact: true })).toHaveCount(1);
   await expect(form(page).getByRole("radio", { name: "Content machine, hosted" })).toHaveCount(0);
-  await expect(form(page).getByRole("radio")).toHaveCount(3);
+  // The machine choice is the group named gp-machine: three choices (the personal agent, the hosted personal agent that is coming soon, and Ripper). The form has other radios, so they are counted by the group.
+  await expect(form(page).locator('input[name="gp-machine"]')).toHaveCount(3);
   // None of the lines contains "on this computer": that is a listed agent's summary, and the specs wait for it by its text.
   await expect(page.getByText("On this computer")).toHaveCount(0);
   await expect(content).toBeEnabled();
