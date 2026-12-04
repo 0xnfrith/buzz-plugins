@@ -82,6 +82,7 @@ function createApi(host, base) {
 }
 var HEX32$1 = /^[0-9a-f]{32}$/;
 var HEX64$2 = /^[0-9a-f]{64}$/;
+var UUID$3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var unread = (what) => new ContentError("unexpected", 200, `Megatech's answer had no ${what}. Update this plugin, or try again.`);
 /** The platforms the service can connect, in its order. */
 var PLATFORMS = [
@@ -156,6 +157,22 @@ async function getOrder(api, token, id) {
 		paidAt: typeof order.paidAt === "number" ? order.paidAt : null
 	};
 }
+/**
+* `POST /v1/orders/{id}/cancel`: the owner ends what they bought. The machine is retired and removed, the order ends, and the order's subscription ends at once, with no
+* refund of the period paid for. It is the owner's alone (another key's order is `not_found`) and safe to repeat: an order that has ended answers the same. Resolves with the
+* order's state, `ended`. An id that is not a UUID is `not_found`, and nothing is sent.
+*/
+async function cancelOrder(api, token, id) {
+	if (!UUID$3.test(id)) throw new ContentError("not_found", 404, MESSAGES.not_found ?? "Megatech has no such order.");
+	const order = (await api.call({
+		method: "POST",
+		path: `/v1/orders/${id}/cancel`,
+		token,
+		timeoutMs: SLOW_MS
+	})).order;
+	if (typeof order !== "object" || order === null || typeof order.state !== "string" || !ORDER_STATES.includes(order.state)) throw unread("order");
+	return order.state;
+}
 function machineOf(answer) {
 	const machine = answer.machine;
 	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$2.test(machine.agentPubkey)) throw unread("machine");
@@ -204,7 +221,7 @@ async function getMachine(api, token, pubkey) {
 		token
 	}));
 }
-/** `DELETE /v1/machines/{pubkey}`: retires it and ends the order. A machine already gone is a success. It does not end the subscription. */
+/** `DELETE /v1/machines/{pubkey}`: retires it, ends the order and ends its subscription (the same as the order's cancel). A machine already gone is a success. */
 async function removeMachine(api, token, pubkey) {
 	await api.call({
 		method: "DELETE",
@@ -260,7 +277,7 @@ var KEY$1 = "megatech.ghost-protocol.content";
 var scopeOf = (community, owner) => `${community}|${owner}`;
 var HEX32 = /^[0-9a-f]{32}$/;
 var HEX64$1 = /^[0-9a-f]{64}$/;
-var UUID$1 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var UUID$2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var record = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 /** Reads what is stored, dropping anything not of the right shape. */
 function parse(text) {
@@ -286,7 +303,7 @@ function parse(text) {
 			code: v.code,
 			codeExpiresAt: v.codeExpiresAt
 		} : {};
-		const order = typeof v.orderId === "string" && UUID$1.test(v.orderId) ? {
+		const order = typeof v.orderId === "string" && UUID$2.test(v.orderId) ? {
 			orderId: v.orderId,
 			...v.product === "ripper" ? { product: "ripper" } : {}
 		} : {};
@@ -515,7 +532,7 @@ async function activateContent(deps, input) {
 }
 /** The words for a removal while a start still runs. */
 var START_RUNNING = "The machine is still starting. Wait two minutes, then delete the agent again.";
-/** `DELETE /v1/machines/{pubkey}`. A machine that is not there counts as removed. The subscription is not ended by this. */
+/** `DELETE /v1/machines/{pubkey}`. A machine that is not there counts as removed. It ends the subscription too, as the order's cancel does. */
 async function removeContent(deps, input) {
 	const session = sessionDeps(deps, deps.store.machine(input.pubkey)?.community ?? input.community, input.signal);
 	try {
@@ -3009,16 +3026,16 @@ function createAgentTab(host, book) {
 	};
 }
 // src/content/order.ts
-var UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+var UUID$1 = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 /** The order id in what the person pasted: a bare id, or an address with `order=<id>`, or any text holding one id. */
 function parseOrderId(text) {
 	const trimmed = text.trim();
 	if (trimmed === "") return void 0;
 	try {
 		const param = new URL(trimmed).searchParams.get("order");
-		if (param !== null && new RegExp(`^${UUID.source}$`, "i").test(param)) return param.toLowerCase();
+		if (param !== null && new RegExp(`^${UUID$1.source}$`, "i").test(param)) return param.toLowerCase();
 	} catch {}
-	return UUID.exec(trimmed)?.[0].toLowerCase();
+	return UUID$1.exec(trimmed)?.[0].toLowerCase();
 }
 function stageOf(state) {
 	if (state === "paid" || state === "claimed") return "paid";
@@ -3283,6 +3300,28 @@ function createContentForm(deps) {
 		}, problem)), /* @__PURE__ */ React.createElement("fieldset", { className: "gp-create-group" }, /* @__PURE__ */ React.createElement("legend", null, "Your Claude account"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAUDE_NOTE)));
 	};
 }
+// src/content/cancel.ts
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var CANCEL = {
+	button: "Cancel and stop paying",
+	ask: "Cancel this agent? This removes the machine and everything it keeps, and ends your subscription now. You will not be charged again, and the period you have paid for is not refunded.",
+	yes: "Yes, cancel it",
+	keep: "No, keep it",
+	working: "Cancelling…",
+	done: "Cancelled. The machine is removed and your subscription has ended.",
+	startRunning: "The machine is still starting. Wait two minutes, then cancel again.",
+	failed: "Something went wrong, and nothing was changed. Try again.",
+	deleting: "Deleting this agent in Buzz does the same: it stops and removes the machine and ends the subscription."
+};
+/** Whether the tab offers the button: a machine that is not removed yet, with the order it was made for. */
+function canCancel(machine) {
+	return machine !== void 0 && machine.state !== "removed" && UUID.test(machine.orderId);
+}
+/** What the owner reads when a cancel did not end: a start that is still running is told in its own words, a refusal of the service in its own, and anything else is fixed. */
+function cancelFailure(error) {
+	if (error instanceof ContentError) return error.code === "conflict" ? CANCEL.startRunning : error.message;
+	return CANCEL.failed;
+}
 // src/content/media.ts
 /** The ids of the two processes manifest.json declares for this. */
 var MEDIA_PROCESS = {
@@ -3477,6 +3516,8 @@ function createContentTab(deps) {
 		const [machine, setMachine] = React.useState(void 0);
 		const [problem, setProblem] = React.useState("");
 		const [look, setLook] = React.useState(0);
+		const [cancelStep, setCancelStep] = React.useState("idle");
+		const [cancelProblem, setCancelProblem] = React.useState("");
 		const machineDeps = {
 			host,
 			store,
@@ -3487,6 +3528,19 @@ function createContentTab(deps) {
 		const call = (run) => {
 			const deps = session();
 			return withSession(deps, (token) => run(token, deps.api));
+		};
+		const orderId = machine?.orderId ?? store.machine(pubkey)?.orderId;
+		const cancel = () => {
+			if (orderId === void 0) return;
+			setCancelStep("working");
+			setCancelProblem("");
+			call((token, api) => cancelOrder(api, token, orderId)).then(() => {
+				setCancelStep("done");
+				setLook((n) => n + 1);
+			}).catch((error) => {
+				setCancelProblem(cancelFailure(error));
+				setCancelStep("asking");
+			});
 		};
 		React.useEffect(() => {
 			if (!ownerOk || community === void 0) return;
@@ -3530,7 +3584,38 @@ function createContentTab(deps) {
 			type: "button",
 			className: "gp-button",
 			onClick: () => setLook((n) => n + 1)
-		}, "Look again")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Deleting this agent in Buzz stops and removes the machine, but does not end the subscription: ask Megatech to end it.")), /* @__PURE__ */ React.createElement("section", {
+		}, "Look again")), canCancel(machine) && cancelStep === "idle" && /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "cancel",
+			onClick: () => setCancelStep("asking")
+		}, CANCEL.button)), (cancelStep === "asking" || cancelStep === "working") && /* @__PURE__ */ React.createElement("div", {
+			role: "group",
+			"aria-label": "Cancel this agent",
+			"data-gp": "cancel-ask"
+		}, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CANCEL.ask), cancelProblem !== "" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint gp-problem",
+			role: "alert"
+		}, cancelProblem), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "cancel-yes",
+			disabled: cancelStep === "working",
+			onClick: cancel
+		}, cancelStep === "working" ? CANCEL.working : CANCEL.yes), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "cancel-keep",
+			disabled: cancelStep === "working",
+			onClick: () => {
+				setCancelStep("idle");
+				setCancelProblem("");
+			}
+		}, CANCEL.keep))), cancelStep === "done" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "status",
+			"data-gp": "cancel-done"
+		}, CANCEL.done), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CANCEL.deleting)), /* @__PURE__ */ React.createElement("section", {
 			className: "gp-create",
 			"aria-label": "Claude"
 		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Claude"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAUDE_NOTE)), /* @__PURE__ */ React.createElement(Socials, {

@@ -107,7 +107,7 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
       // picture stay Buzz's. The agent publishes none.
       async profile() {},
       async remove({ pubkey, community, signal }) {
-        // A content machine this computer made or set up: Megatech retires it. Its subscription is not ended by this (the agent's tab says so).
+        // A content machine this computer made or set up: Megatech retires it, and ends its subscription (the agent's tab says so).
         if (content.machine(pubkey) !== undefined) return removeContent(machineDeps, { pubkey, community, signal });
         const slug = book.get(pubkey);
         // Without the pair nothing here says which container is this agent's, so none is touched: it stays in Docker, in plain sight.

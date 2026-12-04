@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activateMachine, createApi, createMachine, getMachine, getOrder, mediaLink, PLATFORMS, removeMachine, SLOW_MS, socialsLink, uploadLink } from "../../src/content/api";
+import { activateMachine, cancelOrder, ContentError, createApi, createMachine, getMachine, getOrder, mediaLink, PLATFORMS, removeMachine, SLOW_MS, socialsLink, uploadLink } from "../../src/content/api";
 import { AGENT, API, COMMUNITY, contentHost, json, machineBody, ORDER, OWNER, SIG, TOKEN } from "./support/content-host";
 
 // Each route the plugin calls, as the order service's contract has it: the method, the path, the bearer, the body and how long it waits,
@@ -69,5 +69,50 @@ describe("the routes", () => {
     await expect(uploadLink(api, TOKEN, AGENT, "k")).rejects.toMatchObject({ code: "unexpected" });
     await expect(mediaLink(api, TOKEN, AGENT, "get", "k")).rejects.toMatchObject({ code: "unexpected" });
     await expect(socialsLink(api, TOKEN, AGENT, "x")).rejects.toMatchObject({ code: "unexpected" });
+  });
+});
+
+describe("the order's cancel", () => {
+  it("is a POST to the order's cancel path with the session as a bearer, no body and the slow wait, and reads the order's state", async () => {
+    const { host, sent } = contentHost({ [`POST /v1/orders/${ORDER}/cancel`]: json(200, { ok: true, order: { id: ORDER, product: "ripper", state: "ended", createdAt: 1, updatedAt: 2, paidAt: 3 } }) });
+    expect(await cancelOrder(createApi(host, API), TOKEN, ORDER)).toBe("ended");
+    expect(sent.map((s) => [s.method, s.path, s.body, s.timeoutMs])).toEqual([["POST", `/v1/orders/${ORDER}/cancel`, undefined, SLOW_MS]]);
+  });
+
+  it("is safe to repeat: the same answer twice is the same state", async () => {
+    const { host, sent } = contentHost({ [`POST /v1/orders/${ORDER}/cancel`]: json(200, { ok: true, order: { id: ORDER, state: "ended" } }) });
+    const api = createApi(host, API);
+    expect([await cancelOrder(api, TOKEN, ORDER), await cancelOrder(api, TOKEN, ORDER)]).toEqual(["ended", "ended"]);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("sends nothing for an id that is not a UUID, so nothing else is ever put in the path", async () => {
+    for (const bad of ["", "nope", `${ORDER}/x`, `${ORDER}?x=1`, `../${ORDER}`, "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE", ` ${ORDER}`]) {
+      const { host, sent } = contentHost({});
+      await expect(cancelOrder(createApi(host, API), TOKEN, bad)).rejects.toMatchObject({ code: "not_found", status: 404 });
+      expect(sent).toHaveLength(0);
+    }
+  });
+
+  it("turns each refusal of the service into its own words for the owner, and an answer that is not an order into one it does not read", async () => {
+    const cases: [number, string][] = [
+      [404, "not_found"],
+      [409, "conflict"],
+      [409, "not_paid"],
+      [409, "order_closed"],
+      [502, "provisioner_unavailable"],
+      [401, "unauthorized"],
+      [503, "unavailable"],
+    ];
+    for (const [status, code] of cases) {
+      const { host } = contentHost({ [`POST /v1/orders/${ORDER}/cancel`]: json(status, { ok: false, error: code }) });
+      const error = await cancelOrder(createApi(host, API), TOKEN, ORDER).catch((e: unknown) => e);
+      expect(error, `${status} ${code}`).toBeInstanceOf(ContentError);
+      expect(error).toMatchObject({ code, status });
+    }
+    for (const answer of [{ ok: true }, { ok: true, order: null }, { ok: true, order: { state: "cancelled" } }, { ok: true, order: { state: 7 } }]) {
+      const { host } = contentHost({ [`POST /v1/orders/${ORDER}/cancel`]: json(200, answer) });
+      await expect(cancelOrder(createApi(host, API), TOKEN, ORDER)).rejects.toMatchObject({ code: "unexpected" });
+    }
   });
 });

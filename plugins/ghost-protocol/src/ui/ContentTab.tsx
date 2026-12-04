@@ -4,7 +4,8 @@
 // order service, made again without asking when it has ended (src/content/session.ts).
 import type { Relay, TabAgent } from "../agents.d";
 import type { Host } from "../buzz";
-import { getMachine, mediaLink, PLATFORMS, socialsLink, uploadLink, type Machine, type Platform } from "../content/api";
+import { cancelOrder, getMachine, mediaLink, PLATFORMS, socialsLink, uploadLink, type Machine, type Platform } from "../content/api";
+import { canCancel, CANCEL, cancelFailure } from "../content/cancel";
 import { mediaOrigin, NOT_STARTED_AGAIN, sessionDeps, type MachineDeps } from "../content/machine";
 import { objectKey, pickVideo, readListing, safeName, sizeText, uploadFile, type Folder, type MediaFile } from "../content/media";
 import { withSession } from "../content/session";
@@ -63,12 +64,30 @@ export function createContentTab(deps: ContentTabDeps) {
     const [machine, setMachine] = React.useState<Machine | undefined>(undefined);
     const [problem, setProblem] = React.useState("");
     const [look, setLook] = React.useState(0);
+    // The cancel: nothing is sent until the owner says yes to the ask.
+    const [cancelStep, setCancelStep] = React.useState<"idle" | "asking" | "working" | "done">("idle");
+    const [cancelProblem, setCancelProblem] = React.useState("");
 
     const machineDeps: MachineDeps = { host, store, owner: () => viewer ?? "", now };
     const session = () => sessionDeps(machineDeps, community ?? "", undefined, viewer ?? "");
     const call = <T,>(run: (token: string, api: ReturnType<typeof session>["api"]) => Promise<T>) => {
       const deps = session();
       return withSession(deps, (token) => run(token, deps.api));
+    };
+    const orderId = machine?.orderId ?? store.machine(pubkey)?.orderId;
+    const cancel = () => {
+      if (orderId === undefined) return;
+      setCancelStep("working");
+      setCancelProblem("");
+      call((token, api) => cancelOrder(api, token, orderId))
+        .then(() => {
+          setCancelStep("done");
+          setLook((n) => n + 1);
+        })
+        .catch((error: unknown) => {
+          setCancelProblem(cancelFailure(error));
+          setCancelStep("asking");
+        });
     };
 
     React.useEffect(() => {
@@ -116,7 +135,37 @@ export function createContentTab(deps: ContentTabDeps) {
               Look again
             </button>
           </div>
-          <p className="gp-hint">Deleting this agent in Buzz stops and removes the machine, but does not end the subscription: ask Megatech to end it.</p>
+          {canCancel(machine) && cancelStep === "idle" && (
+            <div className="gp-row">
+              <button type="button" className="gp-button" data-gp="cancel" onClick={() => setCancelStep("asking")}>
+                {CANCEL.button}
+              </button>
+            </div>
+          )}
+          {(cancelStep === "asking" || cancelStep === "working") && (
+            <div role="group" aria-label="Cancel this agent" data-gp="cancel-ask">
+              <p className="gp-hint">{CANCEL.ask}</p>
+              {cancelProblem !== "" && (
+                <p className="gp-hint gp-problem" role="alert">
+                  {cancelProblem}
+                </p>
+              )}
+              <div className="gp-row">
+                <button type="button" className="gp-button" data-gp="cancel-yes" disabled={cancelStep === "working"} onClick={cancel}>
+                  {cancelStep === "working" ? CANCEL.working : CANCEL.yes}
+                </button>
+                <button type="button" className="gp-button" data-gp="cancel-keep" disabled={cancelStep === "working"} onClick={() => { setCancelStep("idle"); setCancelProblem(""); }}>
+                  {CANCEL.keep}
+                </button>
+              </div>
+            </div>
+          )}
+          {cancelStep === "done" && (
+            <p className="gp-hint" role="status" data-gp="cancel-done">
+              {CANCEL.done}
+            </p>
+          )}
+          <p className="gp-hint">{CANCEL.deleting}</p>
         </section>
 
         <section className="gp-create" aria-label="Claude">
