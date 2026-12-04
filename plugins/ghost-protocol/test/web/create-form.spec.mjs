@@ -70,15 +70,17 @@ test("Personal agent, hosted is shown, disabled, and says coming soon; it makes 
   expect(await gp(page)).toEqual({ calls: [], kills: 0 });
 });
 
-test("each choice says where it runs, and Content machine, hosted shows its buy step, hides the personal agent's questions, and holds Create back until paid", async ({ page, app }) => {
+test("each choice says where it runs, the content machine is not offered, and Ripper, hosted shows its buy step, hides the personal agent's questions, and holds Create back until paid", async ({ page, app }) => {
   const fake = await arrange(page, app);
   const dialog = await openForm(page);
   const personal = form(page).getByRole("radio", { name: "Personal agent, this computer" });
-  const content = form(page).getByRole("radio", { name: "Content machine, hosted" });
+  const content = form(page).getByRole("radio", { name: "Ripper, hosted" });
   await expect(form(page).getByText("Runs in Docker, on your own computer.", { exact: true })).toBeVisible();
   await expect(form(page).getByText("Would run on a megatech machine, not on your computer.", { exact: true })).toBeVisible();
-  // The content machine and Ripper both say it, each under its own choice.
-  await expect(form(page).getByText("Runs on a megatech machine, not on your computer.", { exact: true })).toHaveCount(2);
+  // Ripper says it, under its own choice, and the content machine, which is retired, has no choice to say it under.
+  await expect(form(page).getByText("Runs on a megatech machine, not on your computer.", { exact: true })).toHaveCount(1);
+  await expect(form(page).getByRole("radio", { name: "Content machine, hosted" })).toHaveCount(0);
+  await expect(form(page).getByRole("radio")).toHaveCount(3);
   // None of the lines contains "on this computer": that is a listed agent's summary, and the specs wait for it by its text.
   await expect(page.getByText("On this computer")).toHaveCount(0);
   await expect(content).toBeEnabled();
@@ -92,7 +94,8 @@ test("each choice says where it runs, and Content machine, hosted shows its buy 
   await expect(content).toBeChecked();
   await expect(personal).not.toBeChecked();
   const buy = form(page).locator('[data-gp="content-machine"]');
-  await expect(buy).toContainText("Buy a content machine");
+  await expect(buy).toContainText("Buy Ripper");
+  await expect(buy).not.toContainText("content machine");
   // Nothing is asked of Megatech until a button is pressed: the first step is a button, and the order field is empty.
   await expect(buy.getByRole("button", { name: "Get a buy link" })).toBeVisible();
   await expect(buy.getByLabel("Megatech order")).toHaveValue("");
@@ -115,7 +118,7 @@ test("each choice says where it runs, and Content machine, hosted shows its buy 
   await expect(form(page).locator('[data-gp="claude-status"]')).toHaveCount(0);
   await expect(page.getByText("Press Create and the steps show here.")).toHaveCount(0);
   await expect(submit).toBeDisabled();
-  await shot(page, "form-3-content-machine");
+  await shot(page, "form-3-ripper");
 
   // Choosing back gives the personal agent's form again, still answered, and Create is open again.
   await personal.check();
@@ -128,11 +131,10 @@ test("each choice says where it runs, and Content machine, hosted shows its buy 
   expect(fake.calls()).toEqual([]);
 });
 
-test("Ripper, hosted shows its own buy step, hides the personal agent's questions, and holds Create back until paid; it and the content machine are one choice at a time", async ({ page, app }) => {
+test("Ripper, hosted shows its own buy step, hides the personal agent's questions, and holds Create back until paid", async ({ page, app }) => {
   const fake = await arrange(page, app);
   const dialog = await openForm(page);
   const personal = form(page).getByRole("radio", { name: "Personal agent, this computer" });
-  const content = form(page).getByRole("radio", { name: "Content machine, hosted" });
   const ripper = form(page).getByRole("radio", { name: "Ripper, hosted" });
   await expect(ripper).toBeEnabled();
   await expect(ripper).not.toBeChecked();
@@ -143,12 +145,11 @@ test("Ripper, hosted shows its own buy step, hides the personal agent's question
   await expect(submit).toBeEnabled();
   await ripper.check();
   await expect(ripper).toBeChecked();
-  await expect(content).not.toBeChecked();
   await expect(personal).not.toBeChecked();
   const buy = form(page).locator('[data-gp="content-machine"]');
   await expect(buy).toContainText("Buy Ripper");
   await expect(buy).not.toContainText("content machine");
-  // As for the content machine: nothing is asked of Megatech until a button is pressed, and the personal agent's questions are not shown.
+  // Nothing is asked of Megatech until a button is pressed, and the personal agent's questions are not shown.
   await expect(buy.getByRole("button", { name: "Get a buy link" })).toBeVisible();
   await expect(buy.getByLabel("Megatech order")).toHaveValue("");
   await expect(form(page).getByText(QUESTION, { exact: true })).toHaveCount(0);
@@ -172,13 +173,6 @@ test("Ripper, hosted shows its own buy step, hides the personal agent's question
   await page.locator('form[aria-label="New agent"]').evaluate((element) => element.requestSubmit());
   await untouched("the form submitted by the page");
 
-  // The two hosted choices are one at a time, each with its own buy step.
-  await content.check();
-  await expect(content).toBeChecked();
-  await expect(ripper).not.toBeChecked();
-  await expect(buy).toContainText("Buy a content machine");
-  await ripper.check();
-  await expect(buy).toContainText("Buy Ripper");
   await expect(submit).toBeDisabled();
 
   // Choosing back gives the personal agent's form again, still answered, and Create is open again.
@@ -190,11 +184,11 @@ test("Ripper, hosted shows its own buy step, hides the personal agent's question
   expect(fake.calls()).toEqual([]);
 });
 
-test("a content machine whose order is not paid makes nothing by any way Create can be reached: no call, no step, no intro, no agent", async ({ page, app }) => {
+test("a Ripper whose order is not paid makes nothing by any way Create can be reached: no call, no step, no intro, no agent", async ({ page, app }) => {
   const fake = await arrange(page, app);
   const dialog = await openForm(page);
   await fill(dialog);
-  await form(page).getByRole("radio", { name: "Content machine, hosted" }).check();
+  await form(page).getByRole("radio", { name: "Ripper, hosted" }).check();
   const submit = dialog.getByRole("button", { name: "Create agent" });
   await expect(submit).toBeDisabled();
 
