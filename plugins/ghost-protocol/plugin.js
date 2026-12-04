@@ -105,6 +105,12 @@ var ORDER_STATES = [
 	"expired",
 	"failed"
 ];
+var SUBSCRIPTION_STATES = [
+	"none",
+	"active",
+	"ended",
+	"to_end"
+];
 var MACHINE_STATES = [
 	"created",
 	"starting",
@@ -159,8 +165,9 @@ async function getOrder(api, token, id) {
 }
 /**
 * `POST /v1/orders/{id}/cancel`: the owner ends what they bought. The machine is retired and removed, the order ends, and the order's subscription ends at once, with no
-* refund of the period paid for. It is the owner's alone (another key's order is `not_found`) and safe to repeat: an order that has ended answers the same. Resolves with the
-* order's state, `ended`. An id that is not a UUID is `not_found`, and nothing is sent.
+* refund of the period paid for, unless the payment service would not end it: then the answer says `to_end` and the owner is told so (src/content/cancel.ts). It is the owner's
+* alone (another key's order is `not_found`) and safe to repeat: an order that has ended answers the same. Resolves with the order's state, `ended`, and what became of its
+* subscription (`null` for a service that does not say). An id that is not a UUID is `not_found`, and nothing is sent.
 */
 async function cancelOrder(api, token, id) {
 	if (!UUID$3.test(id)) throw new ContentError("not_found", 404, MESSAGES.not_found ?? "Megatech has no such order.");
@@ -171,7 +178,11 @@ async function cancelOrder(api, token, id) {
 		timeoutMs: SLOW_MS
 	})).order;
 	if (typeof order !== "object" || order === null || typeof order.state !== "string" || !ORDER_STATES.includes(order.state)) throw unread("order");
-	return order.state;
+	const subscription = typeof order.subscription === "string" && SUBSCRIPTION_STATES.includes(order.subscription) ? order.subscription : null;
+	return {
+		state: order.state,
+		subscription
+	};
 }
 function machineOf(answer) {
 	const machine = answer.machine;
@@ -3304,15 +3315,20 @@ function createContentForm(deps) {
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var CANCEL = {
 	button: "Cancel and stop paying",
-	ask: "Cancel this agent? This removes the machine and everything it keeps, and ends your subscription now. You will not be charged again, and the period you have paid for is not refunded.",
+	ask: "Cancel this agent? This removes the machine and everything it keeps, and ends your subscription now. Once it has ended you will not be charged again, and the period you have paid for is not refunded.",
 	yes: "Yes, cancel it",
 	keep: "No, keep it",
 	working: "Cancelling…",
 	done: "Cancelled. The machine is removed and your subscription has ended.",
+	notEnded: "The machine is removed, but Megatech couldn't end your subscription yet. Megatech has been told, will end it and will confirm by email. If you don't hear from Megatech, contact Megatech.",
 	startRunning: "The machine is still starting. Wait two minutes, then cancel again.",
 	failed: "Something went wrong, and nothing was changed. Try again.",
-	deleting: "Deleting this agent in Buzz does the same: it stops and removes the machine and ends the subscription."
+	deleting: "Deleting this agent in Buzz also stops and removes the machine and asks Megatech to end the subscription, but Buzz does not tell you whether it ended. Cancel here does."
 };
+/** What the tab says after a cancel that answered: `done` (the subscription has ended, or the service does not say otherwise) or `pending` (the order is ended and its subscription is not: `to_end`). */
+function cancelScreen(cancelled) {
+	return cancelled.subscription === "to_end" ? "pending" : "done";
+}
 /** Whether the tab offers the button: a machine that is not removed yet, with the order it was made for. */
 function canCancel(machine) {
 	return machine !== void 0 && machine.state !== "removed" && UUID.test(machine.orderId);
@@ -3534,8 +3550,8 @@ function createContentTab(deps) {
 			if (orderId === void 0) return;
 			setCancelStep("working");
 			setCancelProblem("");
-			call((token, api) => cancelOrder(api, token, orderId)).then(() => {
-				setCancelStep("done");
+			call((token, api) => cancelOrder(api, token, orderId)).then((cancelled) => {
+				setCancelStep(cancelScreen(cancelled));
 				setLook((n) => n + 1);
 			}).catch((error) => {
 				setCancelProblem(cancelFailure(error));
@@ -3615,7 +3631,11 @@ function createContentTab(deps) {
 			className: "gp-hint",
 			role: "status",
 			"data-gp": "cancel-done"
-		}, CANCEL.done), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CANCEL.deleting)), /* @__PURE__ */ React.createElement("section", {
+		}, CANCEL.done), cancelStep === "pending" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint gp-problem",
+			role: "alert",
+			"data-gp": "cancel-pending"
+		}, CANCEL.notEnded), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CANCEL.deleting)), /* @__PURE__ */ React.createElement("section", {
 			className: "gp-create",
 			"aria-label": "Claude"
 		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Claude"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAUDE_NOTE)), /* @__PURE__ */ React.createElement(Socials, {

@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ContentError, type Machine, type MachineState } from "../../src/content/api";
-import { CANCEL, canCancel, cancelFailure } from "../../src/content/cancel";
+import { CANCEL, canCancel, cancelFailure, cancelScreen } from "../../src/content/cancel";
 import { ORDER } from "./support/content-host";
 
 // The content machine's Cancel: what it says, when the tab offers it, what an owner reads when it did not end, and, pinned from the source because nothing
@@ -21,15 +21,39 @@ describe("the words", () => {
     expect(CANCEL.ask).toMatch(/ends your subscription now/);
     expect(CANCEL.ask).toMatch(/not be charged again/);
     expect(CANCEL.ask).toMatch(/not refunded/);
+    // The ask promises only what the cancel does: no more charges is for once the subscription has ended, which it can not while the payment service refuses, and the pending screen says so.
+    expect(CANCEL.ask).toBe("Cancel this agent? This removes the machine and everything it keeps, and ends your subscription now. Once it has ended you will not be charged again, and the period you have paid for is not refunded.");
+    expect(CANCEL.ask).not.toMatch(/You will not be charged again/);
     expect(CANCEL.done).toMatch(/subscription has ended/);
-    expect(CANCEL.deleting).toMatch(/Deleting this agent in Buzz does the same/);
-    expect(CANCEL.deleting).toMatch(/ends the subscription/);
+    // Delete is Buzz's own, and Buzz shows nothing of billing: the line says it asks, and that only Cancel says whether it ended.
+    expect(CANCEL.deleting).toMatch(/Deleting this agent in Buzz also stops and removes the machine/);
+    expect(CANCEL.deleting).toMatch(/asks Megatech to end the subscription/);
+    expect(CANCEL.deleting).toMatch(/does not tell you whether it ended/);
+    expect(CANCEL.deleting).toMatch(/ Cancel here does\.$/);
     for (const [name, words] of Object.entries(CANCEL)) expect(words.length, name).toBeGreaterThan(0);
+  });
+
+  it("say, when the subscription has not ended, that it has not, that the machine is removed, who ends it and what to do if nothing comes, and never that it ended or that no more is charged", () => {
+    expect(CANCEL.notEnded).toMatch(/^The machine is removed, but Megatech couldn't end your subscription yet\./);
+    expect(CANCEL.notEnded).toMatch(/will confirm by email/);
+    expect(CANCEL.notEnded).toMatch(/If you don't hear from Megatech, contact Megatech\.$/);
+    expect(CANCEL.notEnded).not.toMatch(/subscription has ended|not be charged|refund/);
+    // the old words stay for a subscription that has ended
+    expect(CANCEL.done).toBe("Cancelled. The machine is removed and your subscription has ended.");
+    // a public repository: the words name Megatech and nothing internal
+    expect(CANCEL.notEnded).not.toMatch(/room|channel|alert|stripe/i);
   });
 
   it("say nothing the old words said: the subscription is no longer left for Megatech to end", () => {
     for (const words of Object.values(CANCEL)) expect(words).not.toMatch(/does not end the subscription|ask Megatech to end it/);
     expect(tab).not.toMatch(/does not end the subscription|ask Megatech to end it/);
+  });
+});
+
+describe("cancelScreen", () => {
+  it("is pending only when the service says the subscription is to end, and done for every other answer, a service that does not say included", () => {
+    expect(cancelScreen({ state: "ended", subscription: "to_end" })).toBe("pending");
+    for (const subscription of ["none", "active", "ended", null] as const) expect(cancelScreen({ state: "ended", subscription }), String(subscription)).toBe("done");
   });
 });
 
@@ -72,6 +96,17 @@ describe("the tab: nothing is sent until the owner says yes", () => {
     expect(tab.slice(tab.indexOf('data-gp="cancel-yes"'), tab.indexOf('data-gp="cancel-yes"') + 200)).toContain("onClick={cancel}");
   });
 
+  it("says the subscription has not ended when the service says so: the answer decides the screen, and the pending words are an alert in the tab", () => {
+    expect(count(tab, "setCancelStep(cancelScreen(cancelled));")).toBe(1);
+    expect(tab).toContain('"idle" | "asking" | "working" | "done" | "pending"');
+    const pending = tab.slice(tab.indexOf('cancelStep === "pending"'), tab.indexOf('cancelStep === "pending"') + 220);
+    expect(pending).toContain('role="alert"');
+    expect(pending).toContain("{CANCEL.notEnded}");
+    // the flat words are said in one place, for the screen that is `done` only
+    expect(count(tab, "{CANCEL.done}")).toBe(1);
+    expect(tab.slice(tab.indexOf('cancelStep === "done"'), tab.indexOf('cancelStep === "done"') + 160)).toContain("{CANCEL.done}");
+  });
+
   it("asks first: the Cancel button only opens the ask, and keeping closes it and clears what it said", () => {
     expect(tab.slice(tab.indexOf('data-gp="cancel"'), tab.indexOf('data-gp="cancel"') + 120)).toContain('onClick={() => setCancelStep("asking")}');
     expect(tab).toContain('setCancelStep("idle");');
@@ -107,7 +142,7 @@ describe("the tab: nothing is sent until the owner says yes", () => {
   });
 
   it("looks at the machine again when the cancel ends, so the tab says Removed, and puts a refusal in the ask where the owner can try again", () => {
-    expect(tab).toContain('setCancelStep("done");\n          setLook((n) => n + 1);');
+    expect(tab).toContain("setCancelStep(cancelScreen(cancelled));\n          setLook((n) => n + 1);");
     expect(tab).toContain("setCancelProblem(cancelFailure(error));");
     expect(tab).toContain('setCancelStep("asking");');
   });
