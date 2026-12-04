@@ -147,6 +147,19 @@ export async function getOrder(api: Api, token: string, id: string): Promise<Ord
   return { id: typeof order.id === "string" ? order.id : id, state: order.state as OrderState, paidAt: typeof order.paidAt === "number" ? order.paidAt : null };
 }
 
+/**
+ * `POST /v1/orders/{id}/cancel`: the owner ends what they bought. The machine is retired and removed, the order ends, and the order's subscription ends at once, with no
+ * refund of the period paid for. It is the owner's alone (another key's order is `not_found`) and safe to repeat: an order that has ended answers the same. Resolves with the
+ * order's state, `ended`. An id that is not a UUID is `not_found`, and nothing is sent.
+ */
+export async function cancelOrder(api: Api, token: string, id: string): Promise<OrderState> {
+  if (!UUID.test(id)) throw new ContentError("not_found", 404, MESSAGES.not_found ?? "Megatech has no such order.");
+  const answer = await api.call({ method: "POST", path: `/v1/orders/${id}/cancel`, token, timeoutMs: SLOW_MS });
+  const order = answer.order as Record<string, unknown> | undefined;
+  if (typeof order !== "object" || order === null || typeof order.state !== "string" || !ORDER_STATES.includes(order.state)) throw unread("order");
+  return order.state as OrderState;
+}
+
 function machineOf(answer: Record<string, unknown>): Machine {
   const machine = answer.machine as Record<string, unknown> | undefined;
   if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64.test(machine.agentPubkey)) throw unread("machine");
@@ -179,7 +192,7 @@ export async function getMachine(api: Api, token: string, pubkey: string): Promi
   return machineOf(await api.call({ method: "GET", path: `/v1/machines/${pubkey}`, token }));
 }
 
-/** `DELETE /v1/machines/{pubkey}`: retires it and ends the order. A machine already gone is a success. It does not end the subscription. */
+/** `DELETE /v1/machines/{pubkey}`: retires it, ends the order and ends its subscription (the same as the order's cancel). A machine already gone is a success. */
 export async function removeMachine(api: Api, token: string, pubkey: string): Promise<void> {
   await api.call({ method: "DELETE", path: `/v1/machines/${pubkey}`, token, timeoutMs: SLOW_MS });
 }

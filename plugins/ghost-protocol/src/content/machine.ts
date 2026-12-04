@@ -61,7 +61,7 @@ export async function activateContent(deps: MachineDeps, input: Readonly<{ pubke
 /** The words for a removal while a start still runs. */
 export const START_RUNNING = "The machine is still starting. Wait two minutes, then delete the agent again.";
 
-/** `DELETE /v1/machines/{pubkey}`. A machine that is not there counts as removed. The subscription is not ended by this. */
+/** `DELETE /v1/machines/{pubkey}`. A machine that is not there counts as removed. It ends the subscription too, as the order's cancel does. */
 export async function removeContent(deps: MachineDeps, input: Readonly<{ pubkey: string; community: string; signal: AbortSignal }>): Promise<void> {
   const community = deps.store.machine(input.pubkey)?.community ?? input.community;
   const session = sessionDeps(deps, community, input.signal);
