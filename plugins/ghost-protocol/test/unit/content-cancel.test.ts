@@ -21,11 +21,15 @@ describe("the words", () => {
     expect(CANCEL.ask).toMatch(/ends your subscription now/);
     expect(CANCEL.ask).toMatch(/not be charged again/);
     expect(CANCEL.ask).toMatch(/not refunded/);
+    // The ask promises only what the cancel does: no more charges is for once the subscription has ended, which it can not while the payment service refuses, and the pending screen says so.
+    expect(CANCEL.ask).toBe("Cancel this agent? This removes the machine and everything it keeps, and ends your subscription now. Once it has ended you will not be charged again, and the period you have paid for is not refunded.");
+    expect(CANCEL.ask).not.toMatch(/You will not be charged again/);
     expect(CANCEL.done).toMatch(/subscription has ended/);
     // Delete is Buzz's own, and Buzz shows nothing of billing: the line says it asks, and that only Cancel says whether it ended.
     expect(CANCEL.deleting).toMatch(/Deleting this agent in Buzz also stops and removes the machine/);
     expect(CANCEL.deleting).toMatch(/asks Megatech to end the subscription/);
     expect(CANCEL.deleting).toMatch(/does not tell you whether it ended/);
+    expect(CANCEL.deleting).toMatch(/ Cancel here does\.$/);
     for (const [name, words] of Object.entries(CANCEL)) expect(words.length, name).toBeGreaterThan(0);
   });
 

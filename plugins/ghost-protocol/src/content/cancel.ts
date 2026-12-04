@@ -8,7 +8,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export const CANCEL = {
   button: "Cancel and stop paying",
-  ask: "Cancel this agent? This removes the machine and everything it keeps, and ends your subscription now. You will not be charged again, and the period you have paid for is not refunded.",
+  ask: "Cancel this agent? This removes the machine and everything it keeps, and ends your subscription now. Once it has ended you will not be charged again, and the period you have paid for is not refunded.",
   yes: "Yes, cancel it",
   keep: "No, keep it",
   working: "Cancelling…",

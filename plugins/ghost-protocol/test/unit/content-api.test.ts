@@ -100,6 +100,13 @@ describe("the order's cancel", () => {
     expect(await cancelOrder(createApi(host, API), TOKEN, ORDER)).toEqual({ state: "ended", subscription: "to_end" });
   });
 
+  it("resolves the state the answer gives, whatever it is, and not a state of its own", async () => {
+    for (const state of ["paid", "claimed", "ended"]) {
+      const { host } = contentHost({ [`POST /v1/orders/${ORDER}/cancel`]: json(200, { ok: true, order: { id: ORDER, state, subscription: "none" } }) });
+      expect(await cancelOrder(createApi(host, API), TOKEN, ORDER), state).toEqual({ state, subscription: "none" });
+    }
+  });
+
   it("sends nothing for an id that is not a UUID, so nothing else is ever put in the path", async () => {
     for (const bad of ["", "nope", `${ORDER}/x`, `${ORDER}?x=1`, `../${ORDER}`, "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE", ` ${ORDER}`]) {
       const { host, sent } = contentHost({});
