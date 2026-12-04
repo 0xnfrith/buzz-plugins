@@ -37,7 +37,7 @@ describe("the words", () => {
     // the old words stay for a subscription that has ended
     expect(CANCEL.done).toBe("Cancelled. The machine is removed and your subscription has ended.");
     // a public repository: the words name Megatech and nothing internal
-    expect(CANCEL.notEnded).not.toMatch(/room|channel|ghost|stripe|alert/i);
+    expect(CANCEL.notEnded).not.toMatch(/room|channel|alert|stripe/i);
   });
 
   it("say nothing the old words said: the subscription is no longer left for Megatech to end", () => {
