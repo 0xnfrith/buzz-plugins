@@ -1,16 +1,27 @@
 name: merge-by-policy-wake
 
-# The wake of merge-by-policy.yml on a review. It holds nothing and does nothing: no permission, no secret, no environment, no checkout, no action,
-# one echo. merge-by-policy.yml listens for this workflow's runs finishing (workflow_run), and that run, main's copy of merge-by-policy.yml, reads the
-# pull request from the API and decides.
+# The wake of merge-by-policy.yml on a change to a pull request: a review, an edit of the title or the description (taking `HOLD:` off a title is
+# one), the `hold` label put on or taken off, a draft marked ready, a change of base, an opening, a push, a reopening. It holds nothing and does
+# nothing: no permission, no secret, no environment, no checkout, no action, one echo. merge-by-policy.yml listens for this workflow's runs
+# finishing (workflow_run), and that run, main's copy of merge-by-policy.yml, reads the pull request from the API and decides.
 #
-# Why a separate workflow: a pull_request_review run uses the pull request's own merge-ref copy of its workflow file, so a branch can rewrite this file
-# to anything. That is harmless here because this job is given nothing (its token has no permission, and the merge App's key lives in an environment
-# whose deployment branches are main only). merge-by-policy.yml takes from this run only the pull request's number, which GitHub writes into the
-# workflow_run event, and reads every fact again.
+# Why a separate workflow, and why not pull_request_target: GitHub refuses pull_request_target on a public repository unless the owner sets an
+# Actions policy for it, so merge-by-policy.yml cannot listen to the pull request's own events. A pull_request or pull_request_review run uses the
+# pull request's own merge-ref copy of its workflow file, so a branch can rewrite this file to anything. That is harmless here because this job is
+# given nothing (its token has no permission, and the merge App's key lives in an environment whose deployment branches are main only).
+# merge-by-policy.yml takes from this run only the pull request's number, which GitHub writes into the workflow_run event, and whether the run name
+# below says the base changed (a forged name can only make it switch auto-merge off), and reads every fact again.
+#
+# `Tests` runs on an opening, a push and a reopening as well, and merge-by-policy.yml also runs when it finishes. Those three are listed here too, so
+# that a push is judged at once (auto-merge this App switched on is switched off before the tests end) and not only after them.
 on:
+  pull_request:
+    types: [opened, edited, ready_for_review, reopened, synchronize, labeled, unlabeled]
   pull_request_review:
     types: [submitted, dismissed]
+
+# The run name is what merge-by-policy.yml reads as "the base changed". It is the only expression in this file, and it holds no text of the pull request.
+run-name: ${{ github.event.action == 'edited' && github.event.changes.base != null && 'wake (the base changed)' || 'wake' }}
 
 permissions: {}
 
@@ -21,4 +32,4 @@ jobs:
     timeout-minutes: 1
     steps:
       - name: Wake merge-by-policy
-        run: echo "a review changed; merge-by-policy reads this pull request again"
+        run: echo "a pull request or a review changed; merge-by-policy reads this pull request again"
