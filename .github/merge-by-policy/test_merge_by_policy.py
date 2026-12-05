@@ -2,7 +2,8 @@
 
 The policy step's script is run as GitHub runs it (bash -e -c <the step's text>, the step's env) against a stand-in `gh` that answers from a table and
 logs each call with the NAME of the token it carried (read or app, never a value). A call the table does not hold exits 99, so a call the script was
-not meant to make is a red test. Nothing here reaches GitHub. Standard library only: run with `python3 -I .github/merge-by-policy/test_merge_by_policy.py`.
+not meant to make is a red test. Nothing here reaches GitHub. Standard library only (PyYAML is used when it is installed): run with
+`python3 -I .github/merge-by-policy/test_merge_by_policy.py`.
 """
 import base64, json, os, re, shutil, stat, subprocess, sys, tempfile, unittest
 
@@ -275,8 +276,8 @@ def run_script(world, script=SCRIPT, **env):
         os.chmod(g, stat.S_IRWXU)
         e = {"PATH": b + ":" + os.path.dirname(sys.executable) + ":/usr/bin:/bin", "HOME": d, "LC_ALL": "C", "FAKE_DIR": d,
              "GITHUB_STEP_SUMMARY": os.path.join(d, "summary"), "GH_TOKEN": "app-token", "READ_TOKEN": "read-token", "APP_SLUG": SLUG,
-             "GH_REPO": "o/r", "MAIN_SHA": MAIN, "EVENT_NAME": "pull_request_target", "PR_NUMBER": "7", "HEAD_SHA": HEAD,
-             "PR_TITLE": "Add a thing", "BASE_CHANGED": "false", "REVIEWER_LOGINS": "reviewer-bot[bot], second"}
+             "GH_REPO": "o/r", "MAIN_SHA": MAIN, "EVENT_NAME": "workflow_run", "PR_NUMBER": "7",
+             "BASE_CHANGED": "false", "REVIEWER_LOGINS": "reviewer-bot[bot], second"}
         e.update(env)
         p = subprocess.run(["bash", "-e", "-c", script], env=e, capture_output=True, text=True)
         calls = read(os.path.join(d, "calls")).rstrip("\n").split("\n") if os.path.exists(os.path.join(d, "calls")) else []
@@ -497,18 +498,32 @@ class Refusals(Base):
         w[CO_Q] = {"out": {"type": "file", "encoding": "base64", "content": base64.b64encode(b"*.js @owner\n").decode()}}
         self.failed_closed(run_script(w))
 
-    def test_a_hold_title_in_the_event_switches_off_whoever_switched_on(self):
-        r = run_script(with_pr(ok_world(), auto_merge=THEIR_AUTO), PR_TITLE="  hold: wait")
+    def test_a_hold_title_switches_off_whoever_switched_on(self):
+        r = run_script(with_pr(ok_world(), auto_merge=THEIR_AUTO, title="  hold: wait"))
         self.assertEqual(r.writes, ["app " + DISABLE])
+        # the hold is judged first: the pull request is read once and nothing else is, so no later guard can be what switched it off
+        self.assertEqual([c for c in r.calls if " api " in c], ["read " + PR_Q])
+        self.assertIn("the pull request is held", r.summary)
+
+    def test_a_pull_request_that_was_held_and_is_not_any_more_arms(self):
+        # taking HOLD: off a title starts the wake, which starts this job, which reads the title as it is now
+        self.assertTrue(run_script(with_pr(ok_world(), title="Add a thing")).enabled)
+        self.refused(run_script(with_pr(ok_world(), title="HOLD: Add a thing")), "held")
+
+    def test_an_event_that_is_not_workflow_run_fails_closed(self):
+        self.failed_closed(run_script(ok_world(), EVENT_NAME="pull_request_target"))
+        self.failed_closed(run_script(ok_world(), EVENT_NAME="pull_request"))
 
     def test_a_hold_title_read_live_with_auto_merge_off(self):
-        self.refused(run_script(with_pr(ok_world(), title="HOLD: x")), "held")
+        r = run_script(with_pr(ok_world(), title="HOLD: x"))
+        self.refused(r, "the pull request is held")
+        self.assertEqual([c for c in r.calls if " api " in c], ["read " + PR_Q])
 
     def test_the_hold_label(self):
         self.refused(run_script(with_pr(ok_world(), labels=[{"name": " Hold "}])), "held")
 
     def test_hold_later_in_the_title_does_not_hold(self):
-        self.assertTrue(run_script(with_pr(ok_world(), title="Fix the HOLD: button"), PR_TITLE="Fix the HOLD: button").enabled)
+        self.assertTrue(run_script(with_pr(ok_world(), title="Fix the HOLD: button")).enabled)
 
     def test_a_draft(self):
         self.refused(run_script(with_pr(ok_world(), draft=True)), "draft")
@@ -543,11 +558,6 @@ class Refusals(Base):
         r = run_script(w)
         self.assertEqual(r.writes, [])
         self.assertIn("head moved", r.summary)
-
-    def test_an_event_whose_head_is_no_longer_the_pull_requests(self):
-        r = run_script(ok_world(), HEAD_SHA=OTHER)
-        self.assertEqual(r.writes, [])
-        self.assertIn("no longer the one of this event", r.summary)
 
     def test_a_hold_that_appears_just_before_the_switch_on(self):
         w = ok_world(); w[PR_Q] = [{"out": pr()}, {"out": pr(title="HOLD: wait")}]
@@ -596,7 +606,7 @@ class Retarget(Base):
 class ReArm(Base):
     def test_off_by_github_is_switched_back_on(self):
         w = ok_world(); w[GRAPHQL] = {"out": history(ON_BY_US, OFF_BY_GITHUB)}
-        self.assertTrue(run_script(w, EVENT_NAME="workflow_run", HEAD_SHA="", PR_TITLE="").enabled)
+        self.assertTrue(run_script(w).enabled)
 
     def test_off_by_this_app_is_switched_back_on(self):
         w = ok_world(); w[GRAPHQL] = {"out": history(ON_BY_US, OFF_BY_US)}
@@ -717,20 +727,110 @@ class FailSafe(Base):
         self.assertEqual(self.failsafe(pr()).writes, [])
 
 
+TESTS_PATH = ".github/workflows/tests.yml"
+WAKE_PATH = ".github/workflows/merge-by-policy-wake.yml"
+# The types the job listened for on pull_request_target, which GitHub refuses on a public repository (a run on it ends in startup_failure).
+OLD_TRIGGER_TYPES = ["opened", "edited", "ready_for_review", "reopened", "synchronize", "labeled", "unlabeled"]
+BASE_CHANGED_NAME = "wake (the base changed)"  # no `: ` in it: both files hold it in a plain YAML value
+
+
+def types_of(text, event):
+    """The `types: [...]` of one event under `on:` in a workflow file."""
+    block = re.search(r"\n  %s:\n((?:    [^\n]*\n)+)" % re.escape(event), text[text.index("\non:\n"):]).group(1)
+    return [t.strip() for t in re.search(r"types: \[([^\]]*)\]", block).group(1).split(",")]
+
+
+def evaluate(expr, ctx):
+    """An expression of a workflow file, as GitHub reads it: contexts looked up by their dotted names (a missing one is null), `&&`, `||`, `==`, `!=`
+    and parentheses, and nothing else (the files' own expressions have no other operator, and this fails on one that has)."""
+    def sub(m):
+        return m.group(0) if m.group(0).startswith("'") else "C.get(%r)" % m.group(0)
+    py = re.sub(r"'[^']*'|\b(?:github|vars)\.[A-Za-z0-9_.\[\]]+", sub, expr)
+    py = re.sub(r"\bnull\b", "None", py.replace("&&", " and ").replace("||", " or "))
+    # Safe: `py` is made only from an expression of a workflow file of this repository (the file under test, read from disk by this test, never from an event or
+    # from the network), and it runs with no builtins and no name but the lookup table C.
+    return eval(py, {"__builtins__": {}}, {"C": ctx})
+
+
+def job_if(raw):
+    start = raw.index("    if: >-\n") + len("    if: >-\n")
+    return " ".join(l.strip() for l in raw[start:raw.index("    # One job per pull request")].split("\n") if l.strip())
+
+
 class Shape(unittest.TestCase):
     def test_triggers_run_mains_copy_only(self):
         on = RAW[RAW.index("\non:\n"):RAW.index("\npermissions: {}\n")]
-        self.assertIn("pull_request_target:", on)
         self.assertIn("workflow_run:", on)
         self.assertIn("workflows: [Tests, merge-by-policy-wake]", on)
-        self.assertNotRegex(on, r"\n  pull_request:|\n  pull_request_review:|\n  check_run:|\n  push:|\n  workflow_dispatch:")
+        self.assertNotRegex(on, r"\n  pull_request_target:|\n  pull_request:|\n  pull_request_review:|\n  check_run:|\n  push:|\n  workflow_dispatch:")
+
+    def test_pull_request_target_is_not_used(self):
+        # GitHub refuses it on a public repository unless the owner sets an Actions policy, and a run on it ends in startup_failure before any step
+        self.assertNotIn("pull_request_target", code(RAW))
+        self.assertNotIn("pull_request_target", code(WAKE))
+        self.assertNotIn("github.event.pull_request", code(RAW))
 
     def test_the_on_switch_and_the_workflow_run_arm(self):
-        cond = RAW[RAW.index("    if: >-"):RAW.index("    concurrency:")]
+        cond = job_if(RAW)
         self.assertIn("vars.MERGE_APP_CLIENT_ID != ''", cond)
-        self.assertIn("github.event.workflow_run.path == '.github/workflows/tests.yml'", cond)
+        self.assertIn("github.event.workflow_run.path == '%s'" % TESTS_PATH, cond)
+        self.assertIn("github.event.workflow_run.path == '%s'" % WAKE_PATH, cond)
         self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", cond)
-        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", cond)
+
+    def test_what_starts_the_job_and_what_does_not(self):
+        cond = job_if(RAW)
+        base = {"github.event_name": "workflow_run", "vars.MERGE_APP_CLIENT_ID": "id", "github.repository": "o/r",
+                "github.event.workflow_run.head_repository.full_name": "o/r", "github.event.workflow_run.pull_requests[0].number": 7}
+
+        def starts(event, path, **over):
+            ctx = dict(base, **{"github.event.workflow_run.event": event, "github.event.workflow_run.path": path})
+            ctx.update(over)
+            return bool(evaluate(cond, ctx))
+
+        # a run of Tests for a pull request, and a run of the wake on a pull request or a review
+        for event, path in (("pull_request", TESTS_PATH), ("pull_request", WAKE_PATH), ("pull_request_review", WAKE_PATH)):
+            self.assertTrue(starts(event, path), (event, path))
+        # Tests on a push or a merge group, and a run of Tests on a review (it has none), a path that is neither workflow, and a wake on a push
+        for event, path in (("push", TESTS_PATH), ("merge_group", TESTS_PATH), ("pull_request_review", TESTS_PATH), ("push", WAKE_PATH),
+                            ("pull_request", ".github/workflows/other.yml"), ("pull_request_review", ".github/workflows/other.yml")):
+            self.assertFalse(starts(event, path), (event, path))
+        self.assertFalse(starts("pull_request", TESTS_PATH, **{"github.event.workflow_run.head_repository.full_name": "x/r"}))
+        self.assertFalse(starts("pull_request", WAKE_PATH, **{"github.event.workflow_run.head_repository.full_name": "x/r"}))
+        self.assertFalse(starts("pull_request", TESTS_PATH, **{"github.event.workflow_run.pull_requests[0].number": None}))
+        self.assertFalse(starts("pull_request", TESTS_PATH, **{"vars.MERGE_APP_CLIENT_ID": ""}))
+        self.assertFalse(starts("pull_request", TESTS_PATH, **{"github.event_name": "pull_request_target"}))
+
+    def test_every_type_the_old_trigger_listened_for_still_starts_a_run(self):
+        # an opening, a push and a reopening start Tests, and the wake; every other type starts the wake alone; a review starts the wake
+        wake = types_of(WAKE, "pull_request")
+        tests = types_of(read(os.path.join(WF, "tests.yml")), "pull_request")
+        for t in OLD_TRIGGER_TYPES:
+            self.assertIn(t, wake, "the wake does not start on " + t)
+        for t in ("opened", "synchronize", "reopened"):
+            self.assertIn(t, tests, "Tests does not start on " + t)
+        self.assertEqual(types_of(WAKE, "pull_request_review"), ["submitted", "dismissed"])
+
+    def test_the_wake_names_a_change_of_base_and_the_job_reads_that_name_from_the_wake_only(self):
+        line = re.search(r"(?m)^run-name: (.*)$", WAKE).group(1).strip()
+        self.assertTrue(line.startswith("${{ ") and line.endswith(" }}"), line)
+        # a plain YAML value that holds `: ` or ` #` is read as a new key or a comment, and GitHub refuses the file
+        self.assertNotRegex(line, r": | #")
+        expr = line[4:-3]
+
+        def named(action, changes):
+            return evaluate(expr, {"github.event.action": action, "github.event.changes.base": changes})
+
+        self.assertEqual(named("edited", {"ref": {"from": "dev"}}), BASE_CHANGED_NAME)
+        for action, changes in (("edited", None), ("labeled", None), ("opened", None), ("submitted", None), ("labeled", {"ref": {"from": "dev"}})):
+            self.assertEqual(named(action, changes), "wake", (action, changes))
+        env = re.search(r"(?m)^\s+BASE_CHANGED: (.*)$", RAW).group(1)
+        self.assertNotRegex(env, r": | #")
+        self.assertIn("github.event.workflow_run.path == '%s'" % WAKE_PATH, env)
+        self.assertIn("github.event.workflow_run.display_title == '%s'" % BASE_CHANGED_NAME, env)
+        # a pull request's title is the display title of a run of Tests, so only the wake's path may count
+        for path, title, want in ((WAKE_PATH, BASE_CHANGED_NAME, True), (WAKE_PATH, "wake", False), (TESTS_PATH, BASE_CHANGED_NAME, False)):
+            got = evaluate(env[len("${{ "):-len(" }}")], {"github.event.workflow_run.path": path, "github.event.workflow_run.display_title": title})
+            self.assertEqual(bool(got), want, (path, title))
 
     def test_permissions_none_at_the_top_reads_only_in_the_job_two_for_the_app(self):
         self.assertIn("\npermissions: {}\n", RAW)
@@ -755,11 +855,29 @@ class Shape(unittest.TestCase):
     def test_the_fail_closed_step_runs_after_a_failure_or_a_cancel(self):
         self.assertIn("if: (failure() || cancelled()) && steps.token.outcome == 'success'", RAW)
 
+    def test_both_files_are_yaml_with_the_triggers_and_the_condition_the_tests_read(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML is not installed; the two checks above on the plain values hold without it")
+
+        def on_of(text):
+            d = yaml.safe_load(text)
+            return d[True] if True in d else d["on"]  # YAML 1.1 reads a bare `on` as true
+
+        self.assertEqual(sorted(on_of(RAW)), ["workflow_run"])
+        self.assertEqual(sorted(on_of(WAKE)), ["pull_request", "pull_request_review"])
+        self.assertEqual(" ".join(yaml.safe_load(RAW)["jobs"]["merge-by-policy"]["if"].split()), job_if(RAW))
+        self.assertEqual(yaml.safe_load(WAKE)["run-name"], re.search(r"(?m)^run-name: (.*)$", WAKE).group(1).strip())
+
     def test_the_wake_holds_nothing(self):
         self.assertIn("\npermissions: {}\n", WAKE)
+        rest = "\n".join(l for l in code(WAKE).split("\n") if not l.startswith("run-name:"))
         for word in ("secrets.", "environment:", "uses:", "${{", "checkout"):
-            self.assertNotIn(word, code(WAKE))
-        self.assertIn("pull_request_review:", WAKE)
+            self.assertNotIn(word, rest)
+        self.assertEqual(code(WAKE).count("${{"), 1, "the run name is the wake's only expression")
+        self.assertIn("\n  pull_request:\n", WAKE)
+        self.assertIn("\n  pull_request_review:\n", WAKE)
 
     def test_tests_is_the_name_the_workflow_run_trigger_waits_for(self):
         tests = read(os.path.join(WF, "tests.yml"))

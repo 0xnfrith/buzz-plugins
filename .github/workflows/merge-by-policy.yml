@@ -8,8 +8,8 @@ name: merge-by-policy
 # A PULL REQUEST QUALIFIES only when every one of these holds, read from the API at the time (the first false one ends the run with its reason in the
 # job summary; an answer the script cannot read fails the job, red):
 #   - it is open, not a draft, targets main, and its head is a branch of this repository (not a fork, not a deleted fork), with no merge conflict;
-#   - its title does not start with `HOLD:` (any case, after leading whitespace; the event's title and the live one) and it has no `hold` label. A held
-#     pull request has auto-merge switched off, whoever switched it on;
+#   - its title does not start with `HOLD:` (any case, after leading whitespace; the live title) and it has no `hold` label. A held pull request has
+#     auto-merge switched off, whoever switched it on;
 #   - main's ruleset requires what makes auto-merge safe: a pull_request rule asking for at least one approving review, stale approvals dismissed on a
 #     push, the most recent push approved by someone other than its pusher, a code owner's approval for CODEOWNERS paths, and the tests summary check
 #     `all-tests` required, pinned to GitHub Actions (15368); and the repository allows auto-merge (or main has a merge queue). Without these the job
@@ -35,15 +35,23 @@ name: merge-by-policy
 # A pull request that does not qualify gets no auto-merge, and auto-merge that THIS App switched on is switched off. Auto-merge a person switched on
 # is a person's press and is left alone, except on a hold.
 #
-# RE-ARMING. GitHub switches auto-merge off itself when its merge attempt meets a required check still running. So the job also runs when the
-# `Tests` workflow finishes (workflow_run, only a run of .github/workflows/tests.yml on a pull_request event from this repository) and when a review
-# is submitted or dismissed (through merge-by-policy-wake.yml, a workflow that holds nothing). Each run reads the pull request as it is now, and
-# switches auto-merge back on after GitHub's own switch-off (one with a reason code) or this App's, at most three GitHub switch-offs per pull request.
-# A switch-off by a person stays.
+# WHAT STARTS IT. One event, workflow_run, and never pull_request_target: GitHub refuses that event on a public repository unless the owner sets an
+# Actions policy for it, and a run on it ended in startup_failure before its first step. The job runs when
+#   - the `Tests` workflow finishes (only a run of .github/workflows/tests.yml on a pull_request event from this repository: an opening, a push, a
+#     reopening); and
+#   - merge-by-policy-wake.yml finishes (only a run of that file on a pull_request or a pull_request_review event from this repository). The wake
+#     holds nothing, and starts on every change to a pull request that no `Tests` run follows: a review submitted or dismissed, a title or a
+#     description edited (taking `HOLD:` off a title is one), the `hold` label put on or taken off, a draft marked ready, a change of base. It starts on
+#     an opening, a push and a reopening too, so that the job judges them at once, and again when `Tests` ends.
+# Each run reads the pull request as it is now. A run that starts while a required check is still running ends "not yet", and the check's completion
+# runs the job again. That is also the RE-ARMING: GitHub switches auto-merge off itself when its merge attempt meets a required check still running,
+# and the job switches it back on after GitHub's own switch-off (one with a reason code) or this App's, at most three GitHub switch-offs per pull
+# request. A switch-off by a person stays.
 #
-# WHAT RUNS, AND WITH WHICH TOKEN. pull_request_target and workflow_run run THIS file as it is on the default branch, so the script below is always
-# main's; a branch or a fork cannot change it. Nothing is checked out and no action but GitHub's token action runs. From an event this job takes only
-# the pull request's number, and for pull_request_target its head sha and title; every other fact is read from the API. Two tokens:
+# WHAT RUNS, AND WITH WHICH TOKEN. workflow_run runs THIS file as it is on the default branch, so the script below is always main's; a branch or a
+# fork cannot change it. Nothing is checked out and no action but GitHub's token action runs. From the event this job takes only the pull request's
+# number and whether the wake's run name says the base changed (the one fact the API cannot show afterwards); every other fact is read from the API.
+# Two tokens:
 #   - the job's own GITHUB_TOKEN, read-only (contents, pull-requests, checks, actions, issues: read), for the pull request, its files, reviews and
 #     timeline, main's CODEOWNERS, the checks and the workflow run behind `all-tests`;
 #   - the merge App's installation token (Contents write and Pull requests write, this repository alone), minted only after the job's `if` passed,
@@ -62,16 +70,15 @@ name: merge-by-policy
 # timeout is unproven: GitHub's documentation does not say, and only a real run can show it. The only switch-on is the script's last call, so a
 # timeout before it leaves nothing switched on by this run.
 #
-# A RETARGET AWAY FROM MAIN. pull_request_target runs the NEW base branch's copy of this file, with that branch as the ref, so the environment's
-# main-only rule refuses the job before any step: the switch-off on a base change works only for a retarget onto main. Away from main, auto-merge
-# that was on is left to GitHub's own handling of a base change; no merge into main can follow, and the key stays out of reach.
+# A RETARGET. The wake names a change of base in its run name (`wake (the base changed)`), and the job then switches auto-merge off, whoever switched it
+# on, and does nothing else: every check on the head was computed for the old base, and the checks computed after the change run the job again.
+# The job runs on main's copy whatever the pull request's base is, so the environment's main-only rule lets it run for a retarget away from main
+# too, where it switches this App's auto-merge off as for any pull request that does not target main.
 #
 # Tests: .github/merge-by-policy/test_merge_by_policy.py holds this file's shape and runs the script against a stand-in gh. A pull request that
 # changes this file is judged by main's copy, not its own. Never write a ${{ }} expression inside `run:`: values reach the shell only through env.
 
 on:
-  pull_request_target:
-    types: [opened, edited, ready_for_review, reopened, synchronize, labeled, unlabeled]
   workflow_run:
     workflows: [Tests, merge-by-policy-wake]
     types: [completed]
@@ -83,20 +90,17 @@ jobs:
     name: merge-by-policy
     if: >-
       vars.MERGE_APP_CLIENT_ID != '' &&
-      ((github.event_name == 'pull_request_target' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      ((github.event.pull_request.draft == false && github.event.pull_request.base.ref == 'main') ||
-      (github.event.action == 'edited' && github.event.changes.base != null))) ||
-      (github.event_name == 'workflow_run' &&
-      ((github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.path == '.github/workflows/tests.yml') ||
+      github.event_name == 'workflow_run' &&
+      ((github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.path == '.github/workflows/tests.yml' || github.event.workflow_run.path == '.github/workflows/merge-by-policy-wake.yml')) ||
       (github.event.workflow_run.event == 'pull_request_review' && github.event.workflow_run.path == '.github/workflows/merge-by-policy-wake.yml')) &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.pull_requests[0].number != null))
+      github.event.workflow_run.pull_requests[0].number != null
     # One job per pull request at a time, and a running job is never cancelled half-way (it holds a credential). GitHub keeps ONE pending job per
     # group and a newer one replaces it whatever cancel-in-progress says; that is safe because every job reads the pull request live and judges its
     # hold first. The group is the JOB's, so only a job that passed its `if` takes the slot.
     concurrency:
-      group: merge-by-policy-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+      group: merge-by-policy-${{ github.event.workflow_run.pull_requests[0].number }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -125,11 +129,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           MAIN_SHA: ${{ github.sha }}
           EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
           REVIEWER_LOGINS: ${{ vars.MERGE_REVIEWER_LOGINS }}
-          BASE_CHANGED: ${{ github.event_name == 'pull_request_target' && github.event.action == 'edited' && github.event.changes.base != null }}
+          # Safe: display_title is a pull request's title on a run of `Tests` and the wake's run name on a run of the wake, so it is only compared with a
+          # constant, and only for the wake's path. What reaches the shell is `true` or `false`, and a forged `true` can only switch auto-merge off.
+          BASE_CHANGED: ${{ github.event.workflow_run.path == '.github/workflows/merge-by-policy-wake.yml' && github.event.workflow_run.display_title == 'wake (the base changed)' }}
         run: |
           python3 -I - <<'PY'
           import base64, json, os, re, subprocess, sys, urllib.parse
@@ -144,8 +148,7 @@ jobs:
           TS = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
 
           repo, pr, main_sha, event = os.environ["GH_REPO"], os.environ["PR_NUMBER"], os.environ["MAIN_SHA"], os.environ["EVENT_NAME"]
-          event_head, slug = os.environ["HEAD_SHA"], os.environ["APP_SLUG"]
-          base_changed = os.environ["BASE_CHANGED"]
+          slug, base_changed = os.environ["APP_SLUG"], os.environ["BASE_CHANGED"]
           summary = os.environ["GITHUB_STEP_SUMMARY"]
           seen = {}
           # what the summary shows is a number, a hex sha, a fixed sentence of this script or a line of main's CODEOWNERS that matched [A-Za-z0-9._/-]+
@@ -175,10 +178,8 @@ jobs:
               fail("the pull request number is not a number")
           if not re.fullmatch(r"[0-9a-f]{40}", main_sha):
               fail("main's sha is not a full lowercase sha")
-          if event not in ("pull_request_target", "workflow_run"):
+          if event != "workflow_run":
               fail("the event is not one this job runs on")
-          if event == "pull_request_target" and not re.fullmatch(r"[0-9a-f]{40}", event_head):
-              fail("the head is not a full lowercase sha")
           if base_changed not in ("true", "false"):
               fail("whether the event changed the base could not be read")
           if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
@@ -254,9 +255,6 @@ jobs:
               login = who.get("login") if isinstance(who, dict) else None
               return login if isinstance(login, str) else "?"
 
-          # 0. The event's title (pull_request_target only). A guard that cannot read its input must not read it as "no hold".
-          if event == "pull_request_target" and not os.environ["PR_TITLE"].strip():
-              fail("the pull request's title is empty in the event")
           seen["woken by"] = event
 
           # 1. The pull request as it is now
@@ -266,7 +264,7 @@ jobs:
           seen["head"] = "`%s`" % head
           seen["auto-merge before"] = "off" if amr is None else ("on, switched on by this job" if enabled_by(amr) == ours else "on, switched on by someone else")
 
-          held = (event == "pull_request_target" and is_held(os.environ["PR_TITLE"])) or is_held(p["title"])
+          held = is_held(p["title"])
           labelled = has_hold_label(p)
           seen["held"] = "yes, a HOLD: title" if held else ("yes, the hold label" if labelled else "no")
           if held or labelled:
@@ -300,8 +298,6 @@ jobs:
           hr = p["head"].get("repo")
           if not isinstance(hr, dict) or hr.get("full_name") != repo:
               refuse("the pull request comes from a fork, or its head repository is gone")
-          if event == "pull_request_target" and head != event_head:
-              finish("nothing done: the head is no longer the one of this event; the push that moved it runs this job again")
           if p.get("mergeable_state") == "dirty":
               refuse("the branch has a merge conflict with main; the push that resolves it runs this job again")
 
@@ -652,7 +648,7 @@ jobs:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           APP_SLUG: ${{ steps.token.outputs.app-slug }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
         run: |
           set -euo pipefail
           [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::the pull request number is not a number"; exit 1; }
