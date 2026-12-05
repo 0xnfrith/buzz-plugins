@@ -138,6 +138,24 @@ test("the day's tally survives a restart of the app", async ({ page, app }) => {
   await expect(badge(card(page, agent), "Idle")).toBeVisible();
 });
 
+test("a burst of turns, far past what the app keeps for one agent, is all counted", async ({ page, app }) => {
+  test.setTimeout(120_000);
+  const { key, agent } = await start(page, app);
+  // The app's own activity keeps the last 200 records and 512 turns of an agent (ACTIVITY_RECORD_LIMIT and ACTIVITY_TURN_LIMIT in
+  // src/features/agents/activity.ts). The plugin is told of each frame as it arrives and keeps its own tally, so a flood of 600 turns of three
+  // frames each, sent before the Agent Stats page is opened, must be counted whole.
+  const turns = 600;
+  for (let n = 0; n < turns; n++) {
+    app.observer(frame("turn_started", `f${n}`, { startedAt: at(-2_000) }), key);
+    app.observer(acp(`f${n}`, { sessionUpdate: "tool_call", toolCallId: `c${n}`, title: "Bash", kind: "execute" }), key);
+    app.observer(frame("turn_completed", `f${n}`), key);
+  }
+  await openPage(page, "Agent stats");
+  await expect(value(card(page, agent), "Turns today")).toHaveText(String(turns), { timeout: 30_000 });
+  await expect(value(card(page, agent), "Commands run")).toHaveText(String(turns));
+  await expect(badge(card(page, agent), "Idle")).toBeVisible();
+});
+
 test("an empty page says so, frames it should not count are ignored, and the page is the plugin's own with no request of its own", async ({ page, app }) => {
   const requests = [];
   page.on("request", (request) => requests.push(request.url()));
