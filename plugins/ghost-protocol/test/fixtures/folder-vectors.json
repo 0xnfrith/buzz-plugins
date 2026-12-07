@@ -911,6 +911,30 @@
    "ok": false,
    "reason": "characters",
    "note": "no user folder known: a refusal is still a refusal"
+  },
+  {
+   "os": "mac",
+   "home": "/Users/ann",
+   "path": "/Users/ann/Work\\tools",
+   "ok": true,
+   "mirror": "/host/Users/ann/Work\\tools",
+   "note": "a backslash is kept as it is (dash's echo would read \\t)"
+  },
+  {
+   "os": "mac",
+   "home": "/Users/ann",
+   "path": "/Users/ann/x\\n--privileged",
+   "ok": true,
+   "mirror": "/host/Users/ann/x\\n--privileged",
+   "note": "a backslash and n is no line break: no docker option can come out of a name"
+  },
+  {
+   "os": "linux",
+   "home": "/home/ann",
+   "path": "/home/ann/a\\\\b\\c",
+   "ok": true,
+   "mirror": "/host/home/ann/a\\\\b\\c",
+   "note": "backslashes, doubled and before c (dash's echo stops at \\c)"
   }
  ],
  "warnings": [

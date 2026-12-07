@@ -14,7 +14,7 @@ type Vector = { os: Os; home: string; path: string; ok: boolean; mirror?: string
 const V = JSON.parse(raw.toString("utf8")) as { cases: Vector[]; credentials: string[]; system: string[]; reasons: string[]; warnings: string[] };
 
 // The same hash as GHOST Protocol's docker/gp/test/folders.test.mjs: the two copies are one file.
-const VECTORS_SHA256 = "b78cbe6f9fbc3ac4e2e760b4042cf76345635e9f6a79cfd6d973dbdb2fb2a8cc";
+const VECTORS_SHA256 = "70536b544a1c0abc47b9684317ede66c86a5368e06c94da6c10bb1177b50d232";
 
 describe("the folder rule", () => {
   it("is GHOST Protocol's: the vectors file is the pinned one, and its lists are the plugin's", () => {
