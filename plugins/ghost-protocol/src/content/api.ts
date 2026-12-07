@@ -60,7 +60,7 @@ export function errorOf(response: HostResponse): ContentError {
 export type Api = Readonly<{
   base: string;
   /** One call: resolves with the parsed JSON of a 2xx answer, rejects with a ContentError otherwise. */
-  call(input: Readonly<{ method: "GET" | "POST" | "DELETE"; path: string; token?: string; body?: unknown; timeoutMs?: number }>): Promise<Record<string, unknown>>;
+  call(input: Readonly<{ method: "GET" | "POST" | "PUT" | "DELETE"; path: string; token?: string; body?: unknown; timeoutMs?: number }>): Promise<Record<string, unknown>>;
 }>;
 
 /** How long a call waits: the routes that start or retire a machine wait for the provisioner, which can take more than the default. */
@@ -121,6 +121,8 @@ export type Machine = Readonly<{
   updatedAt: number;
   lastStatus: string | null;
   lastSeenAt: number | null;
+  /** Who may give it work: the owner first, then the keys the owner allowed. Empty for a service that does not say. */
+  senders: readonly string[];
 }>;
 export type Link = Readonly<{ method: "GET" | "PUT"; url: string; expiresAt: number }>;
 
@@ -184,6 +186,7 @@ function machineOf(answer: Record<string, unknown>): Machine {
     updatedAt: num(machine.updatedAt) ?? 0,
     lastStatus: typeof machine.lastStatus === "string" ? machine.lastStatus : null,
     lastSeenAt: num(machine.lastSeenAt),
+    senders: Array.isArray(machine.senders) ? machine.senders.filter((key): key is string => typeof key === "string" && HEX64.test(key)) : [],
   };
 }
 
@@ -195,6 +198,14 @@ export async function createMachine(api: Api, token: string, orderId: string, re
 /** `POST /v1/machines/{pubkey}/activate`: the owner's NIP-OA tag over the agent's key; starts the machine. A second call starts nothing. */
 export async function activateMachine(api: Api, token: string, pubkey: string, attestation: OwnerAuthorization): Promise<Machine> {
   return machineOf(await api.call({ method: "POST", path: `/v1/machines/${pubkey}/activate`, token, body: { attestation: [...attestation] }, timeoutMs: SLOW_MS }));
+}
+
+/**
+ * `PUT /v1/machines/{pubkey}/senders`: the whole list of who may give the machine work, the owner first and up to seven more. The owner's session only. Answers the machine as it
+ * now stands, so what Megatech kept is what is read back.
+ */
+export async function putSenders(api: Api, token: string, pubkey: string, senders: readonly string[]): Promise<Machine> {
+  return machineOf(await api.call({ method: "PUT", path: `/v1/machines/${pubkey}/senders`, token, body: { senders: [...senders] } }));
 }
 
 /** `GET /v1/machines/{pubkey}`: the machine's state. */

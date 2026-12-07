@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activateMachine, cancelOrder, ContentError, createApi, createMachine, getMachine, getOrder, interruptMachine, mediaLink, PLATFORMS, removeMachine, SLOW_MS, socialsLink, uploadLink } from "../../src/content/api";
+import { activateMachine, cancelOrder, ContentError, createApi, createMachine, getMachine, getOrder, interruptMachine, mediaLink, PLATFORMS, putSenders, removeMachine, SLOW_MS, socialsLink, uploadLink } from "../../src/content/api";
 import { AGENT, API, COMMUNITY, contentHost, json, machineBody, ORDER, OWNER, SIG, TOKEN } from "./support/content-host";
 
 // Each route the plugin calls, as the order service's contract has it: the method, the path, the bearer, the body and how long it waits,
@@ -154,5 +154,25 @@ describe("the owner's Stop", () => {
       const odd = contentHost({ [`POST /v1/machines/${AGENT}/interrupt`]: json(200, body) });
       await expect(interruptMachine(createApi(odd.host, API), TOKEN, AGENT, ...place), JSON.stringify(body)).rejects.toMatchObject({ code: "unexpected" });
     }
+  });
+});
+
+describe("the allowed senders", () => {
+  const OTHER = "c".repeat(64);
+  it("sends the whole list with the session as a bearer, and reads the machine Megatech answers", async () => {
+    const { host, sent } = contentHost({ [`PUT /v1/machines/${AGENT}/senders`]: json(200, machineBody("running", { senders: [OWNER, OTHER] })) });
+    const machine = await putSenders(createApi(host, API), TOKEN, AGENT, [OWNER, OTHER]);
+    expect(machine.senders).toEqual([OWNER, OTHER]);
+    expect(sent.map((s) => [s.method, s.path, s.body, s.headers.authorization])).toEqual([["PUT", `/v1/machines/${AGENT}/senders`, { senders: [OWNER, OTHER] }, `Bearer ${TOKEN}`]]);
+  });
+  it("reads the list of a machine, and an answer that has none or a list of other things as none", async () => {
+    const api = (body: unknown) => createApi(contentHost({ [`GET /v1/machines/${AGENT}`]: json(200, body) }).host, API);
+    expect((await getMachine(api(machineBody("running", { senders: [OWNER, "not a key", 7, OTHER] })), TOKEN, AGENT)).senders).toEqual([OWNER, OTHER]);
+    expect((await getMachine(api(machineBody("running", { senders: "nope" })), TOKEN, AGENT)).senders).toEqual([]);
+    expect((await getMachine(api(machineBody("running", { senders: undefined })), TOKEN, AGENT)).senders).toEqual([]);
+  });
+  it("says Megatech's refusal", async () => {
+    const { host } = contentHost({ [`PUT /v1/machines/${AGENT}/senders`]: json(400, { ok: false, error: "bad_request" }) });
+    await expect(putSenders(createApi(host, API), TOKEN, AGENT, ["x"])).rejects.toBeInstanceOf(ContentError);
   });
 });

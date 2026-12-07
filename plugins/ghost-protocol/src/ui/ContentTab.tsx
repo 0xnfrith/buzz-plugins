@@ -8,6 +8,7 @@ import { cancelOrder, getMachine, mediaLink, PLATFORMS, socialsLink, uploadLink,
 import { canCancel, CANCEL, cancelFailure, cancelScreen } from "../content/cancel";
 import { mediaOrigin, NOT_STARTED_AGAIN, sessionDeps, type MachineDeps } from "../content/machine";
 import { objectKey, pickVideo, readListing, safeName, sizeText, uploadFile, type Folder, type MediaFile } from "../content/media";
+import { changeSenders, SENDERS, short, withoutSender, withSender } from "../content/senders";
 import { withSession } from "../content/session";
 import { communityOf } from "../content/stage";
 import type { ContentStore } from "../content/store";
@@ -174,6 +175,10 @@ export function createContentTab(deps: ContentTabDeps) {
           <p className="gp-hint">{CANCEL.deleting}</p>
         </section>
 
+        {(machine?.state === "starting" || machine?.state === "running") && machine.senders.length > 0 && viewer !== undefined && (
+          <Senders call={call} pubkey={pubkey} owner={viewer} senders={machine.senders} onMachine={setMachine} />
+        )}
+
         <section className="gp-create" aria-label="Claude">
           <h3 className="gp-section-title">Claude</h3>
           <p className="gp-hint">{CLAUDE_NOTE}</p>
@@ -186,6 +191,80 @@ export function createContentTab(deps: ContentTabDeps) {
   };
 
   type Call = <T>(run: (token: string, api: Parameters<typeof getMachine>[0]) => Promise<T>) => Promise<T>;
+
+  /** Who may give the machine work: the owner, always first, and the keys the owner allows. Each change is the whole list, made from what Megatech holds at that moment. */
+  function Senders({ call, pubkey, owner, senders, onMachine }: { call: Call; pubkey: string; owner: string; senders: readonly string[]; onMachine: (machine: Machine) => void }) {
+    const [draft, setDraft] = React.useState("");
+    const [asking, setAsking] = React.useState("");
+    const [busy, setBusy] = React.useState(false);
+    const [problem, setProblem] = React.useState("");
+    // One change: the list is read again first, so that a change made elsewhere is never written over from an older copy.
+    const change = (make: (current: readonly string[]) => ReturnType<typeof withSender>) => {
+      setBusy(true);
+      setProblem("");
+      call((token, api) => changeSenders(api, token, pubkey, make))
+        .then((machine) => {
+          onMachine(machine);
+          setDraft("");
+          setAsking("");
+        })
+        .catch((error: unknown) => setProblem(messageOf(error)))
+        .finally(() => setBusy(false));
+    };
+    const ask = () => {
+      const checked = withSender(senders, owner, draft);
+      if (!checked.ok) return setProblem(checked.problem);
+      setProblem("");
+      setAsking(checked.senders[checked.senders.length - 1] ?? "");
+    };
+    const others = senders.filter((key) => key !== owner);
+    return (
+      <section className="gp-create" aria-label={SENDERS.title} data-gp="senders">
+        <h3 className="gp-section-title">{SENDERS.title}</h3>
+        <p className="gp-hint">{SENDERS.hint}</p>
+        <ul className="gp-hint" data-gp="senders-list">
+          <li>{SENDERS.owner}</li>
+          {others.map((key) => (
+            <li key={key}>
+              <code title={key}>{short(key)}</code>{" "}
+              <button type="button" className="gp-button" data-gp="sender-remove" disabled={busy} aria-label={`${SENDERS.remove} ${short(key)}`} onClick={() => change((current) => withoutSender(current, owner, key))}>
+                {SENDERS.remove}
+              </button>
+            </li>
+          ))}
+        </ul>
+        {others.length === 0 && <p className="gp-hint">{SENDERS.none}</p>}
+        {asking === "" ? (
+          <div className="gp-row">
+            <label>
+              {SENDERS.label}{" "}
+              <input type="text" className="gp-input" data-gp="sender-key" value={draft} placeholder={SENDERS.placeholder} disabled={busy} onChange={(event) => setDraft(event.target.value)} />
+            </label>
+            <button type="button" className="gp-button" data-gp="sender-add" disabled={busy || draft.trim() === ""} onClick={ask}>
+              {SENDERS.add}
+            </button>
+          </div>
+        ) : (
+          <div role="group" aria-label={SENDERS.add} data-gp="sender-ask">
+            <p className="gp-hint">{SENDERS.confirmAdd(short(asking))}</p>
+            <div className="gp-row">
+              <button type="button" className="gp-button" data-gp="sender-yes" disabled={busy} onClick={() => change((current) => withSender(current, owner, asking))}>
+                {busy ? SENDERS.working : SENDERS.yes}
+              </button>
+              <button type="button" className="gp-button" data-gp="sender-no" disabled={busy} onClick={() => setAsking("")}>
+                {SENDERS.no}
+              </button>
+            </div>
+          </div>
+        )}
+        {problem !== "" && (
+          <p className="gp-hint gp-problem" role="alert">
+            {problem}
+          </p>
+        )}
+      </section>
+    );
+  }
 
   function Socials({ call, pubkey, started }: { call: Call; pubkey: string; started: boolean }) {
     const [platform, setPlatform] = React.useState<Platform>("instagram");
