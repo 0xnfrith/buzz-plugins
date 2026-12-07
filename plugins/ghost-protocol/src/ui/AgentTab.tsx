@@ -11,9 +11,12 @@ import { slugFromName } from "../gp/names";
 import { React } from "../react";
 import { createClaudePanel } from "./ClaudePanel";
 import { createStatusScreen } from "./StatusScreen";
+import type { FolderHost } from "../gp/folders";
+import { createFoldersPanel } from "./FoldersPanel";
 
-export function createAgentTab(host: Host, book: Book) {
+export function createAgentTab(host: Host, book: Book, folders?: FolderHost) {
   const ClaudePanel = createClaudePanel(host);
+  const FoldersPanel = folders ? createFoldersPanel(host, folders) : undefined;
   const StatusScreen = createStatusScreen(host);
   return function GhostProtocolTab({ agent }: { agent: TabAgent }) {
     const written = book.get(agent.pubkey);
@@ -54,6 +57,7 @@ export function createAgentTab(host: Host, book: Book) {
       <div className="gp-root gp-in-tab" data-gp="agent-tab">
         <StatusScreen key={slug} slug={slug} again={signedIn} />
         <ClaudePanel key={`claude-${slug}`} slug={slug} onSignedIn={() => setSignedIn((n) => n + 1)} />
+        {FoldersPanel ? <FoldersPanel key={`folders-${slug}`} slug={slug} pubkey={agent.pubkey} onSaved={() => setSignedIn((n) => n + 1)} /> : null}
       </div>
     );
   };

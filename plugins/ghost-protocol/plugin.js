@@ -688,8 +688,35 @@ var manifest_default = {
 				"id": "pick-video",
 				"program": "osascript",
 				"args": ["-e", "POSIX path of (choose file with prompt \"Choose a video for your content machine\" of type {\"public.movie\"})"]
+			},
+			{
+				"id": "pick-folder",
+				"program": "osascript",
+				"args": ["-e", "POSIX path of (choose folder with prompt \"Choose a folder for your GHOST Protocol agent\")"]
+			},
+			{
+				"id": "pick-folder-windows",
+				"program": "powershell",
+				"args": [
+					"-NoProfile",
+					"-NonInteractive",
+					"-STA",
+					"-Command",
+					"Add-Type -AssemblyName System.Windows.Forms; $o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Choose a folder for your GHOST Protocol agent'; $d.ShowNewFolderButton = $false; if ($d.ShowDialog($o) -eq 'OK') { [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.SelectedPath))) } else { exit 1 }"
+				]
+			},
+			{
+				"id": "known-folders-windows",
+				"program": "powershell",
+				"args": [
+					"-NoProfile",
+					"-NonInteractive",
+					"-Command",
+					"$k = '{374DE290-123F-4565-9164-39C4925E467B}'; $r = Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders' -ErrorAction SilentlyContinue; $dl = if ($r -and $r.$k) { [Environment]::ExpandEnvironmentVariables($r.$k) } else { Join-Path $env:USERPROFILE 'Downloads' }; $j = @{ Desktop = [Environment]::GetFolderPath('Desktop'); Documents = [Environment]::GetFolderPath('MyDocuments'); Downloads = $dl } | ConvertTo-Json -Compress; [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j)))"
+				]
 			}
 		],
+		"files": true,
 		"networkOrigins": [
 			"https://content-api.megatech.systems",
 			"https://content-api.megatech-staging.systems",
@@ -1102,6 +1129,23 @@ var DECLARED = Object.fromEntries(manifest_default.host.processes.map((process) 
 // src/gp/commands.ts
 /** The Docker socket, as Docker Desktop on macOS and Windows and Docker on Linux all take it. */
 var SOCKET = "/var/run/docker.sock";
+/**
+* The folder words, checked once more: only pairs of `-v <path>:/host/...` and one `-e GP_FOLDERS=...`, so that no other docker option (a
+* port, a privilege, another mount) can come in through them.
+*/
+function mountWords(mounts) {
+	for (let at = 0; at < mounts.length; at += 2) {
+		const flag = mounts[at];
+		const value = mounts[at + 1] ?? "";
+		if (!(flag === "-v" && /^[^\0]+:\/host(\/[^:]*)?$/.test(value) && value.split(":/host").length === 2 || flag === "-e" && at === mounts.length - 2 && value.startsWith("GP_FOLDERS={"))) throw new Error(`"${flag} ${value}" is not a folder's mount`);
+	}
+	return mounts;
+}
+/** An image's name as docker takes it: no option, no space. */
+function imageWord(image) {
+	if (image === "" || image.startsWith("-") || /[\s\0]/.test(image)) throw new Error(`"${image}" is not an image`);
+	return true;
+}
 function make(process, ...line) {
 	const fixed = DECLARED[process] ?? [];
 	if (fixed.some((word, at) => line[at] !== word)) throw new Error(`"${line.join(" ")}" does not begin with the words of ${process}`);
@@ -1125,8 +1169,16 @@ var commands$1 = {
 	init: (slug, name, relay, owner) => make(PROCESS.runInit, "run", "--rm", "-v", `${volumeOf(slug)}:/data`, pinned(), "init", "--name", name, "--relay", relay, "--owner", owner),
 	/** The container's state, or docker's "no such object" when it is not there. The helper's too: it is a container. */
 	state: (container) => make(PROCESS.inspectState, "inspect", "--format", "{{.State.Status}}", container),
-	/** The agent. */
-	start: (slug) => make(PROCESS.runAgent, "run", "-d", "--restart", "unless-stopped", "--name", containerOf(slug), "-v", `${volumeOf(slug)}:/data`, pinned()),
+	/**
+	* The agent, with its data volume and the folders chosen for it: `mounts` is folders.ts `mountArgs`, the only maker of those words
+	* (each `-v <folder>:<its mirror>`, and `-e GP_FOLDERS=...`). Empty for none. The image is given when the container is made again
+	* with other folders (Edit folders): the one it ran, so an edit is never an update.
+	*/
+	start: (slug, mounts = [], image = pinned()) => imageWord(image) && make(PROCESS.runAgent, "run", "-d", "--restart", "unless-stopped", "--name", containerOf(slug), "-v", `${volumeOf(slug)}:/data`, ...mountWords(mounts), image),
+	/** The agent's container alone, its helper and data volume left as they are: Edit folders makes it again at once. */
+	removeAgent: (slug) => make(PROCESS.rm, "rm", "-f", containerOf(slug)),
+	/** The folders the agent has now, as its own check of them found them (`gp folders --json`). */
+	folders: (slug) => make(PROCESS.exec, "exec", containerOf(slug), "gp", "folders", "--json"),
 	/** The update helper: the agent's own image and tag with another command, and the Docker socket. Only after a yes. */
 	startUpdater: (slug) => make(PROCESS.runUpdater, "run", "-d", "--restart", "unless-stopped", "-v", `${SOCKET}:${SOCKET}`, "--name", updaterOf(slug), pinned(), ...UPDATER_COMMAND, "--target", containerOf(slug)),
 	/** A container that exists and is not running. */
@@ -1447,6 +1499,292 @@ async function signInByAddress(claude, slug, askCode, signal) {
 	if (outcome.code !== 0 || outcome.gp.error || outcome.gp.values.get("CLAUDE") !== "active") return fail("Claude did not accept the sign-in. Try again.", saidBy(outcome.gp, [given]));
 	return { ok: true };
 }
+// src/gp/folders.ts
+var CREDENTIALS = Object.freeze([
+	".ssh",
+	".gnupg",
+	".aws",
+	".azure",
+	".kube",
+	".docker",
+	".config",
+	".oci",
+	".terraform.d",
+	".pki",
+	".npmrc",
+	".git-credentials",
+	".mozilla",
+	".thunderbird",
+	".password-store",
+	".claude",
+	".gp",
+	"keychains",
+	"library",
+	"appdata"
+]);
+var SYSTEM = Object.freeze(["library", "appdata"]);
+var REASONS = Object.freeze({
+	"not-absolute": "not a full path to a folder",
+	"not-canonical": "the path was not resolved (it holds . or ..)",
+	characters: "its path holds a character Docker cannot mount safely (: , quotes or a control character such as a line break)",
+	name: "a name ends with a dot or a space, which Windows reads as another name",
+	"short-name": "a short (8.3) name; pick the folder itself",
+	network: "network drives and shares are not supported in this release: copy the files to this computer first"
+});
+var WARNINGS = Object.freeze({
+	home: "this is your whole user folder, with your apps' settings, keys and passwords",
+	"contains-home": "this holds your whole user folder, with your apps' settings, keys and passwords",
+	"drive-root": "this is a whole drive",
+	hidden: "a hidden folder in your user folder, where apps keep settings and keys",
+	system: "Library and AppData hold your apps' settings, keys and passwords",
+	credentials: "this is, or is inside, a folder that holds keys or passwords"
+});
+var BAD_CHARS = /[\x00-\x1f\x7f"',]/;
+/** The rule, on a resolved path. */
+function folderRule(os, home, path) {
+	const win = os === "win";
+	const norm = (value) => {
+		let s = String(value ?? "");
+		if (!win) return s;
+		s = s.replaceAll("/", "\\");
+		if (s.startsWith("\\\\?\\UNC\\")) s = `\\\\${s.slice(8)}`;
+		else if (s.startsWith("\\\\?\\")) s = s.slice(4);
+		return s;
+	};
+	const p = norm(path);
+	if (!p) return {
+		ok: false,
+		reason: "not-absolute"
+	};
+	if (BAD_CHARS.test(p)) return {
+		ok: false,
+		reason: "characters"
+	};
+	if ([...p].some((c, i) => c === ":" && !(win && i === 1 && /^[A-Za-z]$/.test(p[0] ?? "")))) return {
+		ok: false,
+		reason: "characters"
+	};
+	if (win && p.startsWith("\\\\")) return {
+		ok: false,
+		reason: "network"
+	};
+	if (!(win ? /^[A-Za-z]:\\/.test(p) : p.startsWith("/"))) return {
+		ok: false,
+		reason: "not-absolute"
+	};
+	const split = (s) => s.split(win ? "\\" : "/").filter((x) => x !== "");
+	const segs = split(p);
+	if (segs.some((s) => s === "." || s === "..")) return {
+		ok: false,
+		reason: "not-canonical"
+	};
+	if (win && segs.some((s, i) => i > 0 && /[. ]$/.test(s))) return {
+		ok: false,
+		reason: "name"
+	};
+	if (win && segs.some((s) => /~\d/.test(s))) return {
+		ok: false,
+		reason: "short-name"
+	};
+	const first = segs[0] ?? "";
+	const host = win ? segs.length === 1 ? `${first}\\` : segs.join("\\") : `/${segs.join("/")}`;
+	const mirror = win ? `/host/${first.charAt(0).toLowerCase()}${segs.length > 1 ? `/${segs.slice(1).join("/")}` : ""}` : `/host${segs.length ? `/${segs.join("/")}` : ""}`;
+	const warn = warning(win, segs, split(norm(home)));
+	return warn ? {
+		ok: true,
+		host,
+		mirror,
+		warn
+	} : {
+		ok: true,
+		host,
+		mirror
+	};
+}
+function warning(win, segs, homeSegs) {
+	const fold = (s) => s.normalize("NFC").toLowerCase();
+	const P = segs.map(fold);
+	const H = homeSegs.map(fold);
+	const prefix = (a, b) => a.length <= b.length && a.every((x, i) => x === b[i]);
+	if (H.length && prefix(P, H)) return P.length === H.length ? "home" : "contains-home";
+	if (P.length <= (win ? 1 : 0)) return "drive-root";
+	if (H.length && prefix(H, P)) {
+		const rel = P.slice(H.length);
+		if ((rel[0] ?? "").startsWith(".")) return "hidden";
+		if (SYSTEM.includes(rel[0] ?? "")) return "system";
+	}
+	if (P.some((s) => CREDENTIALS.includes(s))) return "credentials";
+}
+/** The rule for one resolved path, and the yes it needs. */
+function checkFolder(os, home, resolved, yes) {
+	const r = folderRule(os, home, resolved);
+	if (!r.ok) return {
+		state: "refused",
+		path: resolved,
+		why: REASONS[r.reason]
+	};
+	if (r.warn && !yes) return {
+		state: "needs-yes",
+		path: r.host,
+		why: WARNINGS[r.warn],
+		warn: r.warn
+	};
+	const folder = {
+		host: r.host,
+		mirror: r.mirror
+	};
+	return r.warn ? {
+		state: "ok",
+		folder,
+		warn: r.warn
+	} : {
+		state: "ok",
+		folder
+	};
+}
+/**
+* docker's words for the folders: `-v <host>:<mirror>` for each, and `-e GP_FOLDERS=<json>` with the home and the pairs. A mount that is
+* not one the rule makes now (an edited value) is refused here too, and the same mirror is mounted once. Nothing for no folders.
+*/
+function mountArgs(os, home, folders) {
+	const args = [];
+	const pairs = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const f of folders) {
+		const r = folderRule(os, home, f.host);
+		if (!r.ok || r.mirror !== f.mirror || r.host !== f.host) throw new Error(`${f.host} is not a folder that can be mounted`);
+		if (seen.has(r.mirror)) continue;
+		seen.add(r.mirror);
+		args.push("-v", `${r.host}:${r.mirror}`);
+		pairs.push({
+			host: r.host,
+			path: r.mirror
+		});
+	}
+	if (pairs.length) args.push("-e", `GP_FOLDERS=${JSON.stringify({
+		home,
+		folders: pairs
+	})}`);
+	return args;
+}
+/** The ids of the pickers and the known-folder reader in manifest.json's `host.processes`. */
+var FOLDER_PROCESS = {
+	pickMac: "pick-folder",
+	pickWindows: "pick-folder-windows",
+	knownWindows: "known-folders-windows"
+};
+async function runProcess$1(host, id) {
+	if (typeof host.spawn !== "function") return { started: false };
+	let stdout = "";
+	try {
+		const proc = await host.spawn(id, { onStdout: (data) => void (stdout.length < 65536 && (stdout += data)) });
+		await proc.end().catch(() => void 0);
+		return {
+			started: true,
+			code: await proc.exited,
+			stdout
+		};
+	} catch {
+		return { started: false };
+	}
+}
+/** Text that a Windows process printed as base64 of UTF-8 (the console's own encoding is not UTF-8). */
+function fromBase64(text) {
+	const t = text.trim();
+	if (!/^[A-Za-z0-9+/]*={0,2}$/.test(t) || t === "") return void 0;
+	try {
+		const bytes = Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+		return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+	} catch {
+		return;
+	}
+}
+function createFolderHost(host, platform = () => typeof navigator === "undefined" ? "" : navigator.platform) {
+	const resolve = async (path) => {
+		if (typeof host.resolveDirectory !== "function") return void 0;
+		try {
+			return await host.resolveDirectory(path, { create: false });
+		} catch {
+			return;
+		}
+	};
+	const home = async () => await resolve("~") ?? "";
+	const os = async () => {
+		if (/^[A-Za-z]:\\/.test(await home())) return "win";
+		return /mac/i.test(platform()) ? "mac" : /win/i.test(platform()) ? "win" : "linux";
+	};
+	return {
+		os,
+		home,
+		resolve,
+		async known() {
+			if (await os() === "win") {
+				const ended = await runProcess$1(host, FOLDER_PROCESS.knownWindows);
+				if (!ended.started || ended.code !== 0) return {};
+				try {
+					const parsed = JSON.parse(fromBase64(ended.stdout) ?? "{}");
+					const pick = (k) => typeof parsed === "object" && parsed !== null && typeof parsed[k] === "string" ? parsed[k] : void 0;
+					const out = {};
+					for (const k of [
+						"Desktop",
+						"Documents",
+						"Downloads"
+					]) {
+						const v = pick(k);
+						if (v) out[k] = v;
+					}
+					return out;
+				} catch {
+					return {};
+				}
+			}
+			const h = await home();
+			return h ? {
+				Desktop: `${h}/Desktop`,
+				Documents: `${h}/Documents`,
+				Downloads: `${h}/Downloads`
+			} : {};
+		},
+		async pick() {
+			const win = await os() === "win";
+			const ended = await runProcess$1(host, win ? FOLDER_PROCESS.pickWindows : FOLDER_PROCESS.pickMac);
+			if (!ended.started || ended.code !== 0) return void 0;
+			const path = win ? fromBase64(ended.stdout) : ended.stdout.replace(/\r?\n$/, "");
+			return path && !/[\r\n\0]/.test(path) ? path : void 0;
+		}
+	};
+}
+/** The chosen folders, checked now: resolved again, then the rule, then the yes. Each that cannot be shared is said, not mounted. */
+async function checkChosen(fh, chosen) {
+	const [os, home] = await Promise.all([fh.os(), fh.home()]);
+	const folders = [];
+	const left = [];
+	for (const c of chosen) {
+		const resolved = await fh.resolve(c.path);
+		if (resolved === void 0) {
+			left.push(`${c.path}: not a folder on this computer`);
+			continue;
+		}
+		const r = checkFolder(os, home, resolved, c.yes === true);
+		if (r.state === "ok") folders.push(r.folder);
+		else left.push(`${r.path}: ${r.why}${r.state === "needs-yes" ? " (it was not confirmed)" : ""}`);
+	}
+	return {
+		os,
+		home,
+		folders,
+		left
+	};
+}
+/** The config's folders, or none: only well-formed entries are read. */
+function chosenOf(config) {
+	const list = typeof config === "object" && config !== null ? config.folders : void 0;
+	if (!Array.isArray(list)) return [];
+	return list.filter((c) => typeof c === "object" && c !== null && typeof c.path === "string").map((c) => c.yes === true ? {
+		path: c.path,
+		yes: true
+	} : { path: c.path });
+}
 // src/gp/flow.ts
 var CreateError = class extends Error {
 	name = "CreateError";
@@ -1536,6 +1874,24 @@ async function provision(d, input) {
 		pubkey
 	};
 }
+/** The mount words for the chosen folders, checked now. A folder that cannot be shared is said in the step's note and left out. */
+async function mountsFor(d, chosen) {
+	if (chosen.length === 0) return {
+		mounts: [],
+		note: ""
+	};
+	if (!d.folders) return {
+		mounts: [],
+		note: "This Buzz cannot share folders: none is shared."
+	};
+	const r = await checkChosen(d.folders, chosen);
+	const mounts = mountArgs(r.os, r.home, r.folders);
+	const shared = r.folders.length === 1 ? "1 folder shared" : `${r.folders.length} folders shared`;
+	return {
+		mounts,
+		note: r.left.length ? `${shared}; not shared: ${r.left.join("; ")}` : shared
+	};
+}
 /** Steps 4 to 8. Resolves with the agent's status once it runs. */
 async function activate(d, input) {
 	const { name, pubkey, auth, selfUpdate, signal } = input;
@@ -1543,7 +1899,9 @@ async function activate(d, input) {
 	if (slug === void 0) throw new CreateError("Give the agent a name with at least one letter or number, as docker names are made of them.");
 	d.progress.resume({ skipUpdater: !selfUpdate });
 	d.progress.set("start", "running");
-	await ensureRunning(d, "start", containerOf(slug), commands$1.start(slug), "the agent", signal);
+	const { mounts, note } = await mountsFor(d, input.folders ?? []);
+	await ensureRunning(d, "start", containerOf(slug), commands$1.start(slug, mounts), "the agent", signal);
+	if (note !== "") d.progress.set("start", "done", note);
 	if (selfUpdate) {
 		d.progress.set("updater", "running");
 		await ensureRunning(d, "updater", updaterOf(slug), commands$1.startUpdater(slug), "the update helper", signal);
@@ -1673,7 +2031,8 @@ function agentType(deps) {
 		token: secrets.token,
 		clearToken: secrets.clear,
 		sleep,
-		now: () => Date.now()
+		now: () => Date.now(),
+		...typeof host.resolveDirectory === "function" ? { folders: createFolderHost(host) } : {}
 	});
 	/** The signed-in person, who becomes the agent's owner and only allowed sender. */
 	const ownerOf = () => {
@@ -1749,6 +2108,7 @@ function agentType(deps) {
 					auth,
 					selfUpdate,
 					claudeWay,
+					folders: chosenOf(config),
 					signal
 				});
 				if (slug !== void 0) book.set(pubkey, slug);
@@ -2348,6 +2708,136 @@ function Refused({ pubkey }) {
 		}
 	}, copied ? "Copied" : "Copy public key")));
 }
+// src/ui/FoldersField.tsx
+var FOLDERS_HELP = "Nothing is shared unless you choose it. The agent can read and change everything inside a folder you share, folders inside it too.";
+function FoldersField({ fh, value, onChange, disabled = false }) {
+	const [where, setWhere] = React.useState(void 0);
+	const [pending, setPending] = React.useState(void 0);
+	const [problem, setProblem] = React.useState("");
+	const [busy, setBusy] = React.useState(false);
+	React.useEffect(() => {
+		let live = true;
+		Promise.all([
+			fh.os(),
+			fh.home(),
+			fh.known()
+		]).then(async ([os, home, known]) => {
+			const resolved = {};
+			for (const [k, v] of Object.entries(known)) {
+				const r = v ? await fh.resolve(v) : void 0;
+				if (r) resolved[k] = r;
+			}
+			if (live) setWhere({
+				os,
+				home,
+				known: resolved
+			});
+		});
+		return () => {
+			live = false;
+		};
+	}, [fh]);
+	const has = (path) => value.some((c) => c.path === path);
+	const without = (path) => value.filter((c) => c.path !== path);
+	/** Checks one path the person chose, and adds it, asks for the yes, or says why not. */
+	const offer = async (raw) => {
+		setProblem("");
+		setPending(void 0);
+		if (!where) return;
+		const resolved = await fh.resolve(raw);
+		if (resolved === void 0) {
+			setProblem(`${raw} is not a folder on this computer.`);
+			return;
+		}
+		const r = checkFolder(where.os, where.home, resolved, false);
+		if (r.state === "refused") setProblem(`${r.path} can't be shared: ${r.why}.`);
+		else if (r.state === "needs-yes") setPending({
+			path: r.path,
+			why: r.why
+		});
+		else if (!has(r.folder.host)) onChange([...value, { path: r.folder.host }]);
+	};
+	const pick = async () => {
+		setBusy(true);
+		try {
+			const chosen = await fh.pick();
+			if (chosen !== void 0) await offer(chosen);
+		} finally {
+			setBusy(false);
+		}
+	};
+	const mirrorOf = (path) => {
+		if (!where) return "";
+		const r = checkFolder(where.os, where.home, path, true);
+		return r.state === "ok" ? r.folder.mirror : "";
+	};
+	return /* @__PURE__ */ React.createElement("fieldset", {
+		className: "gp-create-group",
+		disabled: disabled || busy,
+		"data-gp": "folders"
+	}, /* @__PURE__ */ React.createElement("legend", null, "Folders the agent can use"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, FOLDERS_HELP), where === void 0 ? /* @__PURE__ */ React.createElement("p", {
+		className: "gp-hint",
+		role: "status"
+	}, "Looking at this computer's folders…") : /* @__PURE__ */ React.createElement(React.Fragment, null, [
+		"Desktop",
+		"Documents",
+		"Downloads"
+	].map((k) => {
+		const path = where.known[k];
+		if (path === void 0) return null;
+		return /* @__PURE__ */ React.createElement("label", {
+			className: "gp-choice",
+			key: k
+		}, /* @__PURE__ */ React.createElement("input", {
+			type: "checkbox",
+			"data-gp": `folder-${k}`,
+			checked: has(path),
+			onChange: (event) => event.target.checked ? void offer(path) : onChange(without(path))
+		}), /* @__PURE__ */ React.createElement("span", null, k));
+	}), /* @__PURE__ */ React.createElement("ul", {
+		className: "gp-folders",
+		"aria-label": "Shared folders"
+	}, value.filter((c) => !Object.values(where.known).includes(c.path)).map((c) => /* @__PURE__ */ React.createElement("li", {
+		key: c.path,
+		"data-gp": "folder"
+	}, /* @__PURE__ */ React.createElement("span", null, c.path), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "folder-remove",
+		onClick: () => onChange(without(c.path))
+	}, "Remove")))), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "folder-add",
+		onClick: () => void pick()
+	}, "Add folder…"), value.length > 0 && /* @__PURE__ */ React.createElement("p", {
+		className: "gp-hint gp-detail",
+		"data-gp": "folder-mirrors"
+	}, value.map((c) => `${c.path} → ${mirrorOf(c.path)}`).join("; ")), pending && /* @__PURE__ */ React.createElement("div", {
+		role: "alert",
+		"data-gp": "folder-warning"
+	}, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Share ", pending.path, "? Careful: ", pending.why, "."), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "folder-yes",
+		onClick: () => {
+			if (!has(pending.path)) onChange([...value, {
+				path: pending.path,
+				yes: true
+			}]);
+			setPending(void 0);
+		}
+	}, "Share anyway"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "folder-no",
+		onClick: () => setPending(void 0)
+	}, "Don't share")), problem !== "" && /* @__PURE__ */ React.createElement("p", {
+		className: "gp-hint",
+		role: "alert",
+		"data-gp": "folder-problem"
+	}, problem)));
+}
 // src/ui/CreateForm.tsx
 /** A token is one word: it is whatever `claude setup-token` printed, with no space in it. */
 var tokenFit = (token) => token.trim() !== "" && !/\s/.test(token.trim());
@@ -2358,7 +2848,7 @@ var WAYS = {
 /** The two ways to sign in to Claude, the leading one first. */
 var waysFor = (leads) => leads === "token" ? ["token", "login"] : ["login", "token"];
 var ORDER = waysFor(CLAUDE_LEADS);
-function createParts(progress, secrets, ContentForm) {
+function createParts(progress, secrets, ContentForm, folders) {
 	function Configuration({ config, onChange, disabled, harnessControl, onReadyChange }) {
 		const token = React.useSyncExternalStore(secrets.subscribe, secrets.token);
 		const claude = React.useSyncExternalStore(progress.subscribe, progress.view).steps.find((step) => step.id === "claude");
@@ -2391,7 +2881,8 @@ function createParts(progress, secrets, ContentForm) {
 			onChange: () => onChange({
 				place: config.place,
 				selfUpdate: config.selfUpdate,
-				claudeWay: config.claudeWay
+				claudeWay: config.claudeWay,
+				...config.folders ? { folders: config.folders } : {}
 			})
 		}), /* @__PURE__ */ React.createElement("span", null, "Personal agent, this computer")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Runs in Docker, on your own computer."), /* @__PURE__ */ React.createElement("label", {
 			className: "gp-choice",
@@ -2444,7 +2935,15 @@ function createParts(progress, secrets, ContentForm) {
 			value: token,
 			disabled,
 			onChange: (event) => secrets.setToken(event.target.value)
-		})) : /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Once the agent is made, open it and sign in at an address from its GHOST Protocol tab.")), /* @__PURE__ */ React.createElement("fieldset", {
+		})) : /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Once the agent is made, open it and sign in at an address from its GHOST Protocol tab.")), folders ? /* @__PURE__ */ React.createElement(FoldersField, {
+			fh: folders,
+			value: config.folders ?? [],
+			onChange: (next) => onChange({
+				...config,
+				folders: next
+			}),
+			disabled
+		}) : null, /* @__PURE__ */ React.createElement("fieldset", {
 			className: "gp-create-group",
 			disabled,
 			"aria-labelledby": "gp-self-update-question"
@@ -2998,9 +3497,188 @@ function createStatusScreen(host) {
 		}, WORDS$1.noUpdaterChanged)));
 	};
 }
+// src/gp/editfolders.ts
+/** The pairs `gp folders --json` prints, as its `GP_FOLDERS=` line: the folders the agent has now. Undefined for anything else. */
+function parseFolders(stdout) {
+	const line = parseGp(stdout).values.get("FOLDERS");
+	if (line === void 0) return void 0;
+	try {
+		const list = JSON.parse(line);
+		if (!Array.isArray(list)) return void 0;
+		return list.filter((f) => typeof f?.host === "string" && typeof f?.path === "string");
+	} catch {
+		return;
+	}
+}
+/** What the agent has now: the folders' host paths, for the form, or undefined when the container did not say. */
+async function currentFolders(start, slug, signal) {
+	const ran = await run(start, commands$1.folders(slug), {
+		timeoutMs: LIMITS.quick,
+		signal
+	});
+	return ran.kind === "exit" && ran.code === 0 ? parseFolders(ran.stdout)?.map((f) => f.host) : void 0;
+}
+async function editFolders(start, fh, input) {
+	const { slug, pubkey, chosen, signal } = input;
+	const quick = {
+		timeoutMs: LIMITS.quick,
+		signal
+	};
+	const status = await run(start, commands$1.status(slug), quick);
+	const read = status.kind === "exit" && status.code === 0 ? parseStatus(status.stdout) : void 0;
+	if (read?.status?.agentPubkey !== pubkey) return {
+		kind: "refused",
+		why: read?.status ? `${containerOf(slug)} belongs to another agent: nothing was changed.` : `${containerOf(slug)} did not answer with this agent's key (is it running?): nothing was changed.`
+	};
+	const next = await checkChosen(fh, chosen);
+	const newMounts = mountArgs(next.os, next.home, next.folders);
+	const listed = await run(start, commands$1.folders(slug), quick);
+	const old = listed.kind === "exit" && listed.code === 0 ? parseFolders(listed.stdout) : void 0;
+	if (old === void 0) return {
+		kind: "refused",
+		why: "The agent did not say which folders it has now, so nothing was changed. Update GHOST Protocol first."
+	};
+	const oldFolders = [];
+	for (const f of old) {
+		const r = checkFolder(next.os, next.home, f.host, true);
+		if (r.state === "ok" && r.folder.mirror === f.path) oldFolders.push(r.folder);
+	}
+	const oldMounts = mountArgs(next.os, next.home, oldFolders);
+	const image = await run(start, imageCall(slug), quick);
+	const ref = image.kind === "exit" && image.code === 0 ? image.stdout.trim() : "";
+	if (ref === "" || ref.startsWith("-") || /\s/.test(ref)) return {
+		kind: "refused",
+		why: "Docker did not say which image the agent runs, so nothing was changed."
+	};
+	const gone = await run(start, commands$1.removeAgent(slug), {
+		timeoutMs: LIMITS.start,
+		signal
+	});
+	if (gone.kind !== "exit" || gone.code !== 0) return {
+		kind: "failed",
+		why: `Docker could not stop the agent's container${gone.kind === "exit" && lastLine$1(gone.stderr) ? `: ${lastLine$1(gone.stderr)}` : "."} Nothing else was changed.`
+	};
+	const made = await run(start, commands$1.start(slug, newMounts, ref), {
+		timeoutMs: LIMITS.start,
+		signal
+	});
+	if (made.kind === "exit" && made.code === 0) return {
+		kind: "done",
+		shared: next.folders.length,
+		left: next.left
+	};
+	const why = made.kind === "exit" ? lastLine$1(made.stderr) : made.kind;
+	await run(start, commands$1.removeAgent(slug), {
+		timeoutMs: LIMITS.start,
+		signal
+	});
+	const back = await run(start, commands$1.start(slug, oldMounts, ref), {
+		timeoutMs: LIMITS.start,
+		signal
+	});
+	if (back.kind === "exit" && back.code === 0) return {
+		kind: "rolled-back",
+		why: `Docker could not start the agent with those folders${why ? ` (${why})` : ""}. On a Mac, Docker Desktop may need the folder under Settings → Resources → File sharing. The agent runs again with the folders it had.`
+	};
+	return {
+		kind: "failed",
+		why: `Docker could not start the agent again${why ? ` (${why})` : ""}. Its data is safe in the volume ${volumeOf(slug)}: restart Docker Desktop and press Save again.`
+	};
+}
+// src/ui/FoldersPanel.tsx
+function createFoldersPanel(host, fh) {
+	return function FoldersPanel({ slug, pubkey, onSaved }) {
+		const [now, setNow] = React.useState(void 0);
+		const [draft, setDraft] = React.useState([]);
+		const [open, setOpen] = React.useState(false);
+		const [saving, setSaving] = React.useState(false);
+		const [result, setResult] = React.useState(void 0);
+		const [round, setRound] = React.useState(0);
+		React.useEffect(() => {
+			const start = startOn(host);
+			if (!start) return;
+			const abort = new AbortController();
+			currentFolders(start, slug, abort.signal).then((list) => {
+				if (abort.signal.aborted) return;
+				const chosen = list?.map((path) => ({
+					path,
+					yes: true
+				}));
+				setNow(chosen ?? "unknown");
+				setDraft(chosen ?? []);
+			});
+			return () => abort.abort();
+		}, [slug, round]);
+		const save = async () => {
+			const start = startOn(host);
+			if (!start) return;
+			setSaving(true);
+			setResult(void 0);
+			try {
+				const r = await editFolders(start, fh, {
+					slug,
+					pubkey,
+					chosen: draft,
+					signal: new AbortController().signal
+				});
+				setResult(r);
+				if (r.kind === "done") {
+					setOpen(false);
+					onSaved();
+				}
+			} finally {
+				setSaving(false);
+				setRound((n) => n + 1);
+			}
+		};
+		const list = now === void 0 ? "…" : now === "unknown" ? "this version of the agent does not say" : now.length === 0 ? "none" : now.map((c) => c.path).join(", ");
+		return /* @__PURE__ */ React.createElement("section", {
+			className: "gp-create",
+			"data-gp": "folders-panel"
+		}, /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			"data-gp": "folders-now"
+		}, "Folders the agent can use: ", list), !open ? /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "folders-edit",
+			disabled: now === void 0 || now === "unknown",
+			onClick: () => setOpen(true)
+		}, "Edit folders") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(FoldersField, {
+			fh,
+			value: draft,
+			onChange: setDraft,
+			disabled: saving
+		}), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Save makes the agent's container again with these folders. Its memory, sign-ins and settings stay: they are in its data volume. It restarts, so a turn under way ends."), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "folders-save",
+			disabled: saving,
+			onClick: () => void save()
+		}, saving ? "Saving…" : "Save"), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "folders-cancel",
+			disabled: saving,
+			onClick: () => {
+				setOpen(false);
+				setDraft(now === void 0 || now === "unknown" ? [] : now);
+			}
+		}, "Cancel")), result && result.kind !== "done" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "alert",
+			"data-gp": `folders-${result.kind}`
+		}, result.why), result?.kind === "done" && result.left.length > 0 && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "status",
+			"data-gp": "folders-left"
+		}, "Not shared: ", result.left.join("; ")));
+	};
+}
 // src/ui/AgentTab.tsx
-function createAgentTab(host, book) {
+function createAgentTab(host, book, folders) {
 	const ClaudePanel = createClaudePanel(host);
+	const FoldersPanel = folders ? createFoldersPanel(host, folders) : void 0;
 	const StatusScreen = createStatusScreen(host);
 	return function GhostProtocolTab({ agent }) {
 		const written = book.get(agent.pubkey);
@@ -3040,7 +3718,12 @@ function createAgentTab(host, book) {
 			key: `claude-${slug}`,
 			slug,
 			onSignedIn: () => setSignedIn((n) => n + 1)
-		}));
+		}), FoldersPanel ? /* @__PURE__ */ React.createElement(FoldersPanel, {
+			key: `folders-${slug}`,
+			slug,
+			pubkey: agent.pubkey,
+			onSaved: () => setSignedIn((n) => n + 1)
+		}) : null);
 	};
 }
 // src/content/order.ts
@@ -4067,6 +4750,7 @@ function apply(ctx) {
 		relay: ctx.relay,
 		store: content
 	});
+	const folders = typeof ctx.host.resolveDirectory === "function" ? createFolderHost(ctx.host) : void 0;
 	ctx.agents.register(agentType({
 		host: ctx.host,
 		relay: ctx.relay,
@@ -4074,14 +4758,14 @@ function apply(ctx) {
 		secrets,
 		book,
 		content,
-		...createParts(progress, secrets, ContentForm)
+		...createParts(progress, secrets, ContentForm, folders)
 	}));
 	const ours = (agent) => agent.type === `${PLUGIN_ID}/${TYPE_ID}`;
 	const machine = (agent) => isContent(agent.config) || typeof agent.pubkey === "string" && content.machine(agent.pubkey) !== void 0;
 	ctx.agents.registerTab({
 		id: "ghost-protocol",
 		title: "GHOST Protocol",
-		component: createAgentTab(ctx.host, book),
+		component: createAgentTab(ctx.host, book, folders),
 		when: (agent) => ours(agent) && !machine(agent)
 	});
 	ctx.agents.registerTab({

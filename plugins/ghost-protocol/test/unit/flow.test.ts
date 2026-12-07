@@ -86,6 +86,29 @@ describe("the whole flow", () => {
     expect(r.fake.calls().find((call) => call.tag)?.tag).toBe(JSON.stringify(authOf()));
   });
 
+  it("mounts the folders chosen, checked again, between the volume and the image, and says the one it left out", async () => {
+    const r = make();
+    r.secrets.setToken(TOKEN);
+    const folders = { os: async () => "mac" as const, home: async () => "/Users/ann", resolve: async (p: string) => p, known: async () => ({}), pick: async () => undefined };
+    const flow = create({ ...r, deps: { ...r.deps, folders } }, { folders: [{ path: "/Users/ann/Documents" }, { path: "/Users/ann/.ssh" }] });
+    await flow.activate((await flow.provision()).pubkey);
+    // The fake took the start only with the mount and a GP_FOLDERS naming exactly it; its call log keeps no path of the owner's.
+    expect(r.fake.state().containers["gp-maple"]?.folders).toEqual([{ host: "/Users/ann/Documents", path: "/host/Users/ann/Documents" }]);
+    const run = r.fake.calls().find((call) => call.argv.slice(0, 2).join(" ") === "run -d" && call.argv.includes("gp-maple"))?.argv ?? [];
+    expect(run.slice(run.indexOf("gp-maple-data:/data") + 1)).toEqual(["-v", "<not logged>", "<not logged>", "<not logged>", IMAGE]);
+    expect(JSON.stringify(r.fake.calls())).not.toContain(".ssh");
+    expect(JSON.stringify(r.progress.view())).toContain("1 folder shared; not shared: /Users/ann/.ssh");
+  });
+
+  it("shares nothing when none is chosen: the agent's run is as before", async () => {
+    const r = make();
+    r.secrets.setToken(TOKEN);
+    const flow = create(r);
+    await flow.activate((await flow.provision()).pubkey);
+    const run = r.fake.calls().find((call) => call.argv.slice(0, 2).join(" ") === "run -d" && call.argv.includes("gp-maple"))?.argv ?? [];
+    expect(run.join(" ")).not.toMatch(/\/host|GP_FOLDERS/);
+  });
+
   it("starts the update helper with the agent's own image and tag only after a yes", async () => {
     const yes = make();
     yes.secrets.setToken(TOKEN);

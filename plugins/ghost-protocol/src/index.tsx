@@ -9,6 +9,7 @@ import { createAgentTab } from "./ui/AgentTab";
 import { createContentForm } from "./ui/ContentForm";
 import { createContentTab } from "./ui/ContentTab";
 import { createParts } from "./ui/CreateForm";
+import { createFolderHost } from "./gp/folders";
 import { CREATE_CSS } from "./ui/create-styles";
 import { PAGE_ICON } from "./ui/icons";
 import { CSS } from "./ui/styles";
@@ -48,7 +49,9 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
   // The content machines' sessions with Megatech, purchases in progress and agents, in this computer's storage.
   const content = createContentStore();
   const ContentForm = createContentForm({ host: ctx.host, relay: ctx.relay, store: content });
-  ctx.agents.register(agentType({ host: ctx.host, relay: ctx.relay, progress, secrets, book, content, ...createParts(progress, secrets, ContentForm) }));
+  // This computer's folders, which an agent may be given (src/gp/folders.ts): only where Buzz resolves a folder.
+  const folders = typeof ctx.host.resolveDirectory === "function" ? createFolderHost(ctx.host) : undefined;
+  ctx.agents.register(agentType({ host: ctx.host, relay: ctx.relay, progress, secrets, book, content, ...createParts(progress, secrets, ContentForm, folders) }));
   // Its own tabs in the panel of the agents of this type, and in no other agent's: GHOST Protocol's for a personal agent, and a content
   // machine's for a content machine (its config says which).
   const ours = (agent: { type: string }) => agent.type === `${PLUGIN_ID}/${TYPE_ID}`;
@@ -59,7 +62,7 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
   ctx.agents.registerTab({
     id: "ghost-protocol",
     title: "GHOST Protocol",
-    component: createAgentTab(ctx.host, book),
+    component: createAgentTab(ctx.host, book, folders),
     when: (agent) => ours(agent) && !machine(agent),
   });
   ctx.agents.registerTab({

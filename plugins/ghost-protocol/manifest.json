@@ -22,8 +22,12 @@
       { "id": "rm", "program": "docker", "args": ["rm", "-f"] },
       { "id": "volume-rm", "program": "docker", "args": ["volume", "rm"] },
       { "id": "upload", "program": "curl", "args": ["--fail", "--silent", "--show-error", "--globoff", "--proto", "=https", "--config", "-"] },
-      { "id": "pick-video", "program": "osascript", "args": ["-e", "POSIX path of (choose file with prompt \"Choose a video for your content machine\" of type {\"public.movie\"})"] }
+      { "id": "pick-video", "program": "osascript", "args": ["-e", "POSIX path of (choose file with prompt \"Choose a video for your content machine\" of type {\"public.movie\"})"] },
+      { "id": "pick-folder", "program": "osascript", "args": ["-e", "POSIX path of (choose folder with prompt \"Choose a folder for your GHOST Protocol agent\")"] },
+      { "id": "pick-folder-windows", "program": "powershell", "args": ["-NoProfile", "-NonInteractive", "-STA", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Choose a folder for your GHOST Protocol agent'; $d.ShowNewFolderButton = $false; if ($d.ShowDialog($o) -eq 'OK') { [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.SelectedPath))) } else { exit 1 }"] },
+      { "id": "known-folders-windows", "program": "powershell", "args": ["-NoProfile", "-NonInteractive", "-Command", "$k = '{374DE290-123F-4565-9164-39C4925E467B}'; $r = Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders' -ErrorAction SilentlyContinue; $dl = if ($r -and $r.$k) { [Environment]::ExpandEnvironmentVariables($r.$k) } else { Join-Path $env:USERPROFILE 'Downloads' }; $j = @{ Desktop = [Environment]::GetFolderPath('Desktop'); Documents = [Environment]::GetFolderPath('MyDocuments'); Downloads = $dl } | ConvertTo-Json -Compress; [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j)))"] }
     ],
+    "files": true,
     "networkOrigins": [
       "https://content-api.megatech.systems",
       "https://content-api.megatech-staging.systems",

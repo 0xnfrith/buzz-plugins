@@ -13,6 +13,7 @@ import { unknownInterface, parseStatus, type Status } from "./protocol";
 import { lastLine, run, type Outcome, type StartDocker } from "./run";
 import { isSignedIn, signInWithToken } from "./claude";
 import { WORDS as DOCKER_WORDS, type Check } from "../docker";
+import { checkChosen, mountArgs, type Chosen, type FolderHost } from "./folders";
 
 export class CreateError extends Error {
   override readonly name = "CreateError";
@@ -29,6 +30,8 @@ export type Deps = Readonly<{
   clearToken(): void;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   now(): number;
+  /** This computer's folders (folders.ts): absent where Buzz cannot resolve a folder, and then none is shared. */
+  folders?: FolderHost;
 }>;
 
 type Exit = Extract<Outcome, { kind: "exit" }>;
@@ -158,8 +161,20 @@ export type ActivateInput = Readonly<{
   selfUpdate: boolean;
   /** "token": Create sends the pasted token. "login": the sign-in by address comes after, from the agent's panel (src/gp/claude.ts). */
   claudeWay: ClaudeWay;
+  /** The folders the person chose for the agent; each is checked again here before it is mounted. */
+  folders?: readonly Chosen[];
   signal: AbortSignal;
 }>;
+
+/** The mount words for the chosen folders, checked now. A folder that cannot be shared is said in the step's note and left out. */
+async function mountsFor(d: Deps, chosen: readonly Chosen[]): Promise<{ mounts: string[]; note: string }> {
+  if (chosen.length === 0) return { mounts: [], note: "" };
+  if (!d.folders) return { mounts: [], note: "This Buzz cannot share folders: none is shared." };
+  const r = await checkChosen(d.folders, chosen);
+  const mounts = mountArgs(r.os, r.home, r.folders);
+  const shared = r.folders.length === 1 ? "1 folder shared" : `${r.folders.length} folders shared`;
+  return { mounts, note: r.left.length ? `${shared}; not shared: ${r.left.join("; ")}` : shared };
+}
 
 /** Steps 4 to 8. Resolves with the agent's status once it runs. */
 export async function activate(d: Deps, input: ActivateInput): Promise<Status> {
@@ -170,7 +185,9 @@ export async function activate(d: Deps, input: ActivateInput): Promise<Status> {
 
   // 4. The agent.
   d.progress.set("start", "running");
-  await ensureRunning(d, "start", containerOf(slug), commands.start(slug), "the agent", signal);
+  const { mounts, note } = await mountsFor(d, input.folders ?? []);
+  await ensureRunning(d, "start", containerOf(slug), commands.start(slug, mounts), "the agent", signal);
+  if (note !== "") d.progress.set("start", "done", note);
 
   // 5. The update helper, only after a yes.
   if (selfUpdate) {
