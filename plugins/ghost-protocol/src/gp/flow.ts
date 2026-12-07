@@ -287,3 +287,53 @@ export async function remove(start: StartDocker, slug: string, signal: AbortSign
   if (data.kind === "exit" && /no such volume/i.test(`${data.stderr}\n${data.stdout}`)) return;
   throw new CreateError(data.kind === "cannot-start" ? WORDS.docker : `Docker could not remove the agent's data${data.kind === "exit" && lastLine(data.stderr) ? `: ${lastLine(data.stderr)}` : "."}`);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+export type BridgedInput = Readonly<{
+  slug: string;
+  name: string;
+  /** The agent's `wss://` community. */
+  community: string;
+  owner: string;
+  /** The agent's public key: Buzz Desktop holds its key. */
+  pubkey: string;
+  signal: AbortSignal;
+}>;
+
+/**
+ * Makes and starts the container of an agent whose key Buzz Desktop holds (src/bridge/keeper.ts): Docker, the image, the volume set up
+ * with the agent's public key and no key of its own, and the agent. Safe to repeat: a container that runs is left alone. There is no
+ * attestation step, since Desktop attaches the owner's to everything it signs for the agent, and the Claude sign-in is the agent tab's.
+ */
+export async function provisionBridged(d: Deps, input: BridgedInput): Promise<void> {
+  const { slug, name, community, owner, pubkey, signal } = input;
+  if (!HEX64.test(owner) || !HEX64.test(pubkey)) throw new CreateError("Buzz did not give the agent's keys.");
+  d.progress.begin({ skipUpdater: true });
+  d.progress.set("docker", "running");
+  const checked = await d.checkDocker(signal);
+  if (checked === undefined) throw new CreateError("Stopped.");
+  if (checked.state !== "ready") stop(d, "docker", checked.state === "unsupported" ? DOCKER_WORDS.unsupported : WORDS.docker);
+  d.progress.set("docker", "done", `Docker ${checked.version}`);
+  if ((await whereIs(d, "start", containerOf(slug), signal)) === "running") {
+    d.progress.set("start", "done", "Already running");
+    return;
+  }
+  d.progress.set("pull", "running");
+  const pulled = await docker(d, "pull", commands.pull(), signal, { timeoutMs: LIMITS.pull });
+  if (pulled.code !== 0) {
+    const why = lastLine(pulled.stderr);
+    stop(d, "pull", `Docker could not download GHOST Protocol${why === "" ? "." : `: ${why}`}`);
+  }
+  d.progress.set("pull", "done");
+  d.progress.set("init", "running");
+  const made = await docker(d, "init", commands.initBridged(slug, nameForInit(name, slug), community, owner, pubkey), signal, { timeoutMs: LIMITS.init });
+  checkInterface(d, "init", made);
+  if (made.code !== 0 || made.gp.error || made.gp.values.get("AGENT_PUBKEY") !== pubkey) {
+    const why = made.gp.error?.message || lastLine(made.stderr);
+    stop(d, "init", `GHOST Protocol could not set up the agent${why === "" ? "." : `: ${why}`}`);
+  }
+  d.progress.set("init", "done");
+  d.progress.set("start", "running");
+  await ensureRunning(d, "start", containerOf(slug), commands.start(slug), "the agent", signal);
+}
