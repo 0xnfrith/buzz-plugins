@@ -104,6 +104,13 @@ export type Challenge = Readonly<{ code: string; expiresAt: number }>;
 export type Session = Readonly<{ token: string; pubkey: string; expiresAt: number }>;
 export type OrderState = "created" | "checkout" | "paid" | "claimed" | "ended" | "expired" | "failed";
 export type Order = Readonly<{ id: string; state: OrderState; paidAt: number | null }>;
+/**
+ * What became of an order's subscription, as the service says it (`order.subscription`): `none` (a one-time payment), `active` (the order is running), `ended` (the payment service says it is over) and
+ * `to_end`: the order is ended and its subscription is not, so the owner may still be charged. `null` is a service that does not say, which is read as ended, as it was before the field.
+ */
+export type SubscriptionState = "none" | "active" | "ended" | "to_end";
+/** What a cancel answered: the order's state, and what became of its subscription. */
+export type Cancelled = Readonly<{ state: OrderState; subscription: SubscriptionState | null }>;
 export type MachineState = "created" | "starting" | "running" | "removed" | "failed";
 export type Machine = Readonly<{
   agentPubkey: string;
@@ -122,6 +129,7 @@ export const PLATFORMS = ["instagram", "tiktok", "youtube", "facebook", "linkedi
 export type Platform = (typeof PLATFORMS)[number];
 
 const ORDER_STATES: readonly string[] = ["created", "checkout", "paid", "claimed", "ended", "expired", "failed"];
+const SUBSCRIPTION_STATES: readonly string[] = ["none", "active", "ended", "to_end"];
 const MACHINE_STATES: readonly string[] = ["created", "starting", "running", "removed", "failed"];
 
 /** `POST /v1/identity/challenge`: a code to prove the Buzz key over, good for five minutes. */
@@ -149,15 +157,17 @@ export async function getOrder(api: Api, token: string, id: string): Promise<Ord
 
 /**
  * `POST /v1/orders/{id}/cancel`: the owner ends what they bought. The machine is retired and removed, the order ends, and the order's subscription ends at once, with no
- * refund of the period paid for. It is the owner's alone (another key's order is `not_found`) and safe to repeat: an order that has ended answers the same. Resolves with the
- * order's state, `ended`. An id that is not a UUID is `not_found`, and nothing is sent.
+ * refund of the period paid for, unless the payment service would not end it: then the answer says `to_end` and the owner is told so (src/content/cancel.ts). It is the owner's
+ * alone (another key's order is `not_found`) and safe to repeat: an order that has ended answers the same. Resolves with the order's state, `ended`, and what became of its
+ * subscription (`null` for a service that does not say). An id that is not a UUID is `not_found`, and nothing is sent.
  */
-export async function cancelOrder(api: Api, token: string, id: string): Promise<OrderState> {
+export async function cancelOrder(api: Api, token: string, id: string): Promise<Cancelled> {
   if (!UUID.test(id)) throw new ContentError("not_found", 404, MESSAGES.not_found ?? "Megatech has no such order.");
   const answer = await api.call({ method: "POST", path: `/v1/orders/${id}/cancel`, token, timeoutMs: SLOW_MS });
   const order = answer.order as Record<string, unknown> | undefined;
   if (typeof order !== "object" || order === null || typeof order.state !== "string" || !ORDER_STATES.includes(order.state)) throw unread("order");
-  return order.state as OrderState;
+  const subscription = typeof order.subscription === "string" && SUBSCRIPTION_STATES.includes(order.subscription) ? (order.subscription as SubscriptionState) : null;
+  return { state: order.state as OrderState, subscription };
 }
 
 function machineOf(answer: Record<string, unknown>): Machine {
