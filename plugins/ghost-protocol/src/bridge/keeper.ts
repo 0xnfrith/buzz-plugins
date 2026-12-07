@@ -11,6 +11,7 @@ import { CreateError, provisionBridged, removeBridged } from "../gp/flow";
 import { commands } from "../gp/commands";
 import { slugFromName } from "../gp/names";
 import { startLink, type Link } from "./link";
+import type { RemoveOutcome } from "./remove";
 import { BRIDGE_TYPE_ID } from "./type";
 
 export type KeeperDeps = Readonly<{
@@ -31,6 +32,13 @@ export type Keeper = Readonly<{
   problem(agent: string): string | undefined;
   /** Whether the agent's bridge runs now. */
   up(agent: string): boolean;
+  /** Whether Buzz runs the agent now. */
+  running(agent: string): boolean;
+  /**
+   * The agent tab's Remove (remove.ts): removes the container and data volume the plugin made for this agent, once the owner said yes.
+   * Not while Buzz runs it, not without the book's record of its container, and not a container that answers for another agent.
+   */
+  remove(agent: string): Promise<RemoveOutcome>;
   stop(): void;
 }>;
 
@@ -87,6 +95,28 @@ export function startKeeper(d: KeeperDeps): Keeper {
     } finally {
       making.delete(agent.pubkey);
     }
+  };
+
+  const isRunning = (pubkey: string): boolean => {
+    const snapshot = d.agents.snapshot?.();
+    return snapshot === undefined || snapshot.status !== "ready" || snapshot.running.some((a) => a.pubkey === pubkey && !a.deleting);
+  };
+
+  const removeNow = async (pubkey: string): Promise<RemoveOutcome> => {
+    if (isRunning(pubkey)) return "running";
+    const slug = d.book.get(pubkey);
+    if (slug === undefined) return "unknown";
+    const link = links.get(pubkey);
+    links.delete(pubkey);
+    tools.delete(pubkey);
+    making.get(pubkey)?.abort();
+    await link?.stop();
+    const done = await removeBridged(d.flow().start, slug, pubkey, new AbortController().signal);
+    if (done === "another-agent") return done;
+    retiring.delete(pubkey);
+    if (d.book.get(pubkey) === slug) d.book.delete(pubkey);
+    problems.delete(pubkey);
+    return "removed";
   };
 
   const retire = async (pubkey: string, slug: string) => {
@@ -150,6 +180,8 @@ export function startKeeper(d: KeeperDeps): Keeper {
     },
     problem: (agent) => problems.get(agent)?.text ?? links.get(agent)?.refusal(),
     up: (agent) => links.get(agent)?.up() === true,
+    running: (agent) => isRunning(agent),
+    remove: (agent) => removeNow(agent),
     stop() {
       stopped = true;
       for (const t of timers) clearTimer(t);

@@ -917,7 +917,21 @@ var BRIDGE_WORDS = {
 	signIn: "If your organization's sign-in in Buzz lapses, or the key you use in Buzz is not the one your organization account is bound to (binding-mismatch), Buzz refuses to act for the agent. Sign in again in Buzz with that account and key.",
 	tools: "It has GHOST Protocol's own Buzz tools, and none of the others Buzz offers.",
 	said: "Buzz said",
-	starting: "Making this agent's container…"
+	starting: "Making this agent's container…",
+	/** The tab's Remove (src/bridge/remove.ts). */
+	remove: {
+		lead: "Buzz is not running this agent. If Buzz could not finish deleting it, its container is still on this computer, with the agent's memory and its Claude sign-in. Buzz's card is Buzz's to delete; this removes only what GHOST Protocol keeps here.",
+		button: "Remove container and data…",
+		ask: (container) => `Remove ${container} and its data volume? The agent's memory and its Claude sign-in on this computer go with them, for good. Buzz's card stays: delete it in Buzz.`,
+		confirm: "Remove for good",
+		cancel: "Cancel",
+		removing: "Removing…",
+		removed: "Removed: this computer no longer keeps this agent's container, its data or its Claude sign-in. Buzz's card is Buzz's to delete.",
+		anotherAgent: "Nothing was removed: the container answers for another agent.",
+		running: "Nothing was removed: Buzz runs this agent now. Stop or delete it in Buzz first.",
+		unknown: "Nothing was removed: this computer has no record of which container is this agent's.",
+		failed: "Docker could not remove the container. Nothing more was removed; try again."
+	}
 };
 // src/gp/constants.ts
 /**
@@ -3065,7 +3079,71 @@ function createStatusScreen(host) {
 		}, WORDS$1.noUpdaterChanged)));
 	};
 }
+// src/bridge/remove.ts
+var IDLE = { kind: "idle" };
+/** Whether the tab offers Remove: a bridged agent's, whose container the tab found to be its own, that Buzz does not run now. */
+function offerRemove(input) {
+	return input.bridged && input.guard === "ok" && !input.running;
+}
+/** The next step of the dialog: Remove asks, Cancel goes back, and only a yes while it asks starts the removal. */
+function nextStep(step, action) {
+	if (action === "ask" && (step.kind === "idle" || step.kind === "failed" || step.kind === "kept")) return { kind: "confirming" };
+	if (action === "cancel" && step.kind === "confirming") return IDLE;
+	if (action === "confirm" && step.kind === "confirming") return { kind: "removing" };
+	return step;
+}
+/** Runs the removal for a step that is `removing`, and only then; any other step comes back as it was, and nothing is asked of Docker. */
+async function runRemove(step, remove, words) {
+	if (step.kind !== "removing") return step;
+	try {
+		const outcome = await remove();
+		if (outcome === "removed") return { kind: "removed" };
+		return {
+			kind: "kept",
+			why: outcome === "another-agent" ? words.anotherAgent : outcome === "running" ? words.running : words.unknown
+		};
+	} catch (error) {
+		return {
+			kind: "failed",
+			why: error instanceof Error && error.message ? error.message : words.failed
+		};
+	}
+}
 // src/ui/AgentTab.tsx
+var W = BRIDGE_WORDS.remove;
+/** The bridged agent's Remove: it asks first, and the removal asks the container whose it is again. Buzz's card is left alone. */
+function RemovePanel({ slug, remove }) {
+	const [step, setStep] = React.useState(IDLE);
+	const go = (action) => {
+		const next = nextStep(step, action);
+		setStep(next);
+		if (next.kind === "removing") runRemove(next, remove, W).then(setStep);
+	};
+	return /* @__PURE__ */ React.createElement("div", {
+		className: "gp-create gp-hint",
+		"data-gp": "bridged-remove"
+	}, /* @__PURE__ */ React.createElement("p", null, W.lead), step.kind === "confirming" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", {
+		role: "alert",
+		"data-gp": "bridged-remove-ask"
+	}, W.ask(`gp-${slug}`)), /* @__PURE__ */ React.createElement("div", { className: "gp-buttons" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "bridged-remove-confirm",
+		onClick: () => go("confirm")
+	}, W.confirm), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		onClick: () => go("cancel")
+	}, W.cancel))) : step.kind === "removing" ? /* @__PURE__ */ React.createElement("p", { role: "status" }, W.removing) : step.kind === "removed" ? /* @__PURE__ */ React.createElement("p", {
+		role: "status",
+		"data-gp": "bridged-removed"
+	}, W.removed) : /* @__PURE__ */ React.createElement(React.Fragment, null, (step.kind === "kept" || step.kind === "failed") && /* @__PURE__ */ React.createElement("p", { role: "alert" }, step.why), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "bridged-remove-ask-button",
+		onClick: () => go("ask")
+	}, W.button)));
+}
 function createAgentTab(host, book, bridged) {
 	const ClaudePanel = createClaudePanel(host);
 	const StatusScreen = createStatusScreen(host);
@@ -3116,6 +3194,14 @@ function createAgentTab(host, book, bridged) {
 			key: `claude-${slug}`,
 			slug,
 			onSignedIn: () => setSignedIn((n) => n + 1)
+		}), bridged !== void 0 && offerRemove({
+			bridged: isBridged,
+			guard,
+			running: bridged.running(agent.pubkey)
+		}) && /* @__PURE__ */ React.createElement(RemovePanel, {
+			key: `remove-${slug}`,
+			slug,
+			remove: () => bridged.remove(agent.pubkey)
 		}));
 	};
 }
@@ -4613,6 +4699,26 @@ function startKeeper(d) {
 			making.delete(agent.pubkey);
 		}
 	};
+	const isRunning = (pubkey) => {
+		const snapshot = d.agents.snapshot?.();
+		return snapshot === void 0 || snapshot.status !== "ready" || snapshot.running.some((a) => a.pubkey === pubkey && !a.deleting);
+	};
+	const removeNow = async (pubkey) => {
+		if (isRunning(pubkey)) return "running";
+		const slug = d.book.get(pubkey);
+		if (slug === void 0) return "unknown";
+		const link = links.get(pubkey);
+		links.delete(pubkey);
+		tools.delete(pubkey);
+		making.get(pubkey)?.abort();
+		await link?.stop();
+		const done = await removeBridged(d.flow().start, slug, pubkey, new AbortController().signal);
+		if (done === "another-agent") return done;
+		retiring.delete(pubkey);
+		if (d.book.get(pubkey) === slug) d.book.delete(pubkey);
+		problems.delete(pubkey);
+		return "removed";
+	};
 	const retire = async (pubkey, slug) => {
 		removing.add(pubkey);
 		const controller = new AbortController();
@@ -4671,6 +4777,8 @@ function startKeeper(d) {
 		},
 		problem: (agent) => problems.get(agent)?.text ?? links.get(agent)?.refusal(),
 		up: (agent) => links.get(agent)?.up() === true,
+		running: (agent) => isRunning(agent),
+		remove: (agent) => removeNow(agent),
 		stop() {
 			stopped = true;
 			for (const t of timers) clearTimer(t);
@@ -4761,7 +4869,9 @@ function apply(ctx) {
 		component: createAgentTab(ctx.host, book, {
 			is: (agent) => agent.type === `${PLUGIN_ID}/${BRIDGE_TYPE_ID}`,
 			slug: (agent) => bridgedSlug(agent),
-			problem: (pubkey) => keeper?.problem(pubkey)
+			problem: (pubkey) => keeper?.problem(pubkey),
+			running: (pubkey) => keeper?.running(pubkey) ?? true,
+			remove: async (pubkey) => keeper ? keeper.remove(pubkey) : "unknown"
 		}),
 		when: (agent) => ours(agent) && !machine(agent)
 	});

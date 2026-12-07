@@ -4,6 +4,7 @@ import { answerFor, BRIDGE_EXCLUDED, GP_TOOLS, IN_FLIGHT_MAX, judgeLine, MAX_LIN
 import { startLink } from "../../src/bridge/link";
 import { bridgeAgentType, handle, threadOf } from "../../src/bridge/type";
 import { bridgedSlug, startKeeper } from "../../src/bridge/keeper";
+import { IDLE, nextStep, offerRemove, runRemove } from "../../src/bridge/remove";
 import { commands } from "../../src/gp/commands";
 import { createProgress } from "../../src/gp/progress";
 import { BRIDGE_WORDS, relayWords } from "../../src/words";
@@ -367,6 +368,31 @@ describe("the keeper, when Buzz deletes an agent", () => {
     r.keeper.stop();
   });
 
+  it("a Delete Buzz cannot finish (the agent owns a channel): the card stays as being deleted, nothing is removed by itself, and the tab's Remove removes container then volume", async () => {
+    const r = rig({ answers: AGENT });
+    await r.change({});
+    // Buzz stops the agent, cannot take it out of the channel it owns, says "Couldn't finish deleting", and keeps the card: listed as
+    // being deleted, and stays so (no Forget offered). Buzz may still list it among those it runs, as being deleted.
+    const stuck = { ...r.agent, deleting: true as const };
+    await r.change({ agents: [stuck], running: [stuck] });
+    await r.change({ agents: [stuck], running: [] });
+    await r.change({ agents: [stuck], running: [stuck] });
+    expect(r.removals(), "the card never leaves the list, so the keeper removes nothing").toEqual([]);
+    expect(r.timers).toEqual([]);
+    const slug = `maple-${AGENT.slice(0, 8)}`;
+    expect(r.book.get(AGENT)).toBe(slug);
+    // The tab: a bridged agent's, its container its own, and Buzz does not run it: Remove is offered, and the yes removes them.
+    expect(r.keeper.running(AGENT)).toBe(false);
+    expect(offerRemove({ bridged: true, guard: "ok", running: r.keeper.running(AGENT) })).toBe(true);
+    expect(await r.keeper.remove(AGENT)).toBe("removed");
+    expect(r.calls.filter((c) => c.process === "rm" || c.process === "volume-rm")).toEqual([commands.remove(slug), commands.removeData(slug)]);
+    expect(r.book.get(AGENT)).toBeUndefined();
+    // Buzz's card is left alone: nothing here deletes it, and a later list that still shows it removes nothing more.
+    await r.change({ agents: [stuck], running: [] });
+    expect(r.removals()).toEqual(["rm", "volume-rm"]);
+    r.keeper.stop();
+  });
+
   it("keeps the volume when the container could not be removed (Docker not running), and tries again a minute later", async () => {
     const r = rig({ rmCodes: [1, 0] });
     await r.change({ agents: [{ ...r.agent, deleting: true }], running: [] });
@@ -379,6 +405,80 @@ describe("the keeper, when Buzz deletes an agent", () => {
     expect(r.removals()).toEqual(["rm", "rm", "volume-rm"]);
     expect(r.book.get(AGENT)).toBeUndefined();
     r.keeper.stop();
+  });
+});
+
+describe("the tab's Remove, for a Delete Buzz could not finish", () => {
+  const words = { anotherAgent: "another", running: "running", unknown: "unknown", failed: "failed" };
+
+  it("is offered only on a bridged agent's tab, for a container found to be its own, while Buzz does not run the agent", () => {
+    expect(offerRemove({ bridged: true, guard: "ok", running: false })).toBe(true);
+    expect(offerRemove({ bridged: false, guard: "ok", running: false }), "the other type").toBe(false);
+    for (const guard of ["checking", "other", "unknown"]) expect(offerRemove({ bridged: true, guard, running: false }), guard).toBe(false);
+    expect(offerRemove({ bridged: true, guard: "ok", running: true })).toBe(false);
+  });
+
+  it("asks first: nothing is removed without the yes, Cancel goes back, and the yes runs it once", async () => {
+    const remove = vi.fn(async () => "removed" as const);
+    expect(await runRemove(IDLE, remove, words)).toEqual(IDLE);
+    const asking = nextStep(IDLE, "ask");
+    expect(asking.kind).toBe("confirming");
+    expect(await runRemove(asking, remove, words)).toEqual(asking);
+    expect(nextStep(asking, "cancel")).toEqual(IDLE);
+    expect(nextStep(IDLE, "confirm"), "a yes with no question asks nothing").toEqual(IDLE);
+    expect(remove).not.toHaveBeenCalled();
+    const removing = nextStep(asking, "confirm");
+    expect(removing.kind).toBe("removing");
+    expect(await runRemove(removing, remove, words)).toEqual({ kind: "removed" });
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why nothing was removed: another agent's container, an agent Buzz runs, no record, or Docker's refusal", async () => {
+    const removing = nextStep(nextStep(IDLE, "ask"), "confirm");
+    expect(await runRemove(removing, async () => "another-agent", words)).toEqual({ kind: "kept", why: "another" });
+    expect(await runRemove(removing, async () => "running", words)).toEqual({ kind: "kept", why: "running" });
+    expect(await runRemove(removing, async () => "unknown", words)).toEqual({ kind: "kept", why: "unknown" });
+    expect(await runRemove(removing, async () => Promise.reject(new Error("Docker could not remove the agent's container.")), words)).toEqual({ kind: "failed", why: "Docker could not remove the agent's container." });
+  });
+
+  it("the keeper's remove: refused while Buzz runs the agent, leaves another agent's container, else container then volume", async () => {
+    const TYPE = "megatech.ghost-protocol/desktop-key";
+    const agent: Agent = { key: "k1", pubkey: AGENT, name: "Maple", type: TYPE, owner: OWNER, relay: "wss://relay.test" };
+    const state = { agents: [agent] as Agent[], running: [agent] as Agent[] };
+    let answers = hex("e");
+    const calls: Call[] = [];
+    const start = vi.fn(async (c: Call, handlers: Handlers): Promise<Proc> => {
+      calls.push(c);
+      let exit!: (code: number) => void;
+      const exited = new Promise<number | null>((r) => (exit = r));
+      const status = JSON.stringify({ interface: 1, version: "0.0.0", state: "running", agent_pubkey: answers, relay_url: "wss://relay.test", relay: "connected", claude: "active", update: { available: false, version: null }, previous_version: null, error: null });
+      setTimeout(() => {
+        if (c.process === "inspect-state") handlers.onStdout("running\n");
+        if (c.args.includes("status")) handlers.onStdout(`${status}\n`);
+        exit(0);
+      }, 0);
+      return { write: async () => {}, end: async () => {}, kill: async () => exit(137), exited };
+    });
+    const book = new Map<string, string>([[AGENT, `maple-${AGENT.slice(0, 8)}`]]);
+    const keeper = startKeeper({
+      agents: { register: vi.fn(), registerTab: vi.fn(), snapshot: () => ({ status: "ready", agents: state.agents, running: state.running }), subscribe: () => () => {}, handle: () => undefined, harness: { conversation: vi.fn(), tools: vi.fn(() => vi.fn()) } },
+      pluginId: "megatech.ghost-protocol",
+      book: { get: (k) => book.get(k), set: (k, v) => void book.set(k, v), delete: (k) => void book.delete(k) },
+      flow: () => ({ start, checkDocker: async () => ({ state: "ready", version: "27.0" }), progress: createProgress(), token: () => "", clearToken: () => {}, sleep: async () => {}, now: () => 0 }),
+    });
+    await flush();
+    const removals = () => calls.filter((c) => c.process === "rm" || c.process === "volume-rm").map((c) => c.process);
+    expect(keeper.running(AGENT)).toBe(true);
+    expect(await keeper.remove(AGENT)).toBe("running");
+    state.running = [];
+    expect(await keeper.remove(AGENT)).toBe("another-agent");
+    expect(removals()).toEqual([]);
+    answers = AGENT;
+    expect(await keeper.remove(AGENT)).toBe("removed");
+    expect(removals()).toEqual(["rm", "volume-rm"]);
+    expect(book.get(AGENT)).toBeUndefined();
+    expect(await keeper.remove(AGENT)).toBe("unknown");
+    keeper.stop();
   });
 });
 

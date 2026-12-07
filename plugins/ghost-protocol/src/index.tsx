@@ -89,6 +89,8 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
       is: (agent) => agent.type === `${PLUGIN_ID}/${BRIDGE_TYPE_ID}`,
       slug: (agent) => bridgedSlug(agent),
       problem: (pubkey) => keeper?.problem(pubkey),
+      running: (pubkey) => keeper?.running(pubkey) ?? true,
+      remove: async (pubkey) => (keeper ? keeper.remove(pubkey) : "unknown"),
     }),
     when: (agent) => ours(agent) && !machine(agent),
   });

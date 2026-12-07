@@ -109,4 +109,19 @@ export const BRIDGE_WORDS = {
   tools: "It has GHOST Protocol's own Buzz tools, and none of the others Buzz offers.",
   said: "Buzz said",
   starting: "Making this agent's container…",
+  /** The tab's Remove (src/bridge/remove.ts). */
+  remove: {
+    lead: "Buzz is not running this agent. If Buzz could not finish deleting it, its container is still on this computer, with the agent's memory and its Claude sign-in. Buzz's card is Buzz's to delete; this removes only what GHOST Protocol keeps here.",
+    button: "Remove container and data…",
+    ask: (container: string) =>
+      `Remove ${container} and its data volume? The agent's memory and its Claude sign-in on this computer go with them, for good. Buzz's card stays: delete it in Buzz.`,
+    confirm: "Remove for good",
+    cancel: "Cancel",
+    removing: "Removing…",
+    removed: "Removed: this computer no longer keeps this agent's container, its data or its Claude sign-in. Buzz's card is Buzz's to delete.",
+    anotherAgent: "Nothing was removed: the container answers for another agent.",
+    running: "Nothing was removed: Buzz runs this agent now. Stop or delete it in Buzz first.",
+    unknown: "Nothing was removed: this computer has no record of which container is this agent's.",
+    failed: "Docker could not remove the container. Nothing more was removed; try again.",
+  },
 } as const;
