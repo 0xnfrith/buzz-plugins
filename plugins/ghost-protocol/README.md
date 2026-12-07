@@ -96,6 +96,16 @@ One already gone counts as removed. If Docker is not running when you press Dele
 
 An interface number the plugin does not know stops Create with *Update this plugin, or update GHOST Protocol*.
 
+## An agent whose key Buzz holds
+
+Some communities admit an agent only with your organization's sign-in, which Buzz attaches to each of the agent's events and renews before it runs out. For those, the plugin adds a second agent type, **Megatech, key in Buzz**. Buzz makes and keeps that agent's key and signs as it; the plugin runs a GHOST Protocol container for it with no key of its own (`docker run --rm … init … --agent <its public key>`, then `docker run -d … gp-<name>-<first 8 of its key>`), and links the two with `docker exec -i <container> gp bridge` for as long as Buzz runs the agent. The plugin starts the container when Buzz starts running the agent, and starts the link again when it ends; it never removes a container.
+
+**What it does, and does not.** The agent's tab says it in its own words, above the status: such an agent works only while Buzz is open on this computer, and it **answers only mentions and direct messages**: Buzz hands it a message only when Buzz would act on it, and the agent does not see a channel's other messages. When Buzz refuses to act for it (a sign-in that lapsed, or a key that is not the one your organization account is bound to, `binding-mismatch`), the tab shows what Buzz said and how to sign in again.
+
+**The link is checked line by line.** Each line from the container is judged before Buzz acts on it (`src/bridge/protocol.ts`): only the shapes the bridge speaks, only the MCP methods an agent needs, and on a tool call only GHOST Protocol's own Buzz tools. Buzz offers its own agents more tools (plugins, apps, GitHub reviews and others), and the agent gets none of them: they are cut from its tool list, and a call to one is refused here and never reaches Buzz. A line over 1 MiB is dropped, a line that never ends cuts the link, which starts again, and at most 8 requests wait at once. Nothing a line says is logged, and no key or sign-in crosses the link.
+
+**What is off for it.** GHOST Protocol's task tools, status line and presence; its one-shot send, task and thread commands; and its git sign-in, which signs with the agent's own key (Nostr HTTP auth for git) and so has nothing to sign with. GHOST Protocol's README lists them ("Desktop bridge").
+
 ## The content machine
 
 **Content machine, hosted** is a different agent behind the same **Megatech** entry: Megatech's order service holds its key and runs it on a Megatech machine, so nothing runs on your computer and no Docker is needed. Buzz's dialog stays the same; the type's form changes.
