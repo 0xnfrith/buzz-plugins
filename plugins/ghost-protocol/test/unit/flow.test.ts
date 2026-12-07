@@ -100,6 +100,17 @@ describe("the whole flow", () => {
     expect(JSON.stringify(r.progress.view())).toContain("1 folder shared; not shared: /Users/ann/.ssh");
   });
 
+  it("says so, and shares nothing, when this Buzz cannot share folders", async () => {
+    const r = make();
+    r.secrets.setToken(TOKEN);
+    const { folders: _, ...without } = r.deps;
+    const flow = create({ ...r, deps: without }, { folders: [{ path: "/Users/ann/Documents" }] });
+    await flow.activate((await flow.provision()).pubkey);
+    expect(JSON.stringify(r.progress.view())).toContain("This Buzz cannot share folders: none is shared.");
+    const run = r.fake.calls().find((call) => call.argv.slice(0, 2).join(" ") === "run -d" && call.argv.includes("gp-maple"))?.argv ?? [];
+    expect(run.join(" ")).not.toMatch(/GP_FOLDERS|<not logged>/);
+  });
+
   it("shares nothing when none is chosen: the agent's run is as before", async () => {
     const r = make();
     r.secrets.setToken(TOKEN);

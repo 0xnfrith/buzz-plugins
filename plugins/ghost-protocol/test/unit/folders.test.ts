@@ -14,7 +14,7 @@ type Vector = { os: Os; home: string; path: string; ok: boolean; mirror?: string
 const V = JSON.parse(raw.toString("utf8")) as { cases: Vector[]; credentials: string[]; system: string[]; reasons: string[]; warnings: string[] };
 
 // The same hash as GHOST Protocol's docker/gp/test/folders.test.mjs: the two copies are one file.
-const VECTORS_SHA256 = "b63676143b8d784d3824605e3ef3044cfe2e4f4da8116d0254f54f5f20de09a5";
+const VECTORS_SHA256 = "b78cbe6f9fbc3ac4e2e760b4042cf76345635e9f6a79cfd6d973dbdb2fb2a8cc";
 
 describe("the folder rule", () => {
   it("is GHOST Protocol's: the vectors file is the pinned one, and its lists are the plugin's", () => {
@@ -46,6 +46,29 @@ describe("checkFolder and the yes", () => {
     expect(checkFolder("mac", "/Users/ann", "/Users/ann/a,b", true)).toMatchObject({ state: "refused" });
     expect(checkFolder("win", "C:\\Users\\Ann", "\\\\server\\share", true)).toMatchObject({ state: "refused", why: REASONS.network });
     expect(checkFolder("mac", "/Users/ann", "/Users/ann/Documents", false)).toMatchObject({ state: "ok", folder: { mirror: "/host/Users/ann/Documents" } });
+  });
+});
+
+describe("an unknown user folder", () => {
+  it("makes every pick need the yes (no-home), and refuses only what is refused anyway", async () => {
+    for (const [os, p] of [["mac", "/Users/ann"], ["mac", "/Users"], ["mac", "/Users/ann/Library"], ["mac", "/Users/ann/Documents"], ["win", "C:\\Users\\Ann"], ["linux", "/home/ann/.config"]] as const) {
+      expect(checkFolder(os, "", p, false), `${os} ${p}`).toMatchObject({ state: "needs-yes", warn: "no-home", why: WARNINGS["no-home"] });
+      expect(checkFolder(os, "", p, true), `${os} ${p}`).toMatchObject({ state: "ok", warn: "no-home" });
+    }
+    expect(checkFolder("mac", "", "/Users/ann/a,b", true)).toMatchObject({ state: "refused" });
+    const fh: FolderHost = { os: async () => "mac", home: async () => "", resolve: async (p) => p, known: async () => ({}), pick: async () => undefined };
+    const r = await checkChosen(fh, [{ path: "/Users/ann", yes: true }, { path: "/Users/ann/Documents" }]);
+    expect(r.folders.map((f) => f.host)).toEqual(["/Users/ann"]);
+    expect(r.left).toEqual([`/Users/ann/Documents: ${WARNINGS["no-home"]} (it was not confirmed)`]);
+  });
+
+  it("which is what a host gives whose ~ does not resolve", async () => {
+    const host = { resolveDirectory: async (p: string) => { if (p === "~") throw new Error("no"); return p; } } as unknown as Host;
+    const fh = createFolderHost(host, () => "MacIntel");
+    expect(await fh.home()).toBe("");
+    const r = await checkChosen(fh, [{ path: "/Users/ann" }, { path: "/Users/ann/Work", yes: true }]);
+    expect(r.folders.map((f) => f.host)).toEqual(["/Users/ann/Work"]);
+    expect(r.left).toEqual([`/Users/ann: ${WARNINGS["no-home"]} (it was not confirmed)`]);
   });
 });
 

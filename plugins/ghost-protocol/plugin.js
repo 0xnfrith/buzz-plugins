@@ -1537,7 +1537,8 @@ var WARNINGS = Object.freeze({
 	"drive-root": "this is a whole drive",
 	hidden: "a hidden folder in your user folder, where apps keep settings and keys",
 	system: "Library and AppData hold your apps' settings, keys and passwords",
-	credentials: "this is, or is inside, a folder that holds keys or passwords"
+	credentials: "this is, or is inside, a folder that holds keys or passwords",
+	"no-home": "we couldn't find your user folder, so we can't tell what this folder holds"
 });
 var BAD_CHARS = /[\x00-\x1f\x7f"',]/;
 /** The rule, on a resolved path. */
@@ -1606,6 +1607,7 @@ function warning(win, segs, homeSegs) {
 	const P = segs.map(fold);
 	const H = homeSegs.map(fold);
 	const prefix = (a, b) => a.length <= b.length && a.every((x, i) => x === b[i]);
+	if (!H.length) return "no-home";
 	if (H.length && prefix(P, H)) return P.length === H.length ? "home" : "contains-home";
 	if (P.length <= (win ? 1 : 0)) return "drive-root";
 	if (H.length && prefix(H, P)) {
@@ -1615,7 +1617,7 @@ function warning(win, segs, homeSegs) {
 	}
 	if (P.some((s) => CREDENTIALS.includes(s))) return "credentials";
 }
-/** The rule for one resolved path, and the yes it needs. */
+/** The rule for one resolved path, and the yes it needs. With no user folder known (`home` empty), every path needs the yes (no-home). */
 function checkFolder(os, home, resolved, yes) {
 	const r = folderRule(os, home, resolved);
 	if (!r.ok) return {

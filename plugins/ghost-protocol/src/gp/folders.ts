@@ -9,7 +9,8 @@
 //   - refused: a path Docker cannot mount safely (`:` other than a drive's, a comma, a quote, a control character), on Windows a name with a
 //     trailing dot or space or a short (8.3) name, a path that is not absolute or not resolved, and a network drive or share;
 //   - allowed after a yes, with the reason in one line: the user folder itself or a folder that holds it, a drive's root, a hidden folder
-//     directly in the user folder, Library or AppData there, and a folder that is, or is inside, one named for keys or passwords;
+//     directly in the user folder, Library or AppData there, and a folder that is, or is inside, one named for keys or passwords; and,
+//     when Buzz cannot say where the user folder is, every folder (it cannot tell what a folder holds);
 //   - allowed otherwise.
 // Only `checkFolder` makes a `CheckedFolder`, and only `mountArgs` turns them into docker's words, checking each mount once more.
 import type { Host } from "../buzz";
@@ -39,6 +40,7 @@ export const WARNINGS = Object.freeze({
   hidden: "a hidden folder in your user folder, where apps keep settings and keys",
   system: "Library and AppData hold your apps' settings, keys and passwords",
   credentials: "this is, or is inside, a folder that holds keys or passwords",
+  "no-home": "we couldn't find your user folder, so we can't tell what this folder holds",
 });
 export type Warning = keyof typeof WARNINGS;
 
@@ -80,6 +82,8 @@ function warning(win: boolean, segs: readonly string[], homeSegs: readonly strin
   const P = segs.map(fold);
   const H = homeSegs.map(fold);
   const prefix = (a: readonly string[], b: readonly string[]) => a.length <= b.length && a.every((x, i) => x === b[i]);
+  // No user folder to measure from (Buzz could not resolve ~, or it is the root): every folder warns, so none is shared without a yes.
+  if (!H.length) return "no-home";
   if (H.length && prefix(P, H)) return P.length === H.length ? "home" : "contains-home";
   if (P.length <= (win ? 1 : 0)) return "drive-root";
   if (H.length && prefix(H, P)) {
@@ -102,7 +106,7 @@ export type Check =
   | Readonly<{ state: "needs-yes"; path: string; why: string; warn: Warning }>
   | Readonly<{ state: "ok"; folder: CheckedFolder; warn?: Warning }>;
 
-/** The rule for one resolved path, and the yes it needs. */
+/** The rule for one resolved path, and the yes it needs. With no user folder known (`home` empty), every path needs the yes (no-home). */
 export function checkFolder(os: Os, home: string, resolved: string, yes: boolean): Check {
   const r = folderRule(os, home, resolved);
   if (!r.ok) return { state: "refused", path: resolved, why: REASONS[r.reason] };

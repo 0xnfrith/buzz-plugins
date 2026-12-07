@@ -1,5 +1,5 @@
 {
- "about": "The rule for the folders an agent may be given, as vectors. Every implementation checks itself against this file: docker/gp/folders.mjs, docker/get.sh, docker/get.ps1, and the Buzz Desktop plugin's copy (src/gp/folders.ts). A path reaches the rule canonical (links and .. resolved); the rule never touches the disk. A case is refused (ok false, a reason: the path cannot be mounted safely or is a network path), or allowed with its mirror, and with a warning that needs a confirm (warn) when it is or holds home, is a drive root, or is or is inside a hidden, system or credentials folder. Change this file in both repositories together: each pins its sha256.",
+ "about": "The rule for the folders an agent may be given, as vectors. Every implementation checks itself against this file: docker/gp/folders.mjs, docker/get.sh, docker/get.ps1, and the Buzz Desktop plugin's copy (src/gp/folders.ts). A path reaches the rule canonical (links and .. resolved); the rule never touches the disk. A case is refused (ok false, a reason: the path cannot be mounted safely or is a network path), or allowed with its mirror, and with a warning that needs a confirm (warn) when it is or holds home, is a drive root, or is or is inside a hidden, system or credentials folder, and for every folder when the user folder is not known (an empty home, or /), since then none of the others can be told. Change this file in both repositories together: each pins its sha256.",
  "credentials": [
   ".ssh",
   ".gnupg",
@@ -858,6 +858,59 @@
    "mirror": "/host/c/Users/ZOE\u0308/.ssh",
    "warn": "hidden",
    "note": "NFC and case: a dot folder of the home, decomposed and upper case"
+  },
+  {
+   "os": "mac",
+   "home": "",
+   "path": "/Users/ann",
+   "ok": true,
+   "mirror": "/host/Users/ann",
+   "warn": "no-home",
+   "note": "no user folder known: the user folder itself warns (no-home)"
+  },
+  {
+   "os": "mac",
+   "home": "",
+   "path": "/Users/ann/Documents",
+   "ok": true,
+   "mirror": "/host/Users/ann/Documents",
+   "warn": "no-home",
+   "note": "no user folder known: every folder warns"
+  },
+  {
+   "os": "linux",
+   "home": "/",
+   "path": "/srv/work",
+   "ok": true,
+   "mirror": "/host/srv/work",
+   "warn": "no-home",
+   "note": "a home of / is no user folder"
+  },
+  {
+   "os": "win",
+   "home": "",
+   "path": "C:\\Users\\Ann\\AppData",
+   "ok": true,
+   "mirror": "/host/c/Users/Ann/AppData",
+   "warn": "no-home",
+   "note": "no user folder known, on Windows"
+  },
+  {
+   "os": "win",
+   "home": "",
+   "path": "D:\\",
+   "ok": true,
+   "mirror": "/host/d",
+   "warn": "no-home",
+   "note": "no user folder known: a drive root warns too"
+  },
+  {
+   "os": "mac",
+   "home": "",
+   "path": "/Users/ann/a,b",
+   "ok": false,
+   "reason": "characters",
+   "note": "no user folder known: a refusal is still a refusal"
   }
  ],
  "warnings": [
@@ -866,6 +919,7 @@
   "drive-root",
   "hidden",
   "system",
-  "credentials"
+  "credentials",
+  "no-home"
  ]
 }

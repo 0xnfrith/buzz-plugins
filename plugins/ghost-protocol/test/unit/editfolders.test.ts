@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { Call } from "../../src/docker";
 import { editFolders, parseFolders } from "../../src/gp/editfolders";
-import type { FolderHost } from "../../src/gp/folders";
+import { WARNINGS, type FolderHost } from "../../src/gp/folders";
 import { lineOf } from "../../src/gp/processes";
 import type { StartDocker } from "../../src/gp/run";
 
@@ -113,6 +113,31 @@ describe("Edit folders", () => {
     expect(back).toContain("/Users/ann/Desktop:/host/Users/ann/Desktop");
     expect(back).not.toContain("/etc");
     expect(back).not.toContain("Documents");
+  });
+
+  it("the way back keeps a folder that was shared after a yes (the user folder), as it had it", async () => {
+    const withHome = 'GP_INTERFACE=1\nGP_FOLDERS=[{"host":"/Users/ann","path":"/host/Users/ann"}]\n';
+    const d = docker(
+      usual((line, runs) => {
+        if (line[0] === "exec" && line.includes("folders")) return { code: 0, stdout: withHome };
+        if (line[0] === "run" && runs === 1) return { code: 125, stderr: "no\n" };
+        return undefined;
+      }),
+    );
+    expect((await editFolders(d.start, fh, input())).kind).toBe("rolled-back");
+    const back = (d.lines.filter((l) => l[0] === "run")[1] as string[]).join(" ");
+    expect(back).toContain("/Users/ann:/host/Users/ann");
+  });
+
+  it("with no user folder known, Edit shares only the folders confirmed", async () => {
+    const d = docker(usual());
+    const noHome: FolderHost = { ...fh, home: async () => "" };
+    const r = await editFolders(d.start, noHome, input([{ path: "/Users/ann/Documents" }, { path: "/Users/ann/Work", yes: true }]));
+    expect(r).toMatchObject({ kind: "done", shared: 1 });
+    expect(r.kind === "done" && r.left).toEqual([`/Users/ann/Documents: ${WARNINGS["no-home"]} (it was not confirmed)`]);
+    const run = (d.lines.find((l) => l[0] === "run") as string[]).join(" ");
+    expect(run).toContain("/Users/ann/Work:/host/Users/ann/Work");
+    expect(run).not.toContain("Documents");
   });
 
   it("says the data is safe when neither start works", async () => {
