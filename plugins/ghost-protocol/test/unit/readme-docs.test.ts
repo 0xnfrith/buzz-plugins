@@ -296,17 +296,32 @@ describe("the repository's README and AGENTS.md", () => {
 });
 
 describe("what the docs say of the Megatech Harness entry and the hand run", () => {
-  it("README: the browser suite row names the Megatech entry, the disabled choice and the content machine's Create held back until paid", () => {
+  it("README: the browser suite row names the Megatech entry, the disabled choice and Ripper's Create held back until paid, and no choice for the retired content machine", () => {
     const row = readme.split("\n").find((line) => line.startsWith("| Browser suite (`test/web`) |")) ?? "";
     for (const part of [
       "the type in the Harness list as Megatech (one entry, and none still named GHOST Protocol)",
       "**Personal agent, hosted** disabled with *coming soon* and no call",
-      "**Content machine, hosted** showing its buy step, hiding the two questions and holding Create back until its order is paid",
-      "**Ripper, hosted** showing its own buy step (**Buy Ripper**), hiding the two questions and holding Create back until its order is paid, and chosen one at a time with the content machine",
+      "**Ripper, hosted** showing its own buy step (**Buy Ripper**), hiding the two questions and holding Create back until its order is paid",
+      "and no choice for the content machine, which is retired",
       "starting nothing from a press of Create, Enter in the name, the form submitted by the page, the button's own click method or a submit event",
     ]) {
       expect(row, part).toContain(part);
     }
+  });
+  it("the docs offer Ripper as the one hosted machine and say the content machine is retired: three choices, Ripper's page to buy on, and no choice of the content machine in any doc or in the manifest", () => {
+    expect(readme).toContain("- **Agent type**: three choices, each with a line saying where it runs.");
+    expect(readme).toContain("The content machine is retired and is not offered here any more.");
+    expect(readme).toContain("**The content machine is retired:** Megatech does not sell it any more, so **New agent** no longer offers **Content machine, hosted**.");
+    expect(readme).toContain("`https://megatech.systems/buy/ripper/?code=<code>`");
+    for (const [name, text] of [["README", readme], ["AGENTS", agents], ["root README", rootReadme]] as const) {
+      expect(text, `${name} offers the content machine as a choice`).not.toMatch(/four choices|a content machine or Ripper|\*\*Content machine, hosted\*\* and \*\*Ripper, hosted\*\*/);
+      expect(text, `${name} sends a buyer to the content machine's page`).not.toContain("/buy/content-machine/?code=");
+    }
+    expect(agents).toContain("**Ripper, hosted** is bought from Megatech; the content machine is retired and no longer offered");
+    expect(rootReadme).toContain("and Ripper is bought from Megatech and runs on Megatech's machine");
+    const manifest = JSON.parse(read(join(folder, "manifest.json"))) as { description: string };
+    expect(manifest.description).toContain("Also buys and sets up Ripper, hosted by Megatech.");
+    expect(manifest.description).not.toMatch(/content machine/i);
   });
   it("say the one Mac hand run was of the form before the Megatech entry, in each doc that gives it", () => {
     expect(readme).toContain("That run was of the form before this version: the Harness entry then said GHOST Protocol and the form had two choices, so the Megatech entry and its three choices have not been seen in the desktop app.");

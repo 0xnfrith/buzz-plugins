@@ -1,6 +1,6 @@
 // The "Megatech" agent type (its id stays "ghost-protocol", the key of every agent made before it was renamed): a Remote type, so Buzz holds
 // no key and runs nothing. Buzz lists one entry per type in its Harness row, with no way to disable one, so the choice between a
-// personal agent and a content machine is made inside the type's own form (src/ui/CreateForm.tsx), and kept in the config.
+// personal agent and a hosted one (Ripper; the content machine is retired and no longer offered, and the agents already made keep working) is made inside the type's own form (src/ui/CreateForm.tsx), and kept in the config.
 // For a personal agent it makes Buzz's `provision` and `activate` the two halves of src/gp/flow.ts, and its `remove` the flow's removal:
 // screens and docker commands only, and the agent's key is made inside the agent's own data volume. For a content machine (`machine:
 // "content"` in the config) they are calls to Megatech's order service (src/content/machine.ts), which holds that agent's key. Neither
@@ -71,7 +71,7 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
   return {
     id: TYPE_ID,
     title: "Megatech",
-    description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or a content machine or Ripper, hosted by Megatech.",
+    description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or Ripper, hosted by Megatech.",
     defaults: () => ({ config: startingConfig() }),
     summary: (agent) => (isContent(agent.config) ? (productOf(agent.config) === "ripper" ? "Ripper, hosted by Megatech" : "Content machine, hosted by Megatech") : "On this computer"),
     ...(deps.CreateConfiguration ? { CreateConfiguration: deps.CreateConfiguration } : {}),

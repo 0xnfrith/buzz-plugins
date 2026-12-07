@@ -42,13 +42,20 @@ describe("ContentForm: what the product decides", () => {
   });
 });
 
-describe("CreateForm: the choice between the two hosted machines", () => {
-  it("saves the product with the choice, and takes it away with the other", () => {
-    expect(count(create, 'onChange={() => onChange(withProduct(config, "content"))}')).toBe(1);
+describe("CreateForm: the one hosted machine that is sold", () => {
+  it("offers Ripper, and saves the product with the choice", () => {
     expect(count(create, 'onChange={() => onChange(withProduct(config, "ripper"))}')).toBe(1);
-    expect(count(create, 'value="content"')).toBe(1);
     expect(count(create, 'value="ripper"')).toBe(1);
-    expect(count(create, 'checked={content && product === "content"}')).toBe(1);
     expect(count(create, 'checked={content && product === "ripper"}')).toBe(1);
+    expect(count(create, "<span>Ripper, hosted</span>")).toBe(1);
+  });
+
+  it("offers the content machine no more: it is retired, and the form has no choice for it, in its markup or in what it saves", () => {
+    expect(count(create, 'withProduct(config, "content")')).toBe(0);
+    expect(count(create, 'value="content"')).toBe(0);
+    expect(count(create, 'product === "content"')).toBe(0);
+    expect(count(create, "Content machine, hosted")).toBe(0);
+    // three choices of the one group: the personal agent, the hosted personal agent that is coming soon, and Ripper
+    expect(count(create, 'name="gp-machine"')).toBe(3);
   });
 });
