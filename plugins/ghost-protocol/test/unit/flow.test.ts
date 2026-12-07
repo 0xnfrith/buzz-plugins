@@ -287,6 +287,17 @@ describe("every step can fail, and says so in one line", () => {
     expect(states(r).wait).toBe("failed");
   });
 
+  it("a relay that refuses the connection at the handshake says so, with its status, and never says it cannot be reached", async () => {
+    const r = make("relay-refused-at-handshake");
+    r.secrets.setToken(TOKEN);
+    const flow = create(r);
+    const { pubkey } = await flow.provision();
+    const error = await flow.activate(pubkey).catch((reason: unknown) => reason);
+    expect((error as Error).message).toBe(`The relay refused the connection (401, needs Nostr HTTP auth). The agent's public key is ${pubkey}.`);
+    expect((error as Error).message).not.toMatch(/could not reach|cannot be reached/i);
+    expect(states(r).wait).toBe("failed");
+  });
+
   it("an agent that never reaches its relay ends when the time is up", async () => {
     const r = make("relay-unreachable");
     r.secrets.setToken(TOKEN);

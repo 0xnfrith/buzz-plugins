@@ -54,7 +54,7 @@ describe("readStatus", () => {
 
   it("reads every state, relay and Claude value GHOST Protocol lists, and no other", () => {
     expect([...STATES]).toEqual(["needs-claude", "needs-auth-tag", "connecting", "running", "updating", "error"]);
-    expect([...RELAYS]).toEqual(["connected", "refused-not-member", "unreachable"]);
+    expect([...RELAYS]).toEqual(["connected", "refused-not-member", "refused-at-handshake", "unreachable"]);
     expect([...CLAUDES]).toEqual(["active", "not-active"]);
     for (const state of STATES) expect(read(json({ state }))).toMatchObject({ kind: "status", status: { state } });
     for (const relay of RELAYS) expect(read(json({ relay }))).toMatchObject({ kind: "status", status: { relay } });
@@ -322,5 +322,19 @@ describe("gpLines", () => {
 
   it("keeps an equals sign inside a value", () => {
     expect(gpLines("GP_CLAUDE_LOGIN_URL=https://x.example/login?a=b\n").get("CLAUDE_LOGIN_URL")).toBe("https://x.example/login?a=b");
+  });
+});
+
+describe("the relay row", () => {
+  it("shows GHOST Protocol's own words for a refused upgrade, never 'Cannot be reached'", async () => {
+    const { relayWords, RELAY_WORDS } = await import("../../src/words");
+    const refused = { relay: "refused-at-handshake" as const, error: { code: "relay-refused-at-handshake", message: "The relay refused the connection (401, needs Nostr HTTP auth)" } };
+    expect(relayWords(refused)).toBe("The relay refused the connection (401, needs Nostr HTTP auth)");
+    expect(relayWords({ relay: "refused-at-handshake", error: null })).toBe("The relay refused the connection");
+    // An error of another code, or a message that is not about the refusal, is not put in the relay row.
+    expect(relayWords({ relay: "refused-at-handshake", error: { code: "agent-failed", message: "x" } })).toBe("The relay refused the connection");
+    expect(relayWords({ relay: "refused-at-handshake", error: { code: "relay-refused-at-handshake", message: "something else" } })).toBe("The relay refused the connection");
+    expect(relayWords({ relay: "unreachable", error: null })).toBe("Cannot be reached");
+    expect(RELAY_WORDS["refused-at-handshake"]).not.toMatch(/cannot be reached/i);
   });
 });

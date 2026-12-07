@@ -18,7 +18,7 @@ export const DEFAULTS = {
   authTag: "accept", // accept | reject
   claude: "not-active", // what a new data volume starts with: not-active | active
   loginCode: null, // the code `gp claude login` wants; null accepts any non-empty line
-  relay: "connected", // what the status says once the agent has tried to connect: connected | refused-not-member | unreachable
+  relay: "connected", // what the status says once the agent has tried to connect: connected | refused-not-member | refused-at-handshake | unreachable
   connectingPolls: 1, // status calls that say `connecting` before `running`
   update: { available: false, version: null }, // what the status says about an update; with `image` and `digest` too, as GHOST Protocol gives them
   updateStartPolls: 0, // status calls that still say `running` after `gp update request` (the agent finishes its task first)
@@ -66,6 +66,8 @@ export const PRESETS = {
   "token-rejected": { fail: { claudeToken: true } },
   "relay-refuses": { relay: "refused-not-member" },
   "relay-unreachable": { relay: "unreachable" },
+  // A relay that answers the WebSocket upgrade with 401 and `www-authenticate: Nostr`, and does not let the agent in.
+  "relay-refused-at-handshake": { relay: "refused-at-handshake" },
   "update-available": { update: { available: true, version: "0.1.1" } },
   // The status's `update` with the image pinned by digest, without `image` and `digest` (an older GHOST Protocol: the preset above),
   // with both `null` (an offer made by hand in a test), and with an `image` that is not a pinned image of the version on offer.
@@ -126,7 +128,7 @@ const ENUMS = {
   pull: ["ok", "not-found", "unauthorized", "network"],
   authTag: ["accept", "reject"],
   claude: ["not-active", "active"],
-  relay: ["connected", "refused-not-member", "unreachable"],
+  relay: ["connected", "refused-not-member", "refused-at-handshake", "unreachable"],
   selfUpdate: ["yes", "no"],
   updateGapKind: ["gone", "stopped"],
   statusFormat: ["pretty", "compact"],

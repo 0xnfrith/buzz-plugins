@@ -32,7 +32,7 @@ export function parseGp(stdout: string): Gp {
 export const unknownInterface = (gp: Gp): boolean => gp.interface !== undefined && gp.interface !== INTERFACE;
 
 export const STATES = ["needs-claude", "needs-auth-tag", "connecting", "running", "updating", "error"] as const;
-export const RELAYS = ["connected", "refused-not-member", "unreachable"] as const;
+export const RELAYS = ["connected", "refused-not-member", "refused-at-handshake", "unreachable"] as const;
 export type State = (typeof STATES)[number];
 export type Relay = (typeof RELAYS)[number];
 

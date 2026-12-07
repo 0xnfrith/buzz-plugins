@@ -6,7 +6,7 @@ import { NOTHING_YET, POLL_MS, afterButton, imageOf, observe, type Memory, type 
 import { React } from "../react";
 import type { Status } from "../status";
 import { sameOffer, updateByHand, type ByHand } from "../update-by-hand";
-import { CLAUDE_WORDS, OTHER_INTERFACE, REFUSED_NOT_MEMBER, RELAY_WORDS, STATE_WORDS, WORDS } from "../words";
+import { CLAUDE_WORDS, OTHER_INTERFACE, REFUSED_NOT_MEMBER, relayWords, STATE_WORDS, WORDS } from "../words";
 import { CopyBlock } from "./CopyBlock";
 
 /** The most of a text from GHOST Protocol that the screen shows: a long one is cut, so it cannot fill the page. */
@@ -48,7 +48,7 @@ function Facts({ status }: { status: Status }) {
       <dt>{WORDS.version}</dt>
       <dd className="gp-mono">{clip(status.version)}</dd>
       <dt>{WORDS.relay}</dt>
-      <dd>{RELAY_WORDS[status.relay]}</dd>
+      <dd>{relayWords(status)}</dd>
       <dt>{WORDS.relayUrl}</dt>
       <dd className="gp-mono">{clip(status.relayUrl)}</dd>
       <dt>{WORDS.claude}</dt>
