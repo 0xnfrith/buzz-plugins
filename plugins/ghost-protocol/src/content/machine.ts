@@ -3,7 +3,7 @@
 // so each is safe to repeat. `remove` retires the machine. Megatech holds the agent's key: the plugin never sees it.
 import type { OwnerAuthorization } from "../buzz";
 import type { Host } from "../buzz";
-import { activateMachine, ContentError, createApi, createMachine, removeMachine, type Machine } from "./api";
+import { activateMachine, ContentError, createApi, createMachine, interruptMachine, removeMachine, type Machine } from "./api";
 import { withSession, type SessionDeps } from "./session";
 import { readOverride, STAGES, stageFor } from "./stage";
 import { scopeOf, type ContentStore } from "./store";
@@ -58,8 +58,21 @@ export async function activateContent(deps: MachineDeps, input: Readonly<{ pubke
   }
 }
 
+/** The words for a Stop on an agent that Megatech does not host. */
+export const STOP_NOT_HERE = "Buzz's Stop button works for the agents Megatech hosts. To stop this agent, stop its container in Docker.";
+
 /** The words for a removal while a start still runs. */
 export const START_RUNNING = "The machine is still starting. Wait two minutes, then delete the agent again.";
+
+/**
+ * `POST /v1/machines/{pubkey}/interrupt`: Buzz's Stop button on a turn of a machine this computer knows. Megatech keeps the request and the machine takes it within a
+ * few seconds, so true here means "asked", and Buzz then watches the agent stop working. False: the machine is not up, so nothing was running.
+ */
+export async function interruptContent(deps: MachineDeps, input: Readonly<{ pubkey: string; community: string; channelId: string; threadRootId: string; signal: AbortSignal }>): Promise<boolean> {
+  const community = deps.store.machine(input.pubkey)?.community ?? input.community;
+  const session = sessionDeps(deps, community, input.signal);
+  return withSession(session, (token) => interruptMachine(session.api, token, input.pubkey, input.channelId, input.threadRootId));
+}
 
 /** `DELETE /v1/machines/{pubkey}`. A machine that is not there counts as removed. It ends the subscription too, as the order's cancel does. */
 export async function removeContent(deps: MachineDeps, input: Readonly<{ pubkey: string; community: string; signal: AbortSignal }>): Promise<void> {

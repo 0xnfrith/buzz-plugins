@@ -207,6 +207,16 @@ export async function removeMachine(api: Api, token: string, pubkey: string): Pr
   await api.call({ method: "DELETE", path: `/v1/machines/${pubkey}`, token, timeoutMs: SLOW_MS });
 }
 
+/**
+ * `POST /v1/machines/{pubkey}/interrupt`: the owner's Stop on a turn of the machine. True when Megatech kept the request for the machine to take, false when
+ * the machine is not up and nothing could be running. The channel and the thread root are the conversation Buzz named.
+ */
+export async function interruptMachine(api: Api, token: string, pubkey: string, channelId: string, threadRootId: string): Promise<boolean> {
+  const answer = await api.call({ method: "POST", path: `/v1/machines/${pubkey}/interrupt`, token, body: { channelId, threadRootId } });
+  if (typeof answer.queued !== "boolean") throw unread("answer");
+  return answer.queued;
+}
+
 /** `POST /v1/machines/{pubkey}/socials`: Zernio's address to connect one platform's account to the machine. */
 export async function socialsLink(api: Api, token: string, pubkey: string, platform: Platform): Promise<string> {
   const answer = await api.call({ method: "POST", path: `/v1/machines/${pubkey}/socials`, token, body: { platform } });

@@ -32,7 +32,7 @@ describe("apply", () => {
     expect(ctx.pages.register).toHaveBeenCalledTimes(1);
     expect(ctx.agents.register).toHaveBeenCalledTimes(1);
     expect(ctx.agents.register.mock.calls[0]?.[0]).toMatchObject({ id: "ghost-protocol", title: "Megatech" });
-    expect(Object.keys(ctx.agents.register.mock.calls[0]?.[0].remote).sort()).toEqual(["activate", "profile", "provision", "remove"]);
+    expect(Object.keys(ctx.agents.register.mock.calls[0]?.[0].remote).sort()).toEqual(["activate", "interrupt", "profile", "provision", "remove"]);
   });
 
   it("adds a tab for the agents of its own type, and for no other agent's: GHOST Protocol's for a personal agent, Content machine's for a content machine", () => {

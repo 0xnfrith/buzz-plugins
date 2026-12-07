@@ -8,7 +8,7 @@
 import type { AgentType, Relay } from "./agents.d";
 import type { Host } from "./buzz";
 import type { Book } from "./gp/book";
-import { activateContent, provisionContent, removeContent } from "./content/machine";
+import { activateContent, interruptContent, provisionContent, removeContent, STOP_NOT_HERE } from "./content/machine";
 import { agentNameOf, NAME_PROBLEM } from "./content/name";
 import type { ContentStore } from "./content/store";
 import { chosenFrom, contentFrom, isContent, productOf, startingConfig, type Config } from "./gp/config";
@@ -102,6 +102,12 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
         await activate(flowDeps(), { name: name.trim(), pubkey, auth, selfUpdate, claudeWay, signal });
         // Written again: an agent whose first steps ran before this was installed, or before the storage was cleared, has no pair yet.
         if (slug !== undefined) book.set(pubkey, slug);
+      },
+      // Buzz's Stop button, which it shows for a hosted type only when this exists. A machine Megatech hosts is asked through Megatech, which holds the request for the machine to take. An agent in Docker on this computer has no such way:
+      // GHOST Protocol's documented docker interface has no command that stops a turn, so it says so and does nothing.
+      async interrupt({ pubkey, community, channelId, threadRootId, signal }) {
+        if (content.machine(pubkey) !== undefined) return interruptContent(machineDeps, { pubkey, community, channelId, threadRootId, signal });
+        throw new CreateError(STOP_NOT_HERE);
       },
       // GHOST Protocol's interface has no command that sets a profile, and Megatech's order service has no route for one, so the name and
       // picture stay Buzz's. The agent publishes none.

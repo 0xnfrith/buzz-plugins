@@ -18,6 +18,11 @@ export type RemoteAgentType = Readonly<{
   activate(input: Readonly<{ pubkey: string; name: string; community: string; auth: NipOaAuthorization; config?: unknown; signal: AbortSignal }>): Promise<void>;
   /** Publishes the agent's profile with this name and picture. */
   profile(input: Readonly<{ pubkey: string; community: string; name: string; picture?: string; signal: AbortSignal }>): Promise<void>;
+  /**
+   * Stops the turn it is running in one conversation, named by its channel and its thread root (a top-level message's own id). False when
+   * nothing there was running. Without it, its turns offer no Stop. Buzz reads true as "Stopping" and waits 30 seconds for the agent to stop.
+   */
+  interrupt?(input: Readonly<{ pubkey: string; community: string; channelId: string; threadRootId: string; signal: AbortSignal }>): Promise<boolean>;
   /** Stops it and deletes its key. An agent already gone counts as removed. */
   remove(input: Readonly<{ pubkey: string; community: string; signal: AbortSignal }>): Promise<void>;
 }>;

@@ -241,6 +241,23 @@ async function removeMachine(api, token, pubkey) {
 		timeoutMs: SLOW_MS
 	});
 }
+/**
+* `POST /v1/machines/{pubkey}/interrupt`: the owner's Stop on a turn of the machine. True when Megatech kept the request for the machine to take, false when
+* the machine is not up and nothing could be running. The channel and the thread root are the conversation Buzz named.
+*/
+async function interruptMachine(api, token, pubkey, channelId, threadRootId) {
+	const answer = await api.call({
+		method: "POST",
+		path: `/v1/machines/${pubkey}/interrupt`,
+		token,
+		body: {
+			channelId,
+			threadRootId
+		}
+	});
+	if (typeof answer.queued !== "boolean") throw unread("answer");
+	return answer.queued;
+}
 /** `POST /v1/machines/{pubkey}/socials`: Zernio's address to connect one platform's account to the machine. */
 async function socialsLink(api, token, pubkey, platform) {
 	const answer = await api.call({
@@ -541,8 +558,18 @@ async function activateContent(deps, input) {
 		throw error;
 	}
 }
+/** The words for a Stop on an agent that Megatech does not host. */
+var STOP_NOT_HERE = "Buzz's Stop button works for the agents Megatech hosts. To stop this agent, stop its container in Docker.";
 /** The words for a removal while a start still runs. */
 var START_RUNNING = "The machine is still starting. Wait two minutes, then delete the agent again.";
+/**
+* `POST /v1/machines/{pubkey}/interrupt`: Buzz's Stop button on a turn of a machine this computer knows. Megatech keeps the request and the machine takes it within a
+* few seconds, so true here means "asked", and Buzz then watches the agent stop working. False: the machine is not up, so nothing was running.
+*/
+async function interruptContent(deps, input) {
+	const session = sessionDeps(deps, deps.store.machine(input.pubkey)?.community ?? input.community, input.signal);
+	return withSession(session, (token) => interruptMachine(session.api, token, input.pubkey, input.channelId, input.threadRootId));
+}
 /** `DELETE /v1/machines/{pubkey}`. A machine that is not there counts as removed. It ends the subscription too, as the order's cancel does. */
 async function removeContent(deps, input) {
 	const session = sessionDeps(deps, deps.store.machine(input.pubkey)?.community ?? input.community, input.signal);
@@ -1752,6 +1779,16 @@ function agentType(deps) {
 					signal
 				});
 				if (slug !== void 0) book.set(pubkey, slug);
+			},
+			async interrupt({ pubkey, community, channelId, threadRootId, signal }) {
+				if (content.machine(pubkey) !== void 0) return interruptContent(machineDeps, {
+					pubkey,
+					community,
+					channelId,
+					threadRootId,
+					signal
+				});
+				throw new CreateError(STOP_NOT_HERE);
 			},
 			async profile() {},
 			async remove({ pubkey, community, signal }) {
