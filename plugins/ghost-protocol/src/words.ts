@@ -19,8 +19,21 @@ export const REFUSED_NOT_MEMBER =
 export const RELAY_WORDS: Readonly<Record<Relay, string>> = {
   connected: "Connected",
   "refused-not-member": "Refused: not a member",
+  "refused-at-handshake": "The relay refused the connection",
   unreachable: "Cannot be reached",
 };
+
+/**
+ * What the relay row says. A relay that refused the WebSocket upgrade itself is never "Cannot be reached": GHOST Protocol's error
+ * names the status and what the relay asks for, such as "The relay refused the connection (401, needs Nostr HTTP auth)", and that is
+ * shown when there is one.
+ */
+export function relayWords(status: Readonly<{ relay: Relay; error: Readonly<{ code: string; message: string }> | null }>): string {
+  if (status.relay === "refused-at-handshake" && status.error?.code === "relay-refused-at-handshake" && status.error.message.startsWith(RELAY_WORDS["refused-at-handshake"])) {
+    return status.error.message;
+  }
+  return RELAY_WORDS[status.relay];
+}
 
 export const CLAUDE_WORDS: Readonly<Record<Claude, string>> = {
   active: "Active",

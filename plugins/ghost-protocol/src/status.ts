@@ -10,7 +10,7 @@ export const INTERFACE = 1;
 export const STATES = ["needs-claude", "needs-auth-tag", "connecting", "running", "updating", "error"] as const;
 export type State = (typeof STATES)[number];
 
-export const RELAYS = ["connected", "refused-not-member", "unreachable"] as const;
+export const RELAYS = ["connected", "refused-not-member", "refused-at-handshake", "unreachable"] as const;
 export type Relay = (typeof RELAYS)[number];
 
 export const CLAUDES = ["active", "not-active"] as const;

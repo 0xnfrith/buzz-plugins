@@ -834,8 +834,18 @@ var REFUSED_NOT_MEMBER = "Your relay does not accept owner attestations. Ask its
 var RELAY_WORDS = {
 	connected: "Connected",
 	"refused-not-member": "Refused: not a member",
+	"refused-at-handshake": "The relay refused the connection",
 	unreachable: "Cannot be reached"
 };
+/**
+* What the relay row says. A relay that refused the WebSocket upgrade itself is never "Cannot be reached": GHOST Protocol's error
+* names the status and what the relay asks for, such as "The relay refused the connection (401, needs Nostr HTTP auth)", and that is
+* shown when there is one.
+*/
+function relayWords(status) {
+	if (status.relay === "refused-at-handshake" && status.error?.code === "relay-refused-at-handshake" && status.error.message.startsWith(RELAY_WORDS["refused-at-handshake"])) return status.error.message;
+	return RELAY_WORDS[status.relay];
+}
 var CLAUDE_WORDS = {
 	active: "Active",
 	"not-active": "Not active"
@@ -1155,6 +1165,7 @@ var STATES$1 = [
 var RELAYS$1 = [
 	"connected",
 	"refused-not-member",
+	"refused-at-handshake",
 	"unreachable"
 ];
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1593,6 +1604,7 @@ async function waitUntilRunning(d, slug, pubkey, signal, atNeedsClaude) {
 				d.progress.refused(pubkey);
 				stop(d, "wait", `${WORDS.refused} The agent's public key is ${pubkey}.`);
 			}
+			if (status.relay === "refused-at-handshake") stop(d, "wait", `${status.error?.code === "relay-refused-at-handshake" ? status.error.message : "The relay refused the connection"}. The agent's public key is ${pubkey}.`);
 			if (status.state === "error") stop(d, "wait", `GHOST Protocol reports an error${status.error?.message ? `: ${status.error.message}` : "."}`);
 			last = status.relay === "unreachable" ? `GHOST Protocol could not reach your relay (${status.relayUrl}).` : `GHOST Protocol is still ${status.state.replace(/-/g, " ")}.`;
 			d.progress.set("wait", "running", status.state.replace(/-/g, " "));
@@ -2038,6 +2050,7 @@ var STATES = [
 var RELAYS = [
 	"connected",
 	"refused-not-member",
+	"refused-at-handshake",
 	"unreachable"
 ];
 var CLAUDES = ["active", "not-active"];
@@ -2878,7 +2891,7 @@ var lineOf = (view, container) => {
 	}
 };
 function Facts({ status }) {
-	return /* @__PURE__ */ React.createElement("dl", { className: "gp-facts" }, /* @__PURE__ */ React.createElement("dt", null, WORDS$1.state), /* @__PURE__ */ React.createElement("dd", null, STATE_WORDS[status.state]), /* @__PURE__ */ React.createElement("dt", null, WORDS$1.version), /* @__PURE__ */ React.createElement("dd", { className: "gp-mono" }, clip(status.version)), /* @__PURE__ */ React.createElement("dt", null, WORDS$1.relay), /* @__PURE__ */ React.createElement("dd", null, RELAY_WORDS[status.relay]), /* @__PURE__ */ React.createElement("dt", null, WORDS$1.relayUrl), /* @__PURE__ */ React.createElement("dd", { className: "gp-mono" }, clip(status.relayUrl)), /* @__PURE__ */ React.createElement("dt", null, WORDS$1.claude), /* @__PURE__ */ React.createElement("dd", null, CLAUDE_WORDS[status.claude]), /* @__PURE__ */ React.createElement("dt", null, WORDS$1.update), /* @__PURE__ */ React.createElement("dd", null, status.update.available ? WORDS$1.updateAvailable(status.update.version === null ? null : clip(status.update.version)) : WORDS$1.noUpdate), /* @__PURE__ */ React.createElement("dt", null, WORDS$1.previousVersion), /* @__PURE__ */ React.createElement("dd", { className: status.previousVersion === null ? void 0 : "gp-mono" }, status.previousVersion === null ? WORDS$1.noPrevious : clip(status.previousVersion)));
+	return /* @__PURE__ */ React.createElement("dl", { className: "gp-facts" }, /* @__PURE__ */ React.createElement("dt", null, WORDS$1.state), /* @__PURE__ */ React.createElement("dd", null, STATE_WORDS[status.state]), /* @__PURE__ */ React.createElement("dt", null, WORDS$1.version), /* @__PURE__ */ React.createElement("dd", { className: "gp-mono" }, clip(status.version)), /* @__PURE__ */ React.createElement("dt", null, WORDS$1.relay), /* @__PURE__ */ React.createElement("dd", null, relayWords(status)), /* @__PURE__ */ React.createElement("dt", null, WORDS$1.relayUrl), /* @__PURE__ */ React.createElement("dd", { className: "gp-mono" }, clip(status.relayUrl)), /* @__PURE__ */ React.createElement("dt", null, WORDS$1.claude), /* @__PURE__ */ React.createElement("dd", null, CLAUDE_WORDS[status.claude]), /* @__PURE__ */ React.createElement("dt", null, WORDS$1.update), /* @__PURE__ */ React.createElement("dd", null, status.update.available ? WORDS$1.updateAvailable(status.update.version === null ? null : clip(status.update.version)) : WORDS$1.noUpdate), /* @__PURE__ */ React.createElement("dt", null, WORDS$1.previousVersion), /* @__PURE__ */ React.createElement("dd", { className: status.previousVersion === null ? void 0 : "gp-mono" }, status.previousVersion === null ? WORDS$1.noPrevious : clip(status.previousVersion)));
 }
 /**
 * The status of one agent, found by the `<slug>` of its container `gp-<slug>`: what `gp status --json` says, and the four buttons. It

@@ -85,7 +85,7 @@ describe("a look at a running agent (against the fake docker)", () => {
   });
 
   it("shows each relay value", async () => {
-    for (const relay of ["connected", "refused-not-member", "unreachable"]) {
+    for (const relay of ["connected", "refused-not-member", "refused-at-handshake", "unreachable"]) {
       const { run } = agent({ relay });
       expect((await lookAt(run, NOTHING_YET, 0)).view, relay).toMatchObject({ kind: "status", status: { relay } });
     }

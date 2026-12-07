@@ -258,6 +258,7 @@ async function waitUntilRunning(d: Deps, slug: string, pubkey: string, signal: A
         d.progress.refused(pubkey);
         stop(d, "wait", `${WORDS.refused} The agent's public key is ${pubkey}.`);
       }
+      if (status.relay === "refused-at-handshake") stop(d, "wait", `${status.error?.code === "relay-refused-at-handshake" ? status.error.message : "The relay refused the connection"}. The agent's public key is ${pubkey}.`);
       if (status.state === "error") stop(d, "wait", `GHOST Protocol reports an error${status.error?.message ? `: ${status.error.message}` : "."}`);
       last = status.relay === "unreachable" ? `GHOST Protocol could not reach your relay (${status.relayUrl}).` : `GHOST Protocol is still ${status.state.replace(/-/g, " ")}.`;
       d.progress.set("wait", "running", status.state.replace(/-/g, " "));

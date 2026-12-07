@@ -5,7 +5,7 @@ import { IMAGE } from "./image.mjs";
 
 /** Section 8: the values `state`, `relay` and `claude` take. */
 export const STATES = ["needs-claude", "needs-auth-tag", "connecting", "running", "updating", "error"];
-export const RELAYS = ["connected", "refused-not-member", "unreachable"];
+export const RELAYS = ["connected", "refused-not-member", "refused-at-handshake", "unreachable"];
 export const CLAUDE = ["active", "not-active"];
 /** Section 8: the keys of `gp status --json`, in the note's order. */
 export const STATUS_KEYS = ["interface", "version", "state", "agent_pubkey", "relay_url", "relay", "claude", "update", "previous_version", "error"];

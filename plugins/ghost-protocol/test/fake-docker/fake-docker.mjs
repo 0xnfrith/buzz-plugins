@@ -753,7 +753,7 @@ function statusOf(state, container, name, scenario) {
     container.connectingLeft--;
     current = "connecting";
   } else current = scenario.relay === "connected" ? "running" : "connecting";
-  // `relay` is one of the note's three values. Until the agent has tried to connect it is not connected, so: unreachable.
+  // `relay` is one of the note's four values. Until the agent has tried to connect it is not connected, so: unreachable.
   const tried = current === "running" || current === "updating" || (current === "connecting" && container.connectingLeft === 0 && scenario.relay !== "connected");
   const status = {
     interface: scenario.interface,
@@ -765,7 +765,8 @@ function statusOf(state, container, name, scenario) {
     claude: volume.claude,
     update: container.update ?? offerOf(scenario.update, container.version),
     previous_version: container.previousVersion ?? null,
-    error: null,
+    // GHOST Protocol names a refused upgrade in the error, whatever the state.
+    error: tried && scenario.relay === "refused-at-handshake" ? { code: "relay-refused-at-handshake", message: "The relay refused the connection (401, needs Nostr HTTP auth)" } : null,
   };
   return scenario.statusOverride ? { ...status, ...scenario.statusOverride } : status;
 }
