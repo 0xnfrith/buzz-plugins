@@ -1,11 +1,13 @@
 // Keeps each agent of the Desktop-key type (type.ts) that Buzz Desktop runs here in its container, with its bridge running. Buzz offers a
-// type whose key it holds no step of its own to make or remove anything, so this follows Buzz's list of the agents it runs: an agent that
-// appears gets its container made and started (src/gp/flow.ts, provisionBridged) and its bridge; one that goes away gets its bridge
-// stopped. Its container and data stay: a list that misses an agent for a moment must never delete one. Removing them is the agent tab's.
+// type whose key it holds no step of its own to make or remove anything, so this follows Buzz's list of agents: an agent that runs gets
+// its container made and started (src/gp/flow.ts, provisionBridged) and its bridge; one that stops running gets its bridge stopped, and
+// its container and data stay. Only an agent that Buzz listed as being deleted, and that then leaves the list (its Delete finished, or
+// Forget after a Delete that could not finish), has its container and data volume removed (removeBridged): a list that misses an agent
+// for a moment never deletes one. A removal that fails (Docker not running) is tried again every minute while the plugin runs.
 import type { Agent, AgentHandle, Agents, McpHandler } from "../agents.d";
 import type { Book } from "../gp/book";
 import type { Deps } from "../gp/flow";
-import { CreateError, provisionBridged } from "../gp/flow";
+import { CreateError, provisionBridged, removeBridged } from "../gp/flow";
 import { commands } from "../gp/commands";
 import { slugFromName } from "../gp/names";
 import { startLink, type Link } from "./link";
@@ -19,6 +21,8 @@ export type KeeperDeps = Readonly<{
   flow(): Deps;
   /** Counts what a bridge dropped or refused, by kind only. */
   note?(what: string): void;
+  setTimer?(f: () => void, ms: number): unknown;
+  clearTimer?(t: unknown): void;
 }>;
 
 export type Keeper = Readonly<{
@@ -46,6 +50,13 @@ export function startKeeper(d: KeeperDeps): Keeper {
   const failed = (pubkey: string, text: string) => problems.set(pubkey, { text, at: Date.now() });
   // Desktop's tools for an agent, made again only when Buzz hands a new handle (a handle stops working once its type is replaced).
   const tools = new Map<string, { handle: AgentHandle; mcp: McpHandler }>();
+  // Agents Buzz listed as being deleted, with the container the book says the plugin made for each: removed once they leave the list.
+  const retiring = new Map<string, string>();
+  const removing = new Set<string>();
+  const timers = new Set<unknown>();
+  const setTimer = d.setTimer ?? ((f, ms) => setTimeout(f, ms));
+  const clearTimer = d.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
+  let stopped = false;
   const toolsOf = (agent: Agent): McpHandler | undefined => {
     const handle = d.agents.handle?.(agent.key);
     if (!handle || !d.agents.harness) return undefined;
@@ -78,9 +89,45 @@ export function startKeeper(d: KeeperDeps): Keeper {
     }
   };
 
+  const retire = async (pubkey: string, slug: string) => {
+    removing.add(pubkey);
+    const controller = new AbortController();
+    const link = links.get(pubkey);
+    links.delete(pubkey);
+    tools.delete(pubkey);
+    making.get(pubkey)?.abort();
+    try {
+      await link?.stop();
+      const done = await removeBridged(d.flow().start, slug, pubkey, controller.signal);
+      if (done === "another-agent") d.note?.("not removed: the container answers for another agent");
+      retiring.delete(pubkey);
+      if (d.book.get(pubkey) === slug) d.book.delete(pubkey);
+      problems.delete(pubkey);
+    } catch {
+      d.note?.("a deleted agent's container could not be removed yet; trying again in a minute");
+      if (!stopped) {
+        const t = setTimer(() => {
+          timers.delete(t);
+          sync();
+        }, RETRY_MS);
+        timers.add(t);
+      }
+    } finally {
+      removing.delete(pubkey);
+    }
+  };
+
   const sync = () => {
+    if (stopped) return;
     const snapshot = d.agents.snapshot?.();
     if (!snapshot || snapshot.status !== "ready") return;
+    for (const agent of snapshot.agents) {
+      if (agent.type !== type || !agent.deleting) continue;
+      const slug = d.book.get(agent.pubkey);
+      if (slug !== undefined) retiring.set(agent.pubkey, slug);
+    }
+    const listed = new Set(snapshot.agents.map((a) => a.pubkey));
+    for (const [pubkey, slug] of retiring) if (!listed.has(pubkey) && !removing.has(pubkey)) void retire(pubkey, slug);
     const here = new Map(snapshot.running.filter((a) => a.type === type && !a.deleting && !a.unfinished).map((a) => [a.pubkey, a]));
     for (const [pubkey, agent] of here) if (!links.has(pubkey) && !making.has(pubkey) && Date.now() - (problems.get(pubkey)?.at ?? -Infinity) >= RETRY_MS) void make(agent);
     for (const [pubkey, link] of links) {
@@ -104,6 +151,9 @@ export function startKeeper(d: KeeperDeps): Keeper {
     problem: (agent) => problems.get(agent)?.text ?? links.get(agent)?.refusal(),
     up: (agent) => links.get(agent)?.up() === true,
     stop() {
+      stopped = true;
+      for (const t of timers) clearTimer(t);
+      timers.clear();
       unsubscribe?.();
       for (const controller of making.values()) controller.abort();
       for (const link of links.values()) void link.stop();

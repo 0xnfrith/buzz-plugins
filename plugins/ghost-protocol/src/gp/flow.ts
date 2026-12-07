@@ -288,6 +288,23 @@ export async function remove(start: StartDocker, slug: string, signal: AbortSign
   throw new CreateError(data.kind === "cannot-start" ? WORDS.docker : `Docker could not remove the agent's data${data.kind === "exit" && lastLine(data.stderr) ? `: ${lastLine(data.stderr)}` : "."}`);
 }
 
+/**
+ * Removes the container and data volume of an agent whose key Buzz Desktop held, once Buzz has deleted it (src/bridge/keeper.ts). The
+ * volume holds its memory and its Claude sign-in. Only a container that is this agent's goes: one whose GHOST Protocol names another
+ * agent's key is left alone (and the answer says so). One that does not answer (stopped, or already gone) is the one the plugin made
+ * for this agent under this name (the book), and goes. Then `remove`: the container first, the volume last, and a failed container
+ * removal keeps the volume.
+ */
+export async function removeBridged(start: StartDocker, slug: string, pubkey: string, signal: AbortSignal): Promise<"removed" | "another-agent"> {
+  const asked = await run(start, commands.status(slug), { timeoutMs: LIMITS.quick, signal });
+  if (asked.kind === "aborted") throw new CreateError("Stopped.");
+  if (asked.kind === "cannot-start") throw new CreateError(WORDS.docker);
+  const status = asked.kind === "exit" && asked.code === 0 ? parseStatus(asked.stdout)?.status : undefined;
+  if (status && status.agentPubkey !== pubkey) return "another-agent";
+  await remove(start, slug, signal);
+  return "removed";
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 export type BridgedInput = Readonly<{

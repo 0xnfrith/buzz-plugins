@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Agent, AgentHandle, Agents, Delivery, HarnessKit, RelayEvent } from "../../src/agents.d";
-import { answerFor, GP_TOOLS, IN_FLIGHT_MAX, judgeLine, MAX_LINE } from "../../src/bridge/protocol";
+import { answerFor, BRIDGE_EXCLUDED, GP_TOOLS, IN_FLIGHT_MAX, judgeLine, MAX_LINE } from "../../src/bridge/protocol";
 import { startLink } from "../../src/bridge/link";
 import { bridgeAgentType, handle, threadOf } from "../../src/bridge/type";
 import { bridgedSlug, startKeeper } from "../../src/bridge/keeper";
@@ -29,8 +29,19 @@ describe("the bridge's line judge", () => {
   });
 
   it("takes each of GHOST Protocol's own Buzz tools, and nothing else", () => {
-    expect(GP_TOOLS).toHaveLength(53);
+    expect(GP_TOOLS).toHaveLength(41);
     for (const name of GP_TOOLS) expect(judgeLine(mcp(call(name))).kind, name).toBe("ask");
+  });
+
+  it("refuses the buzz-mcp tools a bridged agent does not get: drafts of the owner's agents and teams, Solo workers, self_handoff", () => {
+    expect([...BRIDGE_EXCLUDED].sort()).toEqual(["agent_create", "agent_update", "self_handoff", "solo_worker_archive", "solo_worker_connections", "solo_worker_create", "solo_worker_list", "solo_worker_read", "solo_worker_readiness", "solo_worker_send", "solo_worker_stop", "team_update"]);
+    // Together they are the 53 tools of the pinned buzz-mcp, with none in both.
+    expect(new Set([...GP_TOOLS, ...BRIDGE_EXCLUDED]).size).toBe(53);
+    for (const name of ["agent_read", "agent_types", "team_read"]) expect(GP_TOOLS).toContain(name);
+    for (const name of BRIDGE_EXCLUDED) {
+      const judged = judgeLine(mcp(call(name)));
+      expect(judged, name).toMatchObject({ kind: "refuse", answer: { id: 1, result: { isError: true } } });
+    }
   });
 
   it("carries MCP's handshake, the tools and the notifications only; any other method is refused with -32601", () => {
@@ -51,7 +62,7 @@ describe("the bridge's line judge", () => {
   });
 
   it("answers with the request's own id, and cuts tools/list down to GHOST Protocol's tools", () => {
-    const offered = [...GP_TOOLS, "plugin_install", "apps_open", "github_review", "decisions_ask"].map((name) => ({ name }));
+    const offered = [...GP_TOOLS, ...BRIDGE_EXCLUDED, "plugin_install", "apps_open", "github_review", "decisions_ask"].map((name) => ({ name }));
     const out = answerFor({ jsonrpc: "2.0", id: 9, method: "tools/list" }, { jsonrpc: "2.0", id: 1, result: { tools: offered } });
     expect(out.id).toBe(9);
     expect((out.result as { tools: { name: string }[] }).tools.map((t) => t.name)).toEqual([...GP_TOOLS]);
@@ -270,6 +281,107 @@ describe("the keeper", () => {
   });
 });
 
+describe("the keeper, when Buzz deletes an agent", () => {
+  const TYPE = "megatech.ghost-protocol/desktop-key";
+  const statusOf = (pubkey: string) =>
+    JSON.stringify({ interface: 1, version: "0.0.0", state: "running", agent_pubkey: pubkey, relay_url: "wss://relay.test", relay: "connected", claude: "active", update: { available: false, version: null }, previous_version: null, error: null });
+  const rig = (over: { answers?: string; rmCodes?: number[] } = {}) => {
+    const agent: Agent = { key: "k1", pubkey: AGENT, name: "Maple", type: TYPE, owner: OWNER, relay: "wss://relay.test" };
+    const state = { agents: [agent] as Agent[], running: [agent] as Agent[] };
+    const listeners: (() => void)[] = [];
+    const calls: Call[] = [];
+    const rmCodes = [...(over.rmCodes ?? [])];
+    const start = vi.fn(async (c: Call, handlers: Handlers): Promise<Proc> => {
+      calls.push(c);
+      let exit!: (code: number) => void;
+      const exited = new Promise<number | null>((r) => (exit = r));
+      const say = (out: string, code: number) => setTimeout(() => (out && handlers.onStdout(out), exit(code)), 0);
+      if (c.process === "inspect-state") say("running\n", 0);
+      else if (c.args.includes("status")) say(over.answers === undefined ? "" : `${statusOf(over.answers)}\n`, over.answers === undefined ? 1 : 0);
+      else if (c.process === "rm") say("", rmCodes.shift() ?? 0);
+      else if (c.process === "volume-rm") say("", 0);
+      return { write: async () => {}, end: async () => {}, kill: async () => exit(137), exited };
+    });
+    const book = new Map<string, string>([[AGENT, `maple-${AGENT.slice(0, 8)}`]]);
+    const timers: (() => void)[] = [];
+    const notes: string[] = [];
+    const agents: Agents = {
+      register: vi.fn(),
+      registerTab: vi.fn(),
+      snapshot: () => ({ status: "ready", agents: state.agents, running: state.running }),
+      subscribe: (l) => (listeners.push(l), () => {}),
+      handle: () => undefined,
+      harness: { conversation: vi.fn(), tools: vi.fn(() => vi.fn()) },
+    };
+    const keeper = startKeeper({
+      agents,
+      pluginId: "megatech.ghost-protocol",
+      book: { get: (k) => book.get(k), set: (k, v) => void book.set(k, v), delete: (k) => void book.delete(k) },
+      flow: () => ({ start, checkDocker: async () => ({ state: "ready", version: "27.0" }), progress: createProgress(), token: () => "", clearToken: () => {}, sleep: async () => {}, now: () => 0 }),
+      note: (w) => notes.push(w),
+      setTimer: (f) => (timers.push(f), timers.length),
+      clearTimer: () => {},
+    });
+    const change = async (next: Partial<typeof state>) => {
+      Object.assign(state, next);
+      for (const l of listeners) l();
+      await new Promise((r) => setTimeout(r, 20));
+    };
+    const removals = () => calls.filter((c) => c.process === "rm" || c.process === "volume-rm").map((c) => c.process);
+    return { agent, calls, book, timers, notes, keeper, change, removals };
+  };
+
+  it("never removes anything for an agent that only leaves the list: a list that blinks, or an agent that stops running", async () => {
+    const r = rig();
+    await r.change({});
+    await r.change({ running: [] });
+    await r.change({ agents: [], running: [] });
+    await r.change({ agents: [r.agent], running: [r.agent] });
+    expect(r.removals()).toEqual([]);
+    expect(r.book.get(AGENT)).toBe(`maple-${AGENT.slice(0, 8)}`);
+    r.keeper.stop();
+  });
+
+  it("removes the container, then the data volume, once an agent Buzz listed as being deleted leaves the list (Delete, or Forget)", async () => {
+    const r = rig({ answers: AGENT });
+    await r.change({});
+    const deleting = { ...r.agent, deleting: true as const };
+    await r.change({ agents: [deleting], running: [] });
+    expect(r.removals()).toEqual([]);
+    await r.change({ agents: [], running: [] });
+    const slug = `maple-${AGENT.slice(0, 8)}`;
+    const asked = r.calls.findIndex((c) => c.args.includes("status"));
+    expect(asked).toBeGreaterThanOrEqual(0);
+    expect(r.calls.filter((c) => c.process === "rm" || c.process === "volume-rm")).toEqual([commands.remove(slug), commands.removeData(slug)]);
+    expect(r.calls.findIndex((c) => c.process === "rm")).toBeGreaterThan(asked);
+    expect(r.book.get(AGENT)).toBeUndefined();
+    r.keeper.stop();
+  });
+
+  it("leaves a container that answers for another agent's key", async () => {
+    const r = rig({ answers: hex("e") });
+    await r.change({ agents: [{ ...r.agent, deleting: true }], running: [] });
+    await r.change({ agents: [], running: [] });
+    expect(r.removals()).toEqual([]);
+    expect(r.notes).toContain("not removed: the container answers for another agent");
+    r.keeper.stop();
+  });
+
+  it("keeps the volume when the container could not be removed (Docker not running), and tries again a minute later", async () => {
+    const r = rig({ rmCodes: [1, 0] });
+    await r.change({ agents: [{ ...r.agent, deleting: true }], running: [] });
+    await r.change({ agents: [], running: [] });
+    expect(r.removals()).toEqual(["rm"]);
+    expect(r.timers).toHaveLength(1);
+    expect(r.book.get(AGENT)).toBe(`maple-${AGENT.slice(0, 8)}`);
+    r.timers[0]!();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(r.removals()).toEqual(["rm", "rm", "volume-rm"]);
+    expect(r.book.get(AGENT)).toBeUndefined();
+    r.keeper.stop();
+  });
+});
+
 describe("the panel's words for an agent whose key Buzz holds", () => {
   it("says Buzz is not running the agent, never that the relay cannot be reached", () => {
     expect(relayWords({ relay: "unreachable", error: { code: "desktop-not-connected", message: "x" } })).toBe(BRIDGE_WORDS.notRunning);
@@ -281,7 +393,7 @@ describe("the panel's words for an agent whose key Buzz holds", () => {
 });
 
 describe("the Desktop-key agent against the fake docker", () => {
-  it("makes a bridged volume with no key of its own, starts it once, and its bridge says hello", async () => {
+  it("makes a bridged volume with no key of its own, starts it once, its bridge says hello, and removes it only as its own agent's", async () => {
     const { rig, OWNER: owner, RELAY } = await import("./support");
     const { provisionBridged } = await import("../../src/gp/flow");
     const r = rig();
@@ -300,6 +412,13 @@ describe("the Desktop-key agent against the fake docker", () => {
       // Again: the container runs, so nothing is made twice.
       await provisionBridged(r.deps, { slug: "maple-44444444", name: "Maple", community: RELAY, owner, pubkey, signal: new AbortController().signal });
       expect(r.fake.calls().filter((c) => c.argv.includes("init"))).toHaveLength(1);
+      // Deleted in Buzz: its container answers with its key, and goes, then its volume.
+      const { removeBridged } = await import("../../src/gp/flow");
+      expect(await removeBridged(r.deps.start, "maple-44444444", hex("5"), new AbortController().signal)).toBe("another-agent");
+      expect(Object.keys(r.fake.state().containers)).toEqual(["gp-maple-44444444"]);
+      expect(await removeBridged(r.deps.start, "maple-44444444", pubkey, new AbortController().signal)).toBe("removed");
+      expect(r.fake.state().containers).toEqual({});
+      expect(r.fake.state().volumes).toEqual({});
     } finally {
       r.cleanup();
     }

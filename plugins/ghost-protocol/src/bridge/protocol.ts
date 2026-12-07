@@ -18,15 +18,33 @@ export const IN_FLIGHT_MAX = 8;
 export const MCP_METHODS: readonly string[] = Object.freeze(["initialize", "notifications/initialized", "ping", "tools/list", "tools/call", "notifications/cancelled"]);
 
 /**
- * GHOST Protocol's Buzz tools, the only ones an agent reaches through the bridge: the tools its agents have had all along, those of the
- * buzz-mcp its image builds (block/buzz-app v1.0.9: src/buzz-mcp/tools.ts `TOOLS` and src/buzz-mcp/solo-worker.ts
- * `SOLO_WORKER_TOOLS`). The image keeps the same list; this one decides.
+ * The tools of the buzz-mcp GHOST Protocol's image builds that a bridged agent does not get. Under these names Desktop's handler acts as
+ * Desktop: drafts of the owner's agents and teams, the owner's Solo workers, and work queued for the agent elsewhere. An agent that
+ * answers mentions and direct messages needs none of them.
+ */
+export const BRIDGE_EXCLUDED: readonly string[] = Object.freeze([
+  "agent_create",
+  "agent_update",
+  "self_handoff",
+  "solo_worker_archive",
+  "solo_worker_connections",
+  "solo_worker_create",
+  "solo_worker_list",
+  "solo_worker_read",
+  "solo_worker_readiness",
+  "solo_worker_send",
+  "solo_worker_stop",
+  "team_update",
+]);
+
+/**
+ * GHOST Protocol's Buzz tools, the only ones an agent reaches through the bridge: those of the buzz-mcp its image builds (block/buzz-app
+ * v1.0.9: src/buzz-mcp/tools.ts `TOOLS` and src/buzz-mcp/solo-worker.ts `SOLO_WORKER_TOOLS`), less BRIDGE_EXCLUDED. The image keeps the
+ * same lists (adapters/buzz/src/bridge-tools.mjs, held to its pinned buzz-mcp.tools by a test); this one decides.
  */
 export const GP_TOOLS: readonly string[] = Object.freeze([
-  "agent_create",
   "agent_read",
   "agent_types",
-  "agent_update",
   "buzz_help",
   "canvas_get",
   "canvas_history",
@@ -61,19 +79,9 @@ export const GP_TOOLS: readonly string[] = Object.freeze([
   "reply_in_subthread",
   "repo",
   "search",
-  "self_handoff",
   "send",
-  "solo_worker_archive",
-  "solo_worker_connections",
-  "solo_worker_create",
-  "solo_worker_list",
-  "solo_worker_read",
-  "solo_worker_readiness",
-  "solo_worker_send",
-  "solo_worker_stop",
   "tabs",
   "team_read",
-  "team_update",
   "users",
   "workspace_list",
 ]);

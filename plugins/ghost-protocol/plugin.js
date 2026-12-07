@@ -1652,6 +1652,25 @@ async function remove(start, slug, signal) {
 	throw new CreateError(data.kind === "cannot-start" ? WORDS.docker : `Docker could not remove the agent's data${data.kind === "exit" && lastLine$1(data.stderr) ? `: ${lastLine$1(data.stderr)}` : "."}`);
 }
 /**
+* Removes the container and data volume of an agent whose key Buzz Desktop held, once Buzz has deleted it (src/bridge/keeper.ts). The
+* volume holds its memory and its Claude sign-in. Only a container that is this agent's goes: one whose GHOST Protocol names another
+* agent's key is left alone (and the answer says so). One that does not answer (stopped, or already gone) is the one the plugin made
+* for this agent under this name (the book), and goes. Then `remove`: the container first, the volume last, and a failed container
+* removal keeps the volume.
+*/
+async function removeBridged(start, slug, pubkey, signal) {
+	const asked = await run(start, commands$1.status(slug), {
+		timeoutMs: LIMITS.quick,
+		signal
+	});
+	if (asked.kind === "aborted") throw new CreateError("Stopped.");
+	if (asked.kind === "cannot-start") throw new CreateError(WORDS.docker);
+	const status = asked.kind === "exit" && asked.code === 0 ? parseStatus(asked.stdout)?.status : void 0;
+	if (status && status.agentPubkey !== pubkey) return "another-agent";
+	await remove(start, slug, signal);
+	return "removed";
+}
+/**
 * Makes and starts the container of an agent whose key Buzz Desktop holds (src/bridge/keeper.ts): Docker, the image, the volume set up
 * with the agent's public key and no key of its own, and the agent. Safe to repeat: a container that runs is left alone. There is no
 * attestation step, since Desktop attaches the owner's to everything it signs for the agent, and the Claude sign-in is the agent tab's.
@@ -4140,16 +4159,28 @@ var MCP_METHODS = Object.freeze([
 	"tools/call",
 	"notifications/cancelled"
 ]);
+Object.freeze([
+	"agent_create",
+	"agent_update",
+	"self_handoff",
+	"solo_worker_archive",
+	"solo_worker_connections",
+	"solo_worker_create",
+	"solo_worker_list",
+	"solo_worker_read",
+	"solo_worker_readiness",
+	"solo_worker_send",
+	"solo_worker_stop",
+	"team_update"
+]);
 /**
-* GHOST Protocol's Buzz tools, the only ones an agent reaches through the bridge: the tools its agents have had all along, those of the
-* buzz-mcp its image builds (block/buzz-app v1.0.9: src/buzz-mcp/tools.ts `TOOLS` and src/buzz-mcp/solo-worker.ts
-* `SOLO_WORKER_TOOLS`). The image keeps the same list; this one decides.
+* GHOST Protocol's Buzz tools, the only ones an agent reaches through the bridge: those of the buzz-mcp its image builds (block/buzz-app
+* v1.0.9: src/buzz-mcp/tools.ts `TOOLS` and src/buzz-mcp/solo-worker.ts `SOLO_WORKER_TOOLS`), less BRIDGE_EXCLUDED. The image keeps the
+* same lists (adapters/buzz/src/bridge-tools.mjs, held to its pinned buzz-mcp.tools by a test); this one decides.
 */
 var GP_TOOLS = Object.freeze([
-	"agent_create",
 	"agent_read",
 	"agent_types",
-	"agent_update",
 	"buzz_help",
 	"canvas_get",
 	"canvas_history",
@@ -4184,19 +4215,9 @@ var GP_TOOLS = Object.freeze([
 	"reply_in_subthread",
 	"repo",
 	"search",
-	"self_handoff",
 	"send",
-	"solo_worker_archive",
-	"solo_worker_connections",
-	"solo_worker_create",
-	"solo_worker_list",
-	"solo_worker_read",
-	"solo_worker_readiness",
-	"solo_worker_send",
-	"solo_worker_stop",
 	"tabs",
 	"team_read",
-	"team_update",
 	"users",
 	"workspace_list"
 ]);
@@ -4542,6 +4563,12 @@ function startKeeper(d) {
 		at: Date.now()
 	});
 	const tools = /* @__PURE__ */ new Map();
+	const retiring = /* @__PURE__ */ new Map();
+	const removing = /* @__PURE__ */ new Set();
+	const timers = /* @__PURE__ */ new Set();
+	const setTimer = d.setTimer ?? ((f, ms) => setTimeout(f, ms));
+	const clearTimer = d.clearTimer ?? ((t) => clearTimeout(t));
+	let stopped = false;
 	const toolsOf = (agent) => {
 		const handle = d.agents.handle?.(agent.key);
 		if (!handle || !d.agents.harness) return void 0;
@@ -4586,9 +4613,43 @@ function startKeeper(d) {
 			making.delete(agent.pubkey);
 		}
 	};
+	const retire = async (pubkey, slug) => {
+		removing.add(pubkey);
+		const controller = new AbortController();
+		const link = links.get(pubkey);
+		links.delete(pubkey);
+		tools.delete(pubkey);
+		making.get(pubkey)?.abort();
+		try {
+			await link?.stop();
+			if (await removeBridged(d.flow().start, slug, pubkey, controller.signal) === "another-agent") d.note?.("not removed: the container answers for another agent");
+			retiring.delete(pubkey);
+			if (d.book.get(pubkey) === slug) d.book.delete(pubkey);
+			problems.delete(pubkey);
+		} catch {
+			d.note?.("a deleted agent's container could not be removed yet; trying again in a minute");
+			if (!stopped) {
+				const t = setTimer(() => {
+					timers.delete(t);
+					sync();
+				}, RETRY_MS);
+				timers.add(t);
+			}
+		} finally {
+			removing.delete(pubkey);
+		}
+	};
 	const sync = () => {
+		if (stopped) return;
 		const snapshot = d.agents.snapshot?.();
 		if (!snapshot || snapshot.status !== "ready") return;
+		for (const agent of snapshot.agents) {
+			if (agent.type !== type || !agent.deleting) continue;
+			const slug = d.book.get(agent.pubkey);
+			if (slug !== void 0) retiring.set(agent.pubkey, slug);
+		}
+		const listed = new Set(snapshot.agents.map((a) => a.pubkey));
+		for (const [pubkey, slug] of retiring) if (!listed.has(pubkey) && !removing.has(pubkey)) retire(pubkey, slug);
 		const here = new Map(snapshot.running.filter((a) => a.type === type && !a.deleting && !a.unfinished).map((a) => [a.pubkey, a]));
 		for (const [pubkey, agent] of here) if (!links.has(pubkey) && !making.has(pubkey) && Date.now() - (problems.get(pubkey)?.at ?? -Infinity) >= RETRY_MS) make(agent);
 		for (const [pubkey, link] of links) {
@@ -4611,6 +4672,9 @@ function startKeeper(d) {
 		problem: (agent) => problems.get(agent)?.text ?? links.get(agent)?.refusal(),
 		up: (agent) => links.get(agent)?.up() === true,
 		stop() {
+			stopped = true;
+			for (const t of timers) clearTimer(t);
+			timers.clear();
 			unsubscribe?.();
 			for (const controller of making.values()) controller.abort();
 			for (const link of links.values()) link.stop();
