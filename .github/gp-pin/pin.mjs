@@ -120,7 +120,9 @@ export function pinOfGetSh(text, tag) {
   return pin.ref;
 }
 
-const PROMOTED = /Promoted on [0-9]{4}-[0-9]{2}-[0-9]{2}, after one of our own agents had run it cleanly for [0-9]/;
+// The line tools/release/mark promote writes first in a promoted release's notes. Both wordings are read: the older one ("one of our own
+// agents"), which v0.22.0 and the releases before it carry, and the one the release check writes ("the release check ... on GitHub's runner").
+const PROMOTED = /Promoted on [0-9]{4}-[0-9]{2}-[0-9]{2}, after (one of our own agents had run it cleanly for|the release check had run it cleanly on GitHub's runner for) [0-9]/;
 
 // The release to pin, from the API's list of releases, or null when there is none.
 export function pickTarget(releases) {

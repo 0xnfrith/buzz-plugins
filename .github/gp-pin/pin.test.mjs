@@ -94,6 +94,23 @@ test("the target: the highest promoted release, or a pre-release above it; never
   assert.equal(pickTarget([promoted("0.9.0"), promoted("0.10.0")]).tag, "v0.10.0");
 });
 
+test("the promotion line: both wordings mark promote has written are read, and a line that only looks like one is not", () => {
+  const body = (line) => ({ tag_name: "v0.24.0", draft: false, prerelease: false, body: `${line}\n\nNotes.` });
+  const old = "GHOST Protocol v0.24.0. Promoted on 2026-12-08, after one of our own agents had run it cleanly for 2 hours.";
+  const check = "GHOST Protocol v0.24.0. Promoted on 2026-12-09, after the release check had run it cleanly on GitHub's runner for 10 minutes.";
+  const checkNoClaude = "GHOST Protocol v0.24.0. Promoted on 2026-12-09, after the release check had run it cleanly on GitHub's runner for 10 minutes; Claude and the channel were not checked.";
+  for (const line of [old, check, checkNoClaude]) assert.equal(pickTarget([body(line), promoted("0.22.0")]).tag, "v0.24.0", line);
+  for (const line of [
+    "GHOST Protocol v0.24.0. Promoted on 2026-12-09, after the release check had run it on GitHub's runner for 10 minutes.",
+    "GHOST Protocol v0.24.0. Promoted on 2026-12-09, after the release check had run it cleanly for 10 minutes.",
+    "GHOST Protocol v0.24.0. Promoted on 12/09/2026, after the release check had run it cleanly on GitHub's runner for 10 minutes.",
+    "GHOST Protocol v0.24.0. Promoted on 2026-12-09, after a person said the release check had run it cleanly on GitHub's runner for 10 minutes.",
+    "GHOST Protocol v0.24.0. Promoted on 2026-12-09, after a person said one of our own agents had run it cleanly for 2 hours.",
+  ]) assert.equal(pickTarget([body(line), promoted("0.22.0")]).tag, "v0.22.0", line);
+  // Only the first line counts: the promotion line further down a full release's notes does not make it promoted.
+  assert.equal(pickTarget([body(`Published by hand.\n${check}`), promoted("0.22.0")]).tag, "v0.22.0");
+});
+
 test("the decision", () => {
   const S = (pin, title) => ({ number: 7, pin, title });
   const ready = { ref: NEXT, prerelease: false };
