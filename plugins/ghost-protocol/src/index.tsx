@@ -9,6 +9,7 @@ import { createAgentTab } from "./ui/AgentTab";
 import { createContentForm } from "./ui/ContentForm";
 import { createContentTab } from "./ui/ContentTab";
 import { createParts } from "./ui/CreateForm";
+import { createFolderHost } from "./gp/folders";
 import { CREATE_CSS } from "./ui/create-styles";
 import { PAGE_ICON } from "./ui/icons";
 import { CSS } from "./ui/styles";
@@ -53,7 +54,9 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
   // The content machines' sessions with Megatech, purchases in progress and agents, in this computer's storage.
   const content = createContentStore();
   const ContentForm = createContentForm({ host: ctx.host, relay: ctx.relay, store: content });
-  ctx.agents.register(agentType({ host: ctx.host, relay: ctx.relay, progress, secrets, book, content, ...createParts(progress, secrets, ContentForm) }));
+  // This computer's folders, which an agent may be given (src/gp/folders.ts): only where Buzz resolves a folder.
+  const folders = typeof ctx.host.resolveDirectory === "function" ? createFolderHost(ctx.host) : undefined;
+  ctx.agents.register(agentType({ host: ctx.host, relay: ctx.relay, progress, secrets, book, content, ...createParts(progress, secrets, ContentForm, folders) }));
   // The "Megatech, key in Buzz" type (src/bridge/): an agent whose key Buzz Desktop holds, for a community that requires NIP-FI. Only a
   // Buzz that runs a plugin's own agent and lends it its Buzz tools has it (block/buzz-app 90598dc and later); an older one offers only
   // the Remote type. Its containers and bridges follow Buzz's list of the agents it runs here, with a progress of their own.
@@ -91,7 +94,7 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
       problem: (pubkey) => keeper?.problem(pubkey),
       running: (pubkey) => keeper?.running(pubkey) ?? true,
       remove: async (pubkey) => (keeper ? keeper.remove(pubkey) : "unknown"),
-    }),
+    }, folders),
     when: (agent) => ours(agent) && !machine(agent),
   });
   ctx.agents.registerTab({

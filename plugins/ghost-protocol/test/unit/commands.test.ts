@@ -101,9 +101,17 @@ describe("where the source asks docker anything", () => {
     readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? files(new URL(`${entry.name}/`, dir)) : [new URL(entry.name, dir)]));
   const sources = files(src).filter((file) => /\.tsx?$/.test(file.pathname) && !file.pathname.endsWith(".d.ts"));
 
-  it("starts a process in two places only: docker in src/docker.ts, and the content machine's curl and file chooser in src/content/media.ts", () => {
+  it("starts a process in three places only: docker in src/docker.ts, the content machine's curl and file chooser in src/content/media.ts, and the folder choosers in src/gp/folders.ts", () => {
     const callers = sources.filter((file) => /\.spawn\b|\bspawn\(/.test(readFileSync(file, "utf8").replace(/\/\/.*$/gm, "")));
-    expect(callers.map((file) => file.pathname.split("/").slice(-2).join("/")).sort()).toEqual(["content/media.ts", "src/docker.ts"]);
+    expect(callers.map((file) => file.pathname.split("/").slice(-2).join("/")).sort()).toEqual(["content/media.ts", "gp/folders.ts", "src/docker.ts"]);
+    // The folder choosers are spawned with no arguments of the caller's: the manifest's words are all of it.
+    const folders = readFileSync(new URL("../../src/gp/folders.ts", import.meta.url), "utf8");
+    expect(folders.match(/host\.spawn\(.*$/gm)).toEqual(["host.spawn(id, { onStdout: (data) => void (stdout.length < 64 * 1024 && (stdout += data)) });"]);
+  });
+
+  it("asks Buzz to resolve folders and never to read a file: `files` is for resolveDirectory alone", () => {
+    const code = (file: URL) => readFileSync(file, "utf8").replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(sources.filter((file) => /\breadFile\(|repositoryFolders\(/.test(code(file)))).toEqual([]);
   });
 
   it("runs a command in one place only, src/docker.ts, and only the version check", () => {

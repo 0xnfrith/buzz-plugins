@@ -13,6 +13,7 @@ import { agentNameOf, NAME_PROBLEM } from "./content/name";
 import type { ContentStore } from "./content/store";
 import { chosenFrom, contentFrom, isContent, productOf, startingConfig, type Config } from "./gp/config";
 import { activate, CreateError, provision, remove, type Deps } from "./gp/flow";
+import { chosenOf, createFolderHost } from "./gp/folders";
 import { checkDocker, startOn } from "./docker";
 import { sleep } from "./gp/host";
 import { slugFromName } from "./gp/names";
@@ -48,6 +49,7 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
     clearToken: secrets.clear,
     sleep,
     now: () => Date.now(),
+    ...(typeof host.resolveDirectory === "function" ? { folders: createFolderHost(host) } : {}),
   });
   /** The signed-in person, who becomes the agent's owner and only allowed sender. */
   const ownerOf = (): string => {
@@ -99,7 +101,7 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
         }
         const { selfUpdate, claudeWay } = chosen(config);
         const slug = slugFromName(name.trim());
-        await activate(flowDeps(), { name: name.trim(), pubkey, auth, selfUpdate, claudeWay, signal });
+        await activate(flowDeps(), { name: name.trim(), pubkey, auth, selfUpdate, claudeWay, folders: chosenOf(config), signal });
         // Written again: an agent whose first steps ran before this was installed, or before the storage was cleared, has no pair yet.
         if (slug !== undefined) book.set(pubkey, slug);
       },

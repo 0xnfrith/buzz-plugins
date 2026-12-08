@@ -11,6 +11,8 @@ import type { Progress, Secrets, Step } from "../gp/progress";
 import { React } from "../react";
 import type { ContentFormProps } from "./ContentForm";
 import { Refused } from "./Login";
+import type { FolderHost } from "../gp/folders";
+import { FoldersField } from "./FoldersField";
 
 type Props = AgentCreateProps<Config>;
 type ConfigurationProps = Props & { harnessControl: ReactNode; onReadyChange?: (ready: boolean) => void };
@@ -28,7 +30,7 @@ const WAYS: Readonly<Record<ClaudeWay, { label: string }>> = {
 export const waysFor = (leads: ClaudeWay): readonly ClaudeWay[] => (leads === "token" ? ["token", "login"] : ["login", "token"]);
 const ORDER = waysFor(CLAUDE_LEADS);
 
-export function createParts(progress: Progress, secrets: Secrets, ContentForm?: ComponentType<ContentFormProps>): Parts {
+export function createParts(progress: Progress, secrets: Secrets, ContentForm?: ComponentType<ContentFormProps>, folders?: FolderHost): Parts {
   function Configuration({ config, onChange, disabled, harnessControl, onReadyChange }: ConfigurationProps) {
     const token = React.useSyncExternalStore(secrets.subscribe, secrets.token);
     const view = React.useSyncExternalStore(progress.subscribe, progress.view);
@@ -62,7 +64,7 @@ export function createParts(progress: Progress, secrets: Secrets, ContentForm?: 
               name="gp-machine"
               value="personal"
               checked={!content}
-              onChange={() => onChange({ place: config.place, selfUpdate: config.selfUpdate, claudeWay: config.claudeWay })}
+              onChange={() => onChange({ place: config.place, selfUpdate: config.selfUpdate, claudeWay: config.claudeWay, ...(config.folders ? { folders: config.folders } : {}) })}
             />
             <span>Personal agent, this computer</span>
           </label>
@@ -122,6 +124,10 @@ export function createParts(progress: Progress, secrets: Secrets, ContentForm?: 
                 <p className="gp-hint">Once the agent is made, open it and sign in at an address from its GHOST Protocol tab.</p>
               )}
             </fieldset>
+
+            {folders ? (
+              <FoldersField fh={folders} value={config.folders ?? []} onChange={(next) => onChange({ ...config, folders: next })} disabled={disabled} />
+            ) : null}
 
             <fieldset className="gp-create-group" disabled={disabled} aria-labelledby="gp-self-update-question">
               <p id="gp-self-update-question" className="gp-question">

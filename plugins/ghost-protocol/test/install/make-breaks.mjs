@@ -49,8 +49,10 @@ const breaks = [
     expect: String.raw`\[offered\] .*does not offer megatech\.ghost-protocol.*unknown field`,
   },
   {
-    name: "extra-process",
-    manifest: manifestWith((manifest) => manifest.host.processes.push({ id: "extra", program: "docker", args: ["system", "prune"] })),
+    name: "extra-command",
+    // A command, not a process: the manifest's sixteen processes are Buzz's limit, so a seventeenth would be refused at [offered] ("Too
+    // many host declarations") and never reach the review this break is for.
+    manifest: manifestWith((manifest) => manifest.host.commands.push({ id: "extra", program: "docker", args: ["system", "prune"] })),
     // The review lists one grant more than the committed manifest declares.
     expect: String.raw`\[review\] the review lists [0-9]+ grants, manifest\.json declares [0-9]+`,
   },

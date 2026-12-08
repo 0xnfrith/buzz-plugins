@@ -20,6 +20,9 @@ export type Config = Readonly<{
   /** The answer to "Let GHOST Protocol update itself?"; null until the person answers, and Create waits for an answer. */
   selfUpdate: boolean | null;
   claudeWay: ClaudeWay;
+  /** The folders on this computer the agent may use (folders.ts): none unless chosen. Each is a path and, when the rule asked for one,
+   * the person's yes. Absent is none, as every agent made before this field was. */
+  folders?: readonly Readonly<{ path: string; yes?: true }>[];
 }>;
 
 /** A new agent's settings: the way Claude leads with is `leads`, which is `CLAUDE_LEADS` unless a test asks for the other. */

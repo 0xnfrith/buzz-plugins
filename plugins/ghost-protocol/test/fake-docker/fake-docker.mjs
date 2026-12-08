@@ -376,10 +376,31 @@ function implicitPull(state, image, output) {
 async function dockerRun(ctx) {
   const { flags, rest } = parseFlags(ctx.args, {
     bool: ["-d", "--detach", "--rm"],
-    value: ["--name", "--restart", "-v", "--volume"],
+    value: ["--name", "--restart", "-v", "--volume", "-e", "--env"],
     stop: true,
   });
   const detached = flag(flags, "-d", "--detach");
+  // The owner's folders, on the agent's start only: each `-v <folder>:/host<folder's mirror>`, and then one `-e GP_FOLDERS=<json>` naming
+  // exactly those pairs. Every other mount, and every other variable, is refused, as before.
+  const folderMounts = (flags["-v"] ?? []).filter((mount) => /:\/host(\/|$)/.test(mount));
+  const envs = ["-e", "--env"].flatMap((flagName) => flags[flagName] ?? []);
+  if (folderMounts.length || envs.length) {
+    if (envs.length !== 1 || !envs[0].startsWith("GP_FOLDERS=") || !folderMounts.length) throw new Refused("the flag -e is not part of the interface, but for one GP_FOLDERS= with the folders mounted");
+    let doc;
+    try {
+      doc = JSON.parse(envs[0].slice("GP_FOLDERS=".length));
+    } catch {
+      throw new Refused("GP_FOLDERS is not JSON");
+    }
+    const pairs = folderMounts.map((mount) => {
+      const at = mount.lastIndexOf(":/host");
+      return { host: mount.slice(0, at), path: mount.slice(at + 1) };
+    });
+    if (typeof doc?.home !== "string" || JSON.stringify(doc.folders) !== JSON.stringify(pairs)) throw new Refused("GP_FOLDERS names other folders than the ones mounted");
+    if (!detached || (rest.length > 1) || (flags["--volume"] ?? []).length) throw new Refused("folders are mounted on the agent's start only, with -v");
+    flags["-v"] = (flags["-v"] ?? []).filter((mount) => !folderMounts.includes(mount));
+    ctx.folders = pairs;
+  }
   // The update helper is told by its name, which no agent can have, or by its mount: the Docker socket. An agent's start that forgets its
   // data volume is not taken for it, so its refusal says what is wrong.
   const mountsGiven = ["-v", "--volume"].flatMap((flagName) => flags[flagName] ?? []);
@@ -414,6 +435,7 @@ async function dockerRun(ctx) {
       previousImage: null,
       update: null,
       transition: null,
+      ...(ctx.folders ? { folders: ctx.folders } : {}),
     };
     return created;
   });

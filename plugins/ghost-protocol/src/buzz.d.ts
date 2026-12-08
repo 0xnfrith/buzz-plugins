@@ -54,6 +54,12 @@ export type Host = {
    * by itself. A method: call it on `host`.
    */
   prepareRemoteAgentAuthorization?: (agentPubkey: string, signal?: AbortSignal) => Promise<OwnerAuthorization>;
+  /**
+   * A directory's absolute path with links resolved (Buzz's own canonical path: on Windows `C:\...`, the system's final path), for a plugin
+   * whose manifest declares `host.files`. With `create: false` a missing path or one that is not a directory rejects. `~` is the user's
+   * home. Desktop only, from v1.0.11. A method: call it on `host`.
+   */
+  resolveDirectory?: (path: string, options?: Readonly<{ create?: boolean }>) => Promise<string>;
 };
 
 export type PageProps = Readonly<Record<string, unknown>>;
