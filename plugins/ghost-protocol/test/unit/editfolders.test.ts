@@ -3,7 +3,7 @@
 // the old folders; and nothing here ever removes a volume or touches the update helper.
 import { describe, expect, it } from "vitest";
 import type { Call } from "../../src/docker";
-import { editFolders, parseFolders } from "../../src/gp/editfolders";
+import { editFolders, offerEditFolders, parseFolders } from "../../src/gp/editfolders";
 import { WARNINGS, type FolderHost } from "../../src/gp/folders";
 import { lineOf } from "../../src/gp/processes";
 import type { StartDocker } from "../../src/gp/run";
@@ -153,5 +153,23 @@ describe("Edit folders", () => {
     expect(parseFolders('[{"host":"/a","path":"/host/a"}]')).toBeUndefined();
     expect(parseFolders("GP_INTERFACE=1\nGP_FOLDERS={}\n")).toBeUndefined();
     expect(parseFolders('GP_FOLDERS=[{"host":1},{"host":"/a","path":"/host/a"}]')).toEqual([{ host: "/a", path: "/host/a" }]);
+  });
+});
+
+describe("Edit folders is offered only to an agent whose container Create made", () => {
+  it("is offered where Buzz resolves folders, and never to a key-in-Buzz agent, whose container Buzz's keeper starts", () => {
+    expect(offerEditFolders({ bridged: false, folders: true })).toBe(true);
+    expect(offerEditFolders({ bridged: true, folders: true })).toBe(false);
+    expect(offerEditFolders({ bridged: false, folders: false })).toBe(false);
+    expect(offerEditFolders({ bridged: true, folders: false })).toBe(false);
+  });
+
+  it("is what the agent's tab asks before it draws the panel, with the tab's own answer to whether the agent is a key-in-Buzz one", async () => {
+    const { readFileSync } = await import("node:fs");
+    const tab = readFileSync(new URL("../../src/ui/AgentTab.tsx", import.meta.url), "utf8");
+    const drawn = tab.split("<FoldersPanel ").length - 1;
+    expect(drawn).toBe(1);
+    expect(tab).toContain("{FoldersPanel && offerEditFolders({ bridged: isBridged, folders: true }) ? <FoldersPanel ");
+    expect(tab).toContain("const isBridged = bridged?.is(agent) === true;");
   });
 });

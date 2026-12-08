@@ -18,6 +18,15 @@ export type EditResult =
   | Readonly<{ kind: "refused"; why: string }>
   | Readonly<{ kind: "failed"; why: string }>;
 
+/**
+ * Whether the agent's tab offers Edit folders: only where Buzz resolves folders, and never for a key-in-Buzz agent (src/bridge/). Edit
+ * folders starts the container again with Create's words, and Buzz's keeper starts a key-in-Buzz agent's container with its own, so an edit
+ * there would leave the agent with a container its bridge does not expect.
+ */
+export function offerEditFolders(input: Readonly<{ bridged: boolean; folders: boolean }>): boolean {
+  return input.folders && !input.bridged;
+}
+
 /** The pairs `gp folders --json` prints, as its `GP_FOLDERS=` line: the folders the agent has now. Undefined for anything else. */
 export function parseFolders(stdout: string): { host: string; path: string }[] | undefined {
   const line = parseGp(stdout).values.get("FOLDERS");

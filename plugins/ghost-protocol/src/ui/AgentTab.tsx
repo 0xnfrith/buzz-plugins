@@ -13,6 +13,7 @@ import { createClaudePanel } from "./ClaudePanel";
 import { createStatusScreen } from "./StatusScreen";
 import type { FolderHost } from "../gp/folders";
 import { createFoldersPanel } from "./FoldersPanel";
+import { offerEditFolders } from "../gp/editfolders";
 import { BRIDGE_WORDS } from "../words";
 import { IDLE, nextStep, offerRemove, runRemove, type RemoveOutcome, type RemoveStep } from "../bridge/remove";
 
@@ -72,7 +73,7 @@ function RemovePanel({ slug, remove }: { slug: string; remove: () => Promise<Rem
   );
 }
 
-/** The agent's tab. `folders`: this computer's folders, for Edit folders (src/gp/folders.ts); a key-in-Buzz agent gets no Edit folders, as Buzz starts its container. */
+/** The agent's tab. `folders`: this computer's folders, for Edit folders (src/gp/folders.ts), which a key-in-Buzz agent is not offered (offerEditFolders). */
 export function createAgentTab(host: Host, book: Book, bridged?: BridgedView, folders?: FolderHost) {
   const ClaudePanel = createClaudePanel(host);
   const FoldersPanel = folders ? createFoldersPanel(host, folders) : undefined;
@@ -135,7 +136,7 @@ export function createAgentTab(host: Host, book: Book, bridged?: BridgedView, fo
         {limits}
         <StatusScreen key={slug} slug={slug} again={signedIn} />
         <ClaudePanel key={`claude-${slug}`} slug={slug} onSignedIn={() => setSignedIn((n) => n + 1)} />
-        {FoldersPanel && !isBridged ? <FoldersPanel key={`folders-${slug}`} slug={slug} pubkey={agent.pubkey} onSaved={() => setSignedIn((n) => n + 1)} /> : null}
+        {FoldersPanel && offerEditFolders({ bridged: isBridged, folders: true }) ? <FoldersPanel key={`folders-${slug}`} slug={slug} pubkey={agent.pubkey} onSaved={() => setSignedIn((n) => n + 1)} /> : null}
         {bridged !== undefined && offerRemove({ bridged: isBridged, guard, running: bridged.running(agent.pubkey) }) && (
           <RemovePanel key={`remove-${slug}`} slug={slug} remove={() => bridged.remove(agent.pubkey)} />
         )}

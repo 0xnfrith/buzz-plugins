@@ -3586,6 +3586,14 @@ function createStatusScreen(host) {
 	};
 }
 // src/gp/editfolders.ts
+/**
+* Whether the agent's tab offers Edit folders: only where Buzz resolves folders, and never for a key-in-Buzz agent (src/bridge/). Edit
+* folders starts the container again with Create's words, and Buzz's keeper starts a key-in-Buzz agent's container with its own, so an edit
+* there would leave the agent with a container its bridge does not expect.
+*/
+function offerEditFolders(input) {
+	return input.folders && !input.bridged;
+}
 /** The pairs `gp folders --json` prints, as its `GP_FOLDERS=` line: the folders the agent has now. Undefined for anything else. */
 function parseFolders(stdout) {
 	const line = parseGp(stdout).values.get("FOLDERS");
@@ -3828,7 +3836,7 @@ function RemovePanel({ slug, remove }) {
 		onClick: () => go("ask")
 	}, W.button)));
 }
-/** The agent's tab. `folders`: this computer's folders, for Edit folders (src/gp/folders.ts); a key-in-Buzz agent gets no Edit folders, as Buzz starts its container. */
+/** The agent's tab. `folders`: this computer's folders, for Edit folders (src/gp/folders.ts), which a key-in-Buzz agent is not offered (offerEditFolders). */
 function createAgentTab(host, book, bridged, folders) {
 	const ClaudePanel = createClaudePanel(host);
 	const FoldersPanel = folders ? createFoldersPanel(host, folders) : void 0;
@@ -3880,7 +3888,10 @@ function createAgentTab(host, book, bridged, folders) {
 			key: `claude-${slug}`,
 			slug,
 			onSignedIn: () => setSignedIn((n) => n + 1)
-		}), FoldersPanel && !isBridged ? /* @__PURE__ */ React.createElement(FoldersPanel, {
+		}), FoldersPanel && offerEditFolders({
+			bridged: isBridged,
+			folders: true
+		}) ? /* @__PURE__ */ React.createElement(FoldersPanel, {
 			key: `folders-${slug}`,
 			slug,
 			pubkey: agent.pubkey,
