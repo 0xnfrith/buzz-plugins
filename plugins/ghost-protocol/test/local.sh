@@ -20,8 +20,9 @@
 # BUZZ_APP_REF with no change to a tracked file and no untracked file (its packages and build output, which git ignores, are kept), and
 # installs its packages again only when the commit changed. Git runs with no global or system configuration, as for a public repository.
 #
-# The install check reads the plugin from GitHub, as a person adds it, only when the branch this checkout is on is pushed and this folder is
-# the pushed commit; then it runs exactly as CI does, broken copies included. Before the branch is pushed it installs the plugin from this
+# The install check reads the plugin from GitHub, as a person adds it, only when this checkout's origin is the repository it reads
+# (INSTALL_REPOSITORY, default the upstream one), the branch this checkout is on is pushed there and this folder is the pushed commit; then it
+# runs exactly as CI does, broken copies included. Otherwise (a branch not pushed yet, or a fork) it installs the plugin from this
 # folder (INSTALL_SOURCE=folder) and runs the broken copies that need no GitHub, and its last line says what did not run. INSTALL_SOURCE, set
 # by the caller, is kept as given.
 #
@@ -57,24 +58,31 @@ need_rust() {
 }
 case $what in install|all) need_rust ;; esac
 
+# plugin.js as it was before the build (run_unit): put back on every exit, the build's failure and an interrupt included, so a run never
+# leaves this folder changed.
+PLUGIN_JS_KEPT=""
+restore_plugin_js() {
+  [ -n "$PLUGIN_JS_KEPT" ] || return 0
+  cmp -s "$PLUGIN_JS_KEPT" "$plugin/plugin.js" || cp "$PLUGIN_JS_KEPT" "$plugin/plugin.js"
+  rm -f "$PLUGIN_JS_KEPT"
+  PLUGIN_JS_KEPT=""
+}
+trap restore_plugin_js EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 run_unit() {
   step "unit: install, type check, unit tests, fake docker tests, plugin.js is the build of src/"
   (cd "$plugin" && corepack "$PLUGIN_PNPM" install --frozen-lockfile)
   (cd "$plugin" && corepack "$PLUGIN_PNPM" exec tsc)
   (cd "$plugin" && corepack "$PLUGIN_PNPM" exec vitest run)
   "$here/fake-docker-tests.sh"
-  # As CI: the committed plugin.js is what the build writes. The build runs on a copy of it, so a failure leaves this folder as it was.
-  local before
-  before=$(mktemp)
-  cp "$plugin/plugin.js" "$before"
+  # As CI: the committed plugin.js is what the build writes. The build writes plugin.js itself; the copy kept here is put back on exit
+  # (restore_plugin_js), whether the build wrote the same, wrote something else or failed.
+  PLUGIN_JS_KEPT=$(mktemp)
+  cp "$plugin/plugin.js" "$PLUGIN_JS_KEPT"
   (cd "$plugin" && corepack "$PLUGIN_PNPM" run build)
-  if ! cmp -s "$before" "$plugin/plugin.js"; then
-    cp "$before" "$plugin/plugin.js"
-    rm -f "$before"
-    say "plugin.js is not the build of src/: run 'corepack $PLUGIN_PNPM run build' in plugins/ghost-protocol and commit it"
-    return 1
-  fi
-  rm -f "$before"
+  cmp -s "$PLUGIN_JS_KEPT" "$plugin/plugin.js" || { say "plugin.js is not the build of src/: run 'corepack $PLUGIN_PNPM run build' in plugins/ghost-protocol and commit it"; return 1; }
 }
 
 # --- the app: dev-env's stack, and a checkout of block/buzz-app of this script's own ------------------------------------------------------
@@ -129,9 +137,19 @@ run_browser() {
 }
 
 NOT_RUN=""
+# A repository's URL as one form, so that the https, ssh and scp forms of the same GitHub repository, with or without .git, compare equal.
+repo_id() {
+  local u=${1%/}
+  u=${u%.git}
+  case $u in
+    git@github.com:*) u=https://github.com/${u#git@github.com:} ;;
+    ssh://git@github.com/*) u=https://github.com/${u#ssh://git@github.com/} ;;
+  esac
+  printf '%s' "$u"
+}
 run_install() {
   step "install: the install check (test/install/run.sh) and broken copies (test/install/breaks.sh)"
-  local channel branch upstream
+  local channel branch upstream origin reads why=""
   channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$APP/rust-toolchain.toml")
   [ -n "$channel" ] || cannot "the app's rust-toolchain.toml names no channel"
   # The toolchain: the machine's own when it has the channel. When it lacks it and its rustup folder is not this user's to write (a
@@ -149,15 +167,24 @@ run_install() {
   INSTALL_BRIDGE=$("$here/install/build-bridge.sh" "$APP")
   export INSTALL_BRIDGE
   if [ -z "${INSTALL_SOURCE:-}" ]; then
+    # From GitHub only when the repository the install check reads (install/run.sh's INSTALL_REPOSITORY) is this checkout's origin, and this
+    # branch is pushed there at this commit. On a fork, origin is the fork, and the check would read a branch the other repository lacks.
     branch=$(git -C "$repo" symbolic-ref --short -q HEAD || true)
     upstream=$(git -C "$repo" rev-parse -q --verify "refs/remotes/origin/$branch" 2>/dev/null || true)
-    if [ -n "$branch" ] && [ "$upstream" = "$(git -C "$repo" rev-parse HEAD)" ] && [ -z "$(git -C "$repo" status --porcelain --untracked-files=no -- plugins/ghost-protocol)" ]; then
+    origin=$(git -C "$repo" remote get-url origin 2>/dev/null || true)
+    reads=${INSTALL_REPOSITORY:-https://github.com/0xnfrith/buzz-plugins}
+    if [ "$(repo_id "$origin")" != "$(repo_id "$reads")" ]; then
+      why="this checkout's origin (${origin:-none}) is not the repository the install check reads ($reads): set INSTALL_REPOSITORY to origin's https URL to read it"
+    elif [ -z "$branch" ] || [ "$upstream" != "$(git -C "$repo" rev-parse HEAD)" ] || [ -n "$(git -C "$repo" status --porcelain --untracked-files=no -- plugins/ghost-protocol)" ]; then
+      why="this branch is not pushed at this commit (push it and run 'local.sh install' again)"
+    fi
+    if [ -z "$why" ]; then
       export INSTALL_SOURCE=git INSTALL_REFERENCE=${INSTALL_REFERENCE:-$branch}
       say "the branch $branch is pushed at this commit: the plugin is installed from GitHub, as CI does"
     else
       export INSTALL_SOURCE=folder INSTALL_FOLDER=$plugin INSTALL_BREAKS_FROM_DISK_ONLY=1
-      NOT_RUN="the install from GitHub and the two broken copies that read GitHub did not run: this branch is not pushed at this commit (push it and run 'local.sh install' again)"
-      say "this branch is not pushed at this commit: the plugin is installed from this folder"
+      NOT_RUN="the install from GitHub and the two broken copies that read GitHub did not run: $why"
+      say "the plugin is installed from this folder: $why"
     fi
   fi
   "$here/install/run.sh" "$APP"
