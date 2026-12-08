@@ -31,6 +31,10 @@ const pluginFiles = () => {
   return result.stdout.split("\0").filter((file) => file && !file.startsWith("test/") && !file.startsWith("src/"));
 };
 
+// The fs calls the trace below wraps. It sees nothing else, so make-breaks.mjs is held to these (and to calls that only write) by a test.
+const TRACED = ["readFileSync", "copyFileSync", "existsSync", "statSync", "lstatSync", "openSync", "readdirSync", "cpSync", "createReadStream"];
+const WRITE_ONLY = ["mkdirSync", "writeFileSync"];
+
 /** The plugin's files that make-breaks.mjs opens when it makes the copies, by watching its every read of the disk. */
 function readByMakeBreaks() {
   const out = mkdtempSync(join(tmpdir(), "breaks-inputs-"));
@@ -41,7 +45,7 @@ function readByMakeBreaks() {
     hook,
     `import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
 const append = fs.appendFileSync;
-for (const name of ["readFileSync", "copyFileSync", "existsSync", "statSync", "lstatSync", "openSync", "readdirSync", "cpSync", "createReadStream"]) {
+for (const name of ${JSON.stringify(TRACED)}) {
   const original = fs[name];
   fs[name] = function (p, ...rest) { append(${JSON.stringify(trace)}, String(p) + "\\n"); return original.call(this, p, ...rest); };
 }
@@ -68,6 +72,20 @@ function namedByTheHarness() {
   const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new Set(pluginFiles().filter((file) => new RegExp(`(^|[^\\w.-])${escape(file)}($|[^\\w-])`).test(text)));
 }
+
+test("make-breaks.mjs reads the disk only through calls the trace sees: node:fs's traced calls and its writes, node:path, and nothing else", () => {
+  const text = readFileSync(join(here, "make-breaks.mjs"), "utf8");
+  const imports = [...text.matchAll(/^import\s+(?:\{([^}]*)\}|(\S+))\s+from\s+"([^"]+)";$/gm)];
+  const lines = text.split("\n").filter((line) => /^\s*import\b/.test(line));
+  assert.equal(imports.length, lines.length, `an import the test cannot read: ${lines.join(" | ")}`);
+  const why = "the trace in this file wraps only these sync calls: a read through fs/promises, a callback, a child process or another module would not be seen, and INPUTS could miss a file";
+  for (const [, names, whole, from] of imports) {
+    assert.ok(["node:fs", "node:path"].includes(from), `make-breaks.mjs imports ${from}: ${why}`);
+    assert.equal(whole, undefined, `make-breaks.mjs imports all of ${from}: name each call, so this test can hold them (${why})`);
+    if (from === "node:fs") for (const name of names.split(",").map((n) => n.trim()).filter(Boolean)) assert.ok([...TRACED, ...WRITE_ONLY].includes(name), `make-breaks.mjs uses fs.${name}: ${why}`);
+  }
+  assert.doesNotMatch(text, /\bimport\s*\(|\brequire\s*\(|process\.binding/, `make-breaks.mjs loads a module at run time: ${why}`);
+});
 
 test("INPUTS is exactly what the broken copies read: the harness, the plugin's files they read but plugin.js, and the workflow", () => {
   const read = new Set([...readByMakeBreaks(), ...namedByTheHarness()]);
@@ -98,6 +116,9 @@ test("the workflow in INPUTS is the one that defines BUZZ_APP_REF and runs break
     return install.slice(at, next === -1 ? undefined : next);
   };
   assert.match(step("Do the broken copies need to run"), /id: breaks\b[\s\S]*plugins\/ghost-protocol\/test\/install\/breaks-inputs\.sh/);
+  // A shallow checkout has no base to diff against, so the script would run every copy, and nothing would fail.
+  const checkout = install.slice(0, install.indexOf("- name: Do the broken copies need to run"));
+  assert.match(checkout, /actions\/checkout@[\s\S]*\n          fetch-depth: 0\b/, "the install job's checkout has the whole history (fetch-depth: 0), so the base of the change is there");
   assert.match(step("Install check on broken copies of the plugin"), /if: \$\{\{ !cancelled\(\) && steps\.breaks\.outputs\.run == 'true' \}\}/);
   const control = step("Install check, from GitHub");
   assert.doesNotMatch(control, /^\s+if:/m, "the real install has no condition: it runs on every change to the plugin");
@@ -168,6 +189,38 @@ test("a pull request that changes, adds or deletes any input runs them, and says
     assert.equal(pullRequest({}, [file]).run, true, `${input} deleted`);
   }
   assert.equal(pullRequest({ [`${HARNESS}new-helper.mjs`]: "new\n" }).run, true, "a new file of the harness");
+});
+
+test("a pull request that is behind main reads only its own changes: main's later change to an input does not run them", () => {
+  const repo = repository();
+  try {
+    const fork = repo.commit(start);
+    repo.git("checkout", "-q", "-b", "change");
+    const head = repo.commit({ [`${PLUGIN}src/index.ts`]: "changed\n", [`${PLUGIN}plugin.js`]: "rebuilt\n" });
+    repo.git("checkout", "-q", "main");
+    const main = repo.commit({ [`${PLUGIN}manifest.json`]: "main moved on\n", [`${HARNESS}run.sh`]: "main moved on\n" });
+    assert.notEqual(repo.git("merge-base", main, head), main, "the pull request is behind main");
+    assert.equal(repo.git("merge-base", main, head), fork);
+    assert.equal(choose(repo.dir, "pull_request", main, head).run, false);
+  } finally {
+    repo.done();
+  }
+});
+
+test("an input moved to a place that is not an input runs them: the old name counts as changed", () => {
+  for (const [from, to] of [[`${HARNESS}run.sh`, `${PLUGIN}test/run-install.sh`], [`${PLUGIN}manifest.json`, `${PLUGIN}src/manifest.json`]]) {
+    const repo = repository();
+    try {
+      const before = repo.commit(start);
+      repo.git("mv", from, to);
+      const after = repo.commit();
+      const moved = choose(repo.dir, "pull_request", before, after);
+      assert.equal(moved.run, true, `${from} moved to ${to}`);
+      assert.match(moved.log, new RegExp(`run, ${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} changed`));
+    } finally {
+      repo.done();
+    }
+  }
 });
 
 test("a push to main, a run by hand and a merge group with an input run them; a merge group without one does not", () => {
