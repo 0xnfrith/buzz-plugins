@@ -20,7 +20,9 @@
 // THE STANDING PULL REQUEST is the one open pull request from the branch `gp-pin/standing` into main. The look reads its title and the pin its
 // head's manifest.json names. It answers `needed` when the target is not main's pin and the standing pull request does not hold it exactly
 // (the same reference, and the title this workflow writes for it: held exactly when the target is a pre-release); otherwise `none`, with the
-// reason. A standing pull request held by a person (a `HOLD:` title this workflow did not write) is left exactly as it is. A target lower than main's pin is
+// reason. A standing pull request that main has moved past (`standing_behind`) is brought up to main: the move is made again on main and
+// committed as a merge of main into the branch, never a force push, so a conflict cannot stop its checks without a word.
+// A standing pull request held by a person (a `HOLD:` title this workflow did not write) is left exactly as it is. A target lower than main's pin is
 // never pinned (`none`, reason `lower`): a withdrawn release is replaced by the next one, not by an older one.
 //
 // THE RULES name every place the pin is written, as the hand moves did: the manifest's `pull` entry, the code's comment and the tests that hold
@@ -145,7 +147,8 @@ export const holdTitle = (version) => `HOLD: GHOST Protocol: pin the v${version}
 export const readyTitle = (version) => `GHOST Protocol: pin the v${version} image`;
 const isHeld = (title) => /^\s*hold:/i.test(title ?? "");
 
-// The decision, from what was read: main's pin, the target ({ref, prerelease}) or null, and the standing pull request ({title, pin}) or null.
+// The decision, from what was read: main's pin, the target ({ref, prerelease}) or null, and the standing pull request ({title, pin, behind}) or null;
+// `behind` is true when main has a commit the pull request's head does not.
 export function decide({ mainPin, target, standing }) {
   if (!target) return { result: "none", reason: "no_release" };
   const main = parseRef(mainPin);
@@ -159,8 +162,10 @@ export function decide({ mainPin, target, standing }) {
   if (compareVersions(want.version, main.version) === 0) return { result: "none", reason: "same_version_other_digest" };
   if (!standing) return { result: "needed", reason: "no_standing" };
   const title = target.prerelease ? holdTitle(want.version) : readyTitle(want.version);
-  if (standing.pin === want.ref && standing.title === title) return { result: "none", reason: "standing_holds_it" };
-  return { result: "needed", reason: "standing_differs" };
+  if (standing.pin !== want.ref || standing.title !== title) return { result: "needed", reason: "standing_differs" };
+  // Main moved on since the branch was made: a conflict would stop its checks without a word, and a held pull request's checks would be of an old main.
+  if (standing.behind) return { result: "needed", reason: "standing_behind" };
+  return { result: "none", reason: "standing_holds_it" };
 }
 
 export function prText({ to, prerelease, kind }) {
@@ -233,7 +238,9 @@ async function look(env) {
   if (pulls.length === 1) {
     const pr = pulls[0];
     const file = await getJson(`https://api.github.com/repos/${repo}/contents/${MANIFEST}?ref=${pr.head.sha}`, token);
-    standing = { number: pr.number, title: pr.title, pin: pinOfManifest(Buffer.from(file.content, "base64").toString("utf8")) };
+    const cmp = await getJson(`https://api.github.com/repos/${repo}/compare/${pr.head.sha}...main`, token);
+    if (!Number.isInteger(cmp.ahead_by)) throw new Error("the comparison of the standing pull request with main is unreadable");
+    standing = { number: pr.number, title: pr.title, pin: pinOfManifest(Buffer.from(file.content, "base64").toString("utf8")), behind: cmp.ahead_by > 0 };
   }
   return { ...decide({ mainPin, target, standing }), main: mainPin, to: target?.ref ?? "", prerelease: String(Boolean(target?.prerelease)), standing: standing ? String(standing.number) : "" };
 }

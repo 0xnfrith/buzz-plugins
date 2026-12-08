@@ -64,6 +64,10 @@ jobs:
         # written by its words, so a change that rewords one of them is red in its own pull request, not in the next pin's.
         working-directory: .
         run: node --test .github/gp-pin/pin.test.mjs
+      - name: The pin workflow's chat program takes the options its post uses
+        # .github/gp-pin/post.sh gets the pinned buzz program (by sha256) and checks its `messages send --help`, and sends nothing.
+        working-directory: .
+        run: .github/gp-pin/post.sh --check
       - name: Fake docker tests
         # The fake `docker` the plugin's later tests put first on the PATH has node:test files and needs no install. The script runs them
         # once the folder exists. From then on it fails when the folder has no *.test.mjs file (`node --test` with a glob that matches

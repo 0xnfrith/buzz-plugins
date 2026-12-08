@@ -8,14 +8,20 @@ name: gp-pin
 # A pre-release is pinned too, by its digest (Docker pulls it before the plain tag exists), in a pull request held with `HOLD:` in its title:
 # its CI runs against the release before it is promoted, and once it is promoted the next look takes the hold off.
 #
-# Three jobs, each behind the switch: the repository variable GP_PIN_APP_ID (the pin App's client ID) set. Until then this file does nothing.
+# Four jobs, each behind the switch: the repository variable GP_PIN_APP_ID (the pin App's client ID) set. Until then this file does nothing.
 #   look    hourly, or by hand: reads the public releases, the registry, main's pin and the standing pull request, with this run's own read-only
 #           token and no secret, and says `needed` only when there is something to do. An hour with no release ends here, in a few seconds.
 #   pin     only after a look said `needed`: in the environment gp-pin (deployment branches: main), mints the pin App's token (Contents write and
 #           Pull requests write, this repository only) from the secret GP_PIN_APP_KEY, and runs .github/gp-pin/pr.sh, which opens, updates or
 #           closes the one standing pull request from gp-pin/standing. A pull request opened with this run's own token would start no checks.
 #           It posts what it did to the release thread, and posts when it fails.
-#   report  when a `Tests` run on the standing branch fails: posts that to the release thread at once, with the run's link.
+#   look-failed  when the look itself failed (a release it cannot read or check, the registry, the API, more than one standing pull request):
+#           posts that, with the run's link, so a release that cannot be pinned is never red unseen. The look stays without a secret.
+#   report  when a `Tests` run on the standing branch ends red (failure, timed_out or startup_failure): posts that to the release thread at
+#           once, with the run's link.
+#
+# Why an Actions schedule and not a service elsewhere: the hourly look is about 24 runs a day of a few seconds each, on a public repository's
+# free minutes, with the run's own read-only token; a clock outside would need a credential on this repository and a service of its own.
 # The posts are made as the workflow's own chat identity (.github/gp-pin/post.sh): the secret GP_PIN_BUZZ_KEY and the variables GP_PIN_RELAY_URL,
 # GP_PIN_ROOM, GP_PIN_THREAD and GP_PIN_MENTIONS, all in the environment gp-pin.
 #
@@ -55,6 +61,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/gp-pin/pin.mjs look --outputs "$GITHUB_OUTPUT"
+
+  look-failed:
+    name: look-failed
+    needs: look
+    if: ${{ vars.GP_PIN_APP_ID != '' && failure() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: gp-pin
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Say that the look failed
+        env:
+          BUZZ_PRIVATE_KEY: ${{ secrets.GP_PIN_BUZZ_KEY }}
+          BUZZ_RELAY_URL: ${{ vars.GP_PIN_RELAY_URL }}
+          ROOM: ${{ vars.GP_PIN_ROOM }}
+          THREAD: ${{ vars.GP_PIN_THREAD }}
+          MENTIONS: ${{ vars.GP_PIN_MENTIONS }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          printf 'The GHOST Protocol pin look failed, so no release is pinned until it passes: read the run. %s\n' "$RUN_URL" >"$RUNNER_TEMP/gp-pin-look-failed.md"
+          .github/gp-pin/post.sh "$RUNNER_TEMP/gp-pin-look-failed.md"
 
   pin:
     name: pin
@@ -135,7 +164,7 @@ jobs:
       github.event_name == 'workflow_run' &&
       github.event.workflow_run.head_branch == 'gp-pin/standing' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.conclusion == 'failure' }}
+      contains(fromJSON('["failure","timed_out","startup_failure"]'), github.event.workflow_run.conclusion) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: gp-pin
@@ -152,8 +181,10 @@ jobs:
           MENTIONS: ${{ vars.GP_PIN_MENTIONS }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
           [[ $HEAD_SHA =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the head is not a commit sha"; exit 1; }
           [[ $RUN_URL =~ ^https://github\.com/[A-Za-z0-9._/-]+$ ]] || { echo "::error::the run's link is not a GitHub link"; exit 1; }
-          printf 'The GHOST Protocol pin pull request is red: Tests failed at %s. %s\n' "${HEAD_SHA:0:12}" "$RUN_URL" >"$RUNNER_TEMP/gp-pin-red.md"
+          [[ $CONCLUSION =~ ^(failure|timed_out|startup_failure)$ ]] || { echo "::error::the run did not end red"; exit 1; }
+          printf 'The GHOST Protocol pin pull request is red: Tests ended %s at %s. %s\n' "$CONCLUSION" "${HEAD_SHA:0:12}" "$RUN_URL" >"$RUNNER_TEMP/gp-pin-red.md"
           .github/gp-pin/post.sh "$RUNNER_TEMP/gp-pin-red.md"

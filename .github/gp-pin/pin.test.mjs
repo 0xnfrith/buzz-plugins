@@ -104,6 +104,9 @@ test("the decision", () => {
   assert.deepEqual(decide({ mainPin: MAIN, target: ready, standing: null }), { result: "needed", reason: "no_standing" });
   const v = parseRef(NEXT).version;
   assert.deepEqual(decide({ mainPin: MAIN, target: ready, standing: S(NEXT, readyTitle(v)) }), { result: "none", reason: "standing_holds_it" });
+  assert.deepEqual(decide({ mainPin: MAIN, target: ready, standing: { ...S(NEXT, readyTitle(v)), behind: true } }), { result: "needed", reason: "standing_behind" }, "main moved on: the branch is brought up to it");
+  assert.deepEqual(decide({ mainPin: MAIN, target: held, standing: { ...S(NEXT, holdTitle(v)), behind: true } }), { result: "needed", reason: "standing_behind" }, "a held pre-release's checks follow main");
+  assert.deepEqual(decide({ mainPin: MAIN, target: held, standing: { ...S(NEXT, "HOLD: a person's"), behind: true } }), { result: "none", reason: "held_by_a_person" });
   assert.deepEqual(decide({ mainPin: MAIN, target: ready, standing: S(NEXT, holdTitle(v)) }), { result: "needed", reason: "standing_differs" }, "promoted: the hold comes off");
   assert.deepEqual(decide({ mainPin: MAIN, target: held, standing: S(NEXT, holdTitle(v)) }), { result: "none", reason: "standing_holds_it" });
   assert.deepEqual(decide({ mainPin: MAIN, target: held, standing: S(NEXT, readyTitle(v)) }), { result: "needed", reason: "standing_differs" });
@@ -158,6 +161,49 @@ test("move and files, in a scratch repository: the move, plus the rebuilt plugin
   assert.match(r.out, /also changed: stray\.txt/);
 });
 
+// pr.sh against a local origin, with a stand-in `gh` (it records its calls) and a stand-in `pnpm` (its build writes plugin.js from the manifest's pin).
+test("pr.sh: opens the standing pull request from main, then brings it up to a main that moved, by a merge pushed as a fast-forward", () => {
+  const { dir, git } = scratchRepo();
+  mkdirSync(join(dir, ".github/gp-pin"), { recursive: true });
+  cpSync(PIN, join(dir, ".github/gp-pin/pin.mjs"));
+  cpSync(join(dirname(PIN), "pr.sh"), join(dir, ".github/gp-pin/pr.sh"));
+  git("add", "-A");
+  git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "tools");
+  const origin = mkdtempSync(join(tmpdir(), "gp-pin-origin-"));
+  execFileSync("git", ["clone", "-q", "--bare", dir, origin]);
+  const work = mkdtempSync(join(tmpdir(), "gp-pin-work-"));
+  execFileSync("git", ["clone", "-q", origin, work]);
+  const bin = mkdtempSync(join(tmpdir(), "gp-pin-bin-"));
+  const log = join(bin, "gh.log");
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\ncase "$*" in *--jq*) echo 5 ;; esac\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "pnpm"), `#!/bin/sh\n[ "$1 $2" = "run build" ] || exit 0\nnode -e 'const m=require("./manifest.json");require("fs").writeFileSync("plugin.js","// "+m.host.processes.find(p=>p.id==="pull").args[1]+"\\n")'\n`, { mode: 0o755 });
+  const run = (extra) => execFileSync("bash", [".github/gp-pin/pr.sh"], { cwd: work, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, GH_TOKEN: "t", GH_REPO: "o/r", RESULT: "needed", TO: NEXT, PRERELEASE: "true", POST: join(bin, "post"), ...extra } });
+  const og = (...a) => execFileSync("git", ["-C", origin, ...a], { encoding: "utf8" }).trim();
+
+  run({ REASON: "no_standing", STANDING: "" });
+  const first = og("rev-parse", "gp-pin/standing");
+  assert.equal(og("rev-parse", `${first}^`), og("rev-parse", "main"), "the first commit is on main");
+  assert.deepEqual(og("diff", "--name-only", "main", first).split("\n").sort(), PIN_FILES);
+  assert.match(readFileSync(log, "utf8"), /pulls -f title=HOLD: GHOST Protocol: pin the v[0-9.]+ image \(a pre-release, not promoted yet\)/);
+  assert.match(readFileSync(join(bin, "post"), "utf8"), /^opened pin pull request #5/);
+
+  git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "main moves on");
+  writeFileSync(join(dir, "other.txt"), "x\n");
+  git("add", "-A");
+  git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "another change");
+  git("push", "-q", origin, "main");
+  execFileSync("git", ["-C", work, "fetch", "-q"]);
+  run({ REASON: "standing_behind", STANDING: "5", PRERELEASE: "false" });
+  const second = og("rev-parse", "gp-pin/standing");
+  assert.deepEqual(og("rev-list", "--parents", "-n", "1", second).split(" ").slice(1), [first, og("rev-parse", "main")], "a merge: the old head first, then main");
+  assert.deepEqual(og("diff", "--name-only", "main", second).split("\n").sort(), PIN_FILES, "against the new main, the pin's files alone");
+  assert.match(readFileSync(log, "utf8"), /pulls\/5 -f title=GHOST Protocol: pin the v[0-9.]+ image -f body=/);
+
+  run({ REASON: "standing_differs", STANDING: "5", PRERELEASE: "false" });
+  assert.equal(og("rev-parse", "gp-pin/standing"), second, "nothing to push when the tree is the branch's and main is in it");
+});
+
 // ---------------------------------------------------------------- the workflow's shape
 
 const WF = readFileSync(join(ROOT, ".github/workflows/gp-pin.yml"), "utf8");
@@ -177,7 +223,7 @@ const jobs = () => {
 
 test("gp-pin.yml: dormant until its switch, every action pinned by sha, no expression inside a run block", () => {
   const j = jobs();
-  assert.deepEqual(Object.keys(j).sort(), ["look", "pin", "report"]);
+  assert.deepEqual(Object.keys(j).sort(), ["look", "look-failed", "pin", "report"]);
   for (const [name, body] of Object.entries(j)) assert.match(body.split("runs-on:")[0], /if: [\s\S]*vars\.GP_PIN_APP_ID != ''/, `${name} is not behind the switch`);
   for (const m of WF.matchAll(/uses: ([^\s]+)/g)) assert.match(m[1], /@[0-9a-f]{40}$/, m[1]);
   const lines = WF.split("\n");
@@ -204,7 +250,12 @@ test("gp-pin.yml: the App's key reaches the pin job alone, in the environment gp
   assert.match(j.pin, /needs: look/);
   assert.match(j.pin, /needs\.look\.outputs\.result == 'needed'/);
   assert.match(j.report, /github\.event\.workflow_run\.head_branch == 'gp-pin\/standing'/);
-  assert.match(j.report, /github\.event\.workflow_run\.conclusion == 'failure'/);
+  assert.match(j.report, /contains\(fromJSON\('\["failure","timed_out","startup_failure"\]'\), github\.event\.workflow_run\.conclusion\)/, "every red end of Tests is said");
+  assert.match(j["look-failed"], /needs: look\n/);
+  assert.match(j["look-failed"], /if: \$\{\{ vars\.GP_PIN_APP_ID != '' && failure\(\) \}\}/, "a failed look is said");
+  assert.match(j["look-failed"], /environment: gp-pin\n/);
+  assert.match(j["look-failed"], /\.github\/gp-pin\/post\.sh/);
+  assert.doesNotMatch(j["look-failed"], /GP_PIN_APP_KEY/);
   assert.match(WF, /persist-credentials: false/);
   assert.doesNotMatch(WF, /pull_request_target|issue_comment/);
 });

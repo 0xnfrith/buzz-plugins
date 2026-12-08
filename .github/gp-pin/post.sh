@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# post.sh --check: gets the pinned program and checks that its `messages send` takes the four options the post uses, and sends nothing (CI runs
+# it, so the call is proved before the first real post).
 # post.sh <file>: posts the file's text as one reply in the release thread, as the pin workflow's own chat identity, mentioning the keys in
 # GP_PIN_MENTIONS. The `buzz` command-line program comes from Buzz's public desktop release for Linux, pinned below by version and sha256, and
 # is unpacked into the run's own folder (nothing is installed on the runner).
@@ -14,12 +16,18 @@ BUZZ_VERSION=0.5.26
 BUZZ_ASSET=Buzz_0.5.26_amd64.deb
 BUZZ_SHA256=9c64119401e8d8cd56535fdb66eef8a944a4aece233b5c7ddf7dcd6ed3bb6697
 
+check=0
 file=${1:-}
-[ -n "$file" ] && [ -s "$file" ] || { echo "post.sh: nothing to post" >&2; exit 2; }
-[[ ${ROOM:-} =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "post.sh: the room is not a uuid: nothing was posted" >&2; exit 2; }
-[[ ${THREAD:-} =~ ^[0-9a-f]{64}$ ]] || { echo "post.sh: the thread is not 64 lowercase hex characters: nothing was posted" >&2; exit 2; }
+if [ "$file" = --check ]; then
+  check=1
+else
+  [ -n "$file" ] && [ -s "$file" ] || { echo "post.sh: nothing to post" >&2; exit 2; }
+fi
+[ "$check" = 1 ] || [[ ${ROOM:-} =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "post.sh: the room is not a uuid: nothing was posted" >&2; exit 2; }
+[ "$check" = 1 ] || [[ ${THREAD:-} =~ ^[0-9a-f]{64}$ ]] || { echo "post.sh: the thread is not 64 lowercase hex characters: nothing was posted" >&2; exit 2; }
 mentions=()
-for m in ${MENTIONS//,/ }; do
+list=${MENTIONS:-}
+for m in ${list//,/ }; do
   [[ $m =~ ^[0-9a-f]{64}$ ]] || { echo "post.sh: a mention is not 64 lowercase hex characters: nothing was posted" >&2; exit 2; }
   mentions+=(--mention "$m")
 done
@@ -32,6 +40,12 @@ curl -fsSL --retry 3 --proto '=https' --connect-timeout 30 --max-time 300 -o "$w
 dpkg-deb -x "$work/buzz.deb" "$work/deb"
 buzz=$work/deb/usr/bin/buzz
 [ -x "$buzz" ] || { echo "post.sh: the package holds no usr/bin/buzz" >&2; exit 1; }
+
+help=$("$buzz" messages send --help 2>&1) || { echo "post.sh: buzz messages send --help failed" >&2; exit 1; }
+for option in --channel --reply-to --mention --content; do
+  grep -q -- "$option" <<<"$help" || { echo "post.sh: buzz $BUZZ_VERSION's messages send has no $option" >&2; exit 1; }
+done
+if [ "$check" = 1 ]; then echo "post.sh: buzz $BUZZ_VERSION is the pinned file and its messages send takes --channel, --reply-to, --mention and --content"; exit 0; fi
 
 "$buzz" messages send --channel "$ROOM" --reply-to "$THREAD" "${mentions[@]}" --content - <"$file" >/dev/null || { echo "post.sh: the post could not be sent" >&2; exit 1; }
 echo "post.sh: posted to the release thread"
