@@ -10,7 +10,8 @@
 #
 # What it needs: `dev-env` on the PATH (or DEV_ENV naming it), with its stack up (`dev-env up`) for a class that has the Buzz app; node 24
 # with corepack; git; and for `install` and `all`, rustup with cargo (the app's rust-toolchain.toml names the toolchain, installed here when it
-# is missing). Without them `install` and `all` refuse before anything runs (exit 3), and `unit` and `browser` still run.
+# is missing: into this machine's rustup folder when this user may write it, else into one of its own in $GHOST_PROTOCOL_LOCAL_STATE).
+# Without them `install` and `all` refuse before anything runs (exit 3), and `unit` and `browser` still run.
 # It reads `dev-env env` for the app's Chromium (DEV_ENV_APP_BROWSERS), which it copies once as the start of a browser folder of its own.
 #
 # Its own checkout of block/buzz-app: the suite copies its specs and a fixture into the app checkout it runs in, and the pin it must run at is
@@ -47,7 +48,12 @@ PLUGIN_PNPM=$(sed -n 's/^ *corepack prepare \(pnpm@[0-9][0-9.]*\) --activate$/\1
 # The install check builds bridge.rs with cargo, through rustup (the app's rust-toolchain.toml names the toolchain). Asked before anything runs,
 # so a machine without them is told at once, not after the unit tests and the browser suite.
 need_rust() {
-  command -v rustup >/dev/null 2>&1 && command -v cargo >/dev/null 2>&1 || cannot "the install check builds bridge.rs with cargo through rustup, and this machine has $(command -v rustup >/dev/null 2>&1 || printf 'no rustup')$(command -v rustup >/dev/null 2>&1 || command -v cargo >/dev/null 2>&1 || printf ' and ')$(command -v cargo >/dev/null 2>&1 || printf 'no cargo'): install rustup (https://rustup.rs), or run 'local.sh unit' and 'local.sh browser', which need neither"
+  local missing=()
+  command -v rustup >/dev/null 2>&1 || missing+=("no rustup")
+  command -v cargo >/dev/null 2>&1 || missing+=("no cargo")
+  if [ "${#missing[@]}" -gt 0 ]; then
+    cannot "the install check builds bridge.rs with cargo through rustup, and this machine has ${missing[0]}${missing[1]:+ and ${missing[1]}}: install rustup (https://rustup.rs), or run 'local.sh unit' and 'local.sh browser', which need neither"
+  fi
 }
 case $what in install|all) need_rust ;; esac
 
@@ -128,7 +134,17 @@ run_install() {
   local channel branch upstream
   channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$APP/rust-toolchain.toml")
   [ -n "$channel" ] || cannot "the app's rust-toolchain.toml names no channel"
-  rustup toolchain list | grep -q "^$channel" || rustup toolchain install "$channel" --profile minimal
+  # The toolchain: the machine's own when it has the channel. When it lacks it and its rustup folder is not this user's to write (a
+  # toolchain installed for every user, by root or by an image's build), the channel goes into a rustup folder of its own in $STATE.
+  if ! rustup toolchain list 2>/dev/null | grep -q "^$channel-"; then
+    local home=${RUSTUP_HOME:-$HOME/.rustup}
+    if ! { [ -d "$home" ] && [ -w "$home" ] && [ -w "$home/toolchains" ]; } && ! { [ ! -e "$home" ] && [ -w "$(dirname "$home")" ]; }; then
+      export RUSTUP_HOME=$STATE/rustup
+      mkdir -p "$RUSTUP_HOME"
+      say "this machine's rustup folder $home has no toolchain $channel and is not this user's to write: it goes in $RUSTUP_HOME"
+    fi
+    rustup toolchain list 2>/dev/null | grep -q "^$channel-" || rustup toolchain install "$channel" --profile minimal
+  fi
   export RUSTUP_TOOLCHAIN=$channel
   INSTALL_BRIDGE=$("$here/install/build-bridge.sh" "$APP")
   export INSTALL_BRIDGE
