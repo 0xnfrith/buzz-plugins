@@ -26,9 +26,9 @@ test("the type is in the Harness list as Megatech, and its form asks the three t
   await expect(dialog.getByRole("combobox", { name: "Harness" })).toContainText("Megatech");
   // One entry in the list, called Megatech: no entry still named GHOST Protocol, and none for each of the agent types.
   await dialog.getByRole("combobox", { name: "Harness" }).click();
-  await expect(page.getByRole("option", { name: "Megatech" })).toHaveCount(1);
+  await expect(page.getByRole("option", { name: "Megatech", exact: true })).toHaveCount(1);
   await expect(page.getByRole("option", { name: /GHOST Protocol|Personal agent|Content machine|Ripper/ })).toHaveCount(0);
-  await page.getByRole("option", { name: "Megatech" }).click(); // the same entry again: closes the list, changes nothing
+  await page.getByRole("option", { name: "Megatech", exact: true }).click(); // the same entry again: closes the list, changes nothing
   await expect(form(page).getByText("Agent type", { exact: true })).toBeVisible();
   await expect(form(page).getByRole("radio", { name: "Personal agent, this computer" })).toBeChecked();
   await expect(form(page).getByText(QUESTION, { exact: true })).toBeVisible();

@@ -81,7 +81,7 @@ function createApi(host, base) {
 	};
 }
 var HEX32$1 = /^[0-9a-f]{32}$/;
-var HEX64$2 = /^[0-9a-f]{64}$/;
+var HEX64$3 = /^[0-9a-f]{64}$/;
 var UUID$3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var unread = (what) => new ContentError("unexpected", 200, `Megatech's answer had no ${what}. Update this plugin, or try again.`);
 /** The platforms the service can connect, in its order. */
@@ -142,7 +142,7 @@ async function verify(api, code, attestation) {
 		}
 	});
 	if (typeof answer.sessionToken !== "string" || !HEX32$1.test(answer.sessionToken)) throw unread("session");
-	if (typeof answer.pubkey !== "string" || !HEX64$2.test(answer.pubkey)) throw unread("key");
+	if (typeof answer.pubkey !== "string" || !HEX64$3.test(answer.pubkey)) throw unread("key");
 	return {
 		token: answer.sessionToken,
 		pubkey: answer.pubkey,
@@ -186,7 +186,7 @@ async function cancelOrder(api, token, id) {
 }
 function machineOf(answer) {
 	const machine = answer.machine;
-	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$2.test(machine.agentPubkey)) throw unread("machine");
+	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$3.test(machine.agentPubkey)) throw unread("machine");
 	if (typeof machine.state !== "string" || !MACHINE_STATES.includes(machine.state)) throw unread("machine state");
 	const num = (value) => typeof value === "number" ? value : null;
 	return {
@@ -287,7 +287,7 @@ var KEY$1 = "megatech.ghost-protocol.content";
 /** The key a session and a purchase are kept under: one per community and owner. */
 var scopeOf = (community, owner) => `${community}|${owner}`;
 var HEX32 = /^[0-9a-f]{32}$/;
-var HEX64$1 = /^[0-9a-f]{64}$/;
+var HEX64$2 = /^[0-9a-f]{64}$/;
 var UUID$2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var record = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 /** Reads what is stored, dropping anything not of the right shape. */
@@ -301,7 +301,7 @@ function parse(text) {
 	const sessions = {};
 	for (const [scope, value] of Object.entries(record(raw.sessions))) {
 		const v = record(value);
-		if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64$1.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = {
+		if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64$2.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = {
 			token: v.token,
 			pubkey: v.pubkey,
 			expiresAt: v.expiresAt
@@ -326,7 +326,7 @@ function parse(text) {
 	const machines = {};
 	for (const [pubkey, value] of Object.entries(record(raw.machines))) {
 		const v = record(value);
-		if (HEX64$1.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
+		if (HEX64$2.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
 			community: v.community,
 			orderId: v.orderId
 		};
@@ -592,7 +592,7 @@ var manifest_default = {
 			{
 				"id": "pull",
 				"program": "docker",
-				"args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.16.0@sha256:23a7a2e7869c5b631468f089e08bece33f5e40e2b3bcbd42a7fa622891a35c28"]
+				"args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.22.0@sha256:7c97541c3a0f8f02b8ca682e2df7748837fafb937255c658e8f5e713a1119067"]
 			},
 			{
 				"id": "run-init",
@@ -854,6 +854,7 @@ var RELAY_WORDS = {
 * shown when there is one.
 */
 function relayWords(status) {
+	if (status.relay !== "connected" && status.error?.code === "desktop-not-connected") return BRIDGE_WORDS.notRunning;
 	if (status.relay === "refused-at-handshake" && status.error?.code === "relay-refused-at-handshake" && status.error.message.startsWith(RELAY_WORDS["refused-at-handshake"])) return status.error.message;
 	return RELAY_WORDS[status.relay];
 }
@@ -920,6 +921,29 @@ var WORDS$1 = {
 	errorCode: "Error code",
 	errorMessage: "Message"
 };
+/** What the panel says of an agent whose key Buzz holds (the "Megatech, key in Buzz" type, src/bridge/). */
+var BRIDGE_WORDS = {
+	notRunning: "Buzz is not running this agent now",
+	limits: "Buzz holds this agent's key, for a community that requires your organization's sign-in. So the agent works only while Buzz is open on this computer, and it answers only mentions and direct messages: it does not see a channel's other messages.",
+	signIn: "If your organization's sign-in in Buzz lapses, or the key you use in Buzz is not the one your organization account is bound to (binding-mismatch), Buzz refuses to act for the agent. Sign in again in Buzz with that account and key.",
+	tools: "It has GHOST Protocol's own Buzz tools, and none of the others Buzz offers.",
+	said: "Buzz said",
+	starting: "Making this agent's container…",
+	/** The tab's Remove (src/bridge/remove.ts). */
+	remove: {
+		lead: "Buzz is not running this agent. If Buzz could not finish deleting it, its container is still on this computer, with the agent's memory and its Claude sign-in. Buzz's card is Buzz's to delete; this removes only what GHOST Protocol keeps here.",
+		button: "Remove container and data…",
+		ask: (container) => `Remove ${container} and its data volume? The agent's memory and its Claude sign-in on this computer go with them, for good. Buzz's card stays: delete it in Buzz.`,
+		confirm: "Remove for good",
+		cancel: "Cancel",
+		removing: "Removing…",
+		removed: "Removed: this computer no longer keeps this agent's container, its data or its Claude sign-in. Buzz's card is Buzz's to delete.",
+		anotherAgent: "Nothing was removed: the container answers for another agent.",
+		running: "Nothing was removed: Buzz runs this agent now. Stop or delete it in Buzz first.",
+		unknown: "Nothing was removed: this computer has no record of which container is this agent's.",
+		failed: "Docker could not remove the container. Nothing more was removed; try again."
+	}
+};
 // src/gp/constants.ts
 /**
 * The image's form: a registry (with a port, if it has one) and a path ending in `ghost-protocol`, a tag that is not `latest`, and a sha256
@@ -932,7 +956,7 @@ var PINNED_IMAGE = /^(?!.*\/ghost-protocol:latest@)[a-z0-9]+(?:[.-][a-z0-9]+)*(?
 * tag tells a person which version it is; the digest is what Docker checks, and a tag can be moved after it was tested where a digest
 * cannot. A bare tag and a bare digest are refused: the image is then an empty name, so the pull does not begin with the words the manifest
 * declares and Create stops before it runs anything. The manifest names the public image `ghcr.io/0xnfrith/ghost-protocol` at version
-* 0.16.0 by the digest that release pins. The pin is made after the release is promoted from a pre-release, so the plain `0.16.0` tag
+* 0.22.0 by the digest that release pins. The pin is made after the release is promoted from a pre-release, so the plain `0.22.0` tag
 * exists too, and Docker finds the image by its digest. A new release is a new tag and digest in that one entry.
 */
 var IMAGE = pinnedOrNothing((manifest_default.host.processes.find((process) => process.id === "pull")?.args ?? [])[1]);
@@ -1123,6 +1147,13 @@ var commands$1 = {
 	pull: () => make(PROCESS.pull, "pull", pinned()),
 	/** Makes the agent's key in its data volume and prints its public key. The same volume gives the same key. */
 	init: (slug, name, relay, owner) => make(PROCESS.runInit, "run", "--rm", "-v", `${volumeOf(slug)}:/data`, pinned(), "init", "--name", name, "--relay", relay, "--owner", owner),
+	/**
+	* Sets up the volume of an agent whose key Buzz Desktop holds (the Desktop-key type, src/bridge/): no key is made in it, and its
+	* public key is the one given. A volume that holds a key already is refused by GHOST Protocol.
+	*/
+	initBridged: (slug, name, relay, owner, agent) => make(PROCESS.runInit, "run", "--rm", "-v", `${volumeOf(slug)}:/data`, pinned(), "init", "--name", name, "--relay", relay, "--owner", owner, "--agent", agent),
+	/** The container's end of the Desktop bridge: its stdin and stdout are the bridge's lines (src/bridge/link.ts). */
+	bridge: (slug) => make(PROCESS.exec, "exec", "-i", containerOf(slug), "gp", "bridge"),
 	/** The container's state, or docker's "no such object" when it is not there. The helper's too: it is a container. */
 	state: (container) => make(PROCESS.inspectState, "inspect", "--format", "{{.State.Status}}", container),
 	/** The agent. */
@@ -1451,7 +1482,7 @@ async function signInByAddress(claude, slug, askCode, signal) {
 var CreateError = class extends Error {
 	name = "CreateError";
 };
-var HEX64 = /^[0-9a-f]{64}$/;
+var HEX64$1 = /^[0-9a-f]{64}$/;
 function stop(d, step, message) {
 	d.progress.set(step, "failed", message);
 	d.progress.fail(message);
@@ -1503,7 +1534,7 @@ async function provision(d, input) {
 	const { name, community, owner, selfUpdate, signal } = input;
 	const slug = slugFromName(name);
 	if (slug === void 0) throw new CreateError("Give the agent a name with at least one letter or number, as docker names are made of them.");
-	if (!HEX64.test(owner)) throw new CreateError("Sign in to Buzz before you make the agent.");
+	if (!HEX64$1.test(owner)) throw new CreateError("Sign in to Buzz before you make the agent.");
 	d.progress.begin({ skipUpdater: !selfUpdate });
 	d.progress.set("docker", "running");
 	const checked = await d.checkDocker(signal);
@@ -1529,7 +1560,7 @@ async function provision(d, input) {
 		const why = made.gp.error?.message || lastLine$1(made.stderr);
 		stop(d, "init", `GHOST Protocol could not set up the agent${why === "" ? "." : `: ${why}`}`);
 	}
-	if (pubkey === void 0 || !HEX64.test(pubkey)) stop(d, "init", "GHOST Protocol did not return the agent's public key.");
+	if (pubkey === void 0 || !HEX64$1.test(pubkey)) stop(d, "init", "GHOST Protocol did not return the agent's public key.");
 	d.progress.set("init", "done");
 	return {
 		slug,
@@ -1644,6 +1675,61 @@ async function remove(start, slug, signal) {
 	if (data.kind === "exit" && data.code === 0) return;
 	if (data.kind === "exit" && /no such volume/i.test(`${data.stderr}\n${data.stdout}`)) return;
 	throw new CreateError(data.kind === "cannot-start" ? WORDS.docker : `Docker could not remove the agent's data${data.kind === "exit" && lastLine$1(data.stderr) ? `: ${lastLine$1(data.stderr)}` : "."}`);
+}
+/**
+* Removes the container and data volume of an agent whose key Buzz Desktop held, once Buzz has deleted it (src/bridge/keeper.ts). The
+* volume holds its memory and its Claude sign-in. Only a container that is this agent's goes: one whose GHOST Protocol names another
+* agent's key is left alone (and the answer says so). One that does not answer (stopped, or already gone) is the one the plugin made
+* for this agent under this name (the book), and goes. Then `remove`: the container first, the volume last, and a failed container
+* removal keeps the volume.
+*/
+async function removeBridged(start, slug, pubkey, signal) {
+	const asked = await run(start, commands$1.status(slug), {
+		timeoutMs: LIMITS.quick,
+		signal
+	});
+	if (asked.kind === "aborted") throw new CreateError("Stopped.");
+	if (asked.kind === "cannot-start") throw new CreateError(WORDS.docker);
+	const status = asked.kind === "exit" && asked.code === 0 ? parseStatus(asked.stdout)?.status : void 0;
+	if (status && status.agentPubkey !== pubkey) return "another-agent";
+	await remove(start, slug, signal);
+	return "removed";
+}
+/**
+* Makes and starts the container of an agent whose key Buzz Desktop holds (src/bridge/keeper.ts): Docker, the image, the volume set up
+* with the agent's public key and no key of its own, and the agent. Safe to repeat: a container that runs is left alone. There is no
+* attestation step, since Desktop attaches the owner's to everything it signs for the agent, and the Claude sign-in is the agent tab's.
+*/
+async function provisionBridged(d, input) {
+	const { slug, name, community, owner, pubkey, signal } = input;
+	if (!HEX64$1.test(owner) || !HEX64$1.test(pubkey)) throw new CreateError("Buzz did not give the agent's keys.");
+	d.progress.begin({ skipUpdater: true });
+	d.progress.set("docker", "running");
+	const checked = await d.checkDocker(signal);
+	if (checked === void 0) throw new CreateError("Stopped.");
+	if (checked.state !== "ready") stop(d, "docker", checked.state === "unsupported" ? WORDS$2.unsupported : WORDS.docker);
+	d.progress.set("docker", "done", `Docker ${checked.version}`);
+	if (await whereIs(d, "start", containerOf(slug), signal) === "running") {
+		d.progress.set("start", "done", "Already running");
+		return;
+	}
+	d.progress.set("pull", "running");
+	const pulled = await docker(d, "pull", commands$1.pull(), signal, { timeoutMs: LIMITS.pull });
+	if (pulled.code !== 0) {
+		const why = lastLine$1(pulled.stderr);
+		stop(d, "pull", `Docker could not download GHOST Protocol${why === "" ? "." : `: ${why}`}`);
+	}
+	d.progress.set("pull", "done");
+	d.progress.set("init", "running");
+	const made = await docker(d, "init", commands$1.initBridged(slug, nameForInit(name, slug), community, owner, pubkey), signal, { timeoutMs: LIMITS.init });
+	checkInterface(d, "init", made);
+	if (made.code !== 0 || made.gp.error || made.gp.values.get("AGENT_PUBKEY") !== pubkey) {
+		const why = made.gp.error?.message || lastLine$1(made.stderr);
+		stop(d, "init", `GHOST Protocol could not set up the agent${why === "" ? "." : `: ${why}`}`);
+	}
+	d.progress.set("init", "done");
+	d.progress.set("start", "running");
+	await ensureRunning(d, "start", containerOf(slug), commands$1.start(slug), "the agent", signal);
 }
 // src/gp/host.ts
 /** Waits `ms`, or less when `signal` aborts. */
@@ -2068,7 +2154,7 @@ var CLAUDES = ["active", "not-active"];
 var NO_UPDATE_IMAGE = { kind: "none" };
 var PUBKEY = /^[0-9a-fA-F]{64}$/;
 var GP_LINE = /^GP_[A-Z][A-Z0-9_]*=/;
-var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isObject$1 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var isOneOf = (list, value) => typeof value === "string" && list.includes(value);
 var isText = (value) => typeof value === "string" && value !== "";
 var isTextOrNull = (value) => value === null || typeof value === "string";
@@ -2098,14 +2184,14 @@ function readStatus(stdout) {
 	} catch {
 		return { kind: "unreadable" };
 	}
-	if (!isObject(json)) return { kind: "unreadable" };
+	if (!isObject$1(json)) return { kind: "unreadable" };
 	if (json.interface !== 1) return { kind: "other-interface" };
 	const { state, version, agent_pubkey: agentPubkey, relay_url: relayUrl, relay, claude, update, previous_version: previousVersion, error } = json;
 	if (!isOneOf(STATES, state) || !isOneOf(RELAYS, relay) || !isOneOf(CLAUDES, claude)) return { kind: "unreadable" };
 	if (!isText(version) || typeof agentPubkey !== "string" || !PUBKEY.test(agentPubkey) || typeof relayUrl !== "string") return { kind: "unreadable" };
 	if (!isTextOrNull(previousVersion)) return { kind: "unreadable" };
-	if (!isObject(update) || typeof update.available !== "boolean" || !isTextOrNull(update.version)) return { kind: "unreadable" };
-	if (error !== null && !(isObject(error) && typeof error.code === "string" && typeof error.message === "string")) return { kind: "unreadable" };
+	if (!isObject$1(update) || typeof update.available !== "boolean" || !isTextOrNull(update.version)) return { kind: "unreadable" };
+	if (error !== null && !(isObject$1(error) && typeof error.code === "string" && typeof error.message === "string")) return { kind: "unreadable" };
 	return {
 		kind: "status",
 		status: {
@@ -2998,13 +3084,86 @@ function createStatusScreen(host) {
 		}, WORDS$1.noUpdaterChanged)));
 	};
 }
+// src/bridge/remove.ts
+var IDLE = { kind: "idle" };
+/** Whether the tab offers Remove: a bridged agent's, whose container the tab found to be its own, that Buzz does not run now. */
+function offerRemove(input) {
+	return input.bridged && input.guard === "ok" && !input.running;
+}
+/** The next step of the dialog: Remove asks, Cancel goes back, and only a yes while it asks starts the removal. */
+function nextStep(step, action) {
+	if (action === "ask" && (step.kind === "idle" || step.kind === "failed" || step.kind === "kept")) return { kind: "confirming" };
+	if (action === "cancel" && step.kind === "confirming") return IDLE;
+	if (action === "confirm" && step.kind === "confirming") return { kind: "removing" };
+	return step;
+}
+/** Runs the removal for a step that is `removing`, and only then; any other step comes back as it was, and nothing is asked of Docker. */
+async function runRemove(step, remove, words) {
+	if (step.kind !== "removing") return step;
+	try {
+		const outcome = await remove();
+		if (outcome === "removed") return { kind: "removed" };
+		return {
+			kind: "kept",
+			why: outcome === "another-agent" ? words.anotherAgent : outcome === "running" ? words.running : words.unknown
+		};
+	} catch (error) {
+		return {
+			kind: "failed",
+			why: error instanceof Error && error.message ? error.message : words.failed
+		};
+	}
+}
 // src/ui/AgentTab.tsx
-function createAgentTab(host, book) {
+var W = BRIDGE_WORDS.remove;
+/** The bridged agent's Remove: it asks first, and the removal asks the container whose it is again. Buzz's card is left alone. */
+function RemovePanel({ slug, remove }) {
+	const [step, setStep] = React.useState(IDLE);
+	const go = (action) => {
+		const next = nextStep(step, action);
+		setStep(next);
+		if (next.kind === "removing") runRemove(next, remove, W).then(setStep);
+	};
+	return /* @__PURE__ */ React.createElement("div", {
+		className: "gp-create gp-hint",
+		"data-gp": "bridged-remove"
+	}, /* @__PURE__ */ React.createElement("p", null, W.lead), step.kind === "confirming" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", {
+		role: "alert",
+		"data-gp": "bridged-remove-ask"
+	}, W.ask(`gp-${slug}`)), /* @__PURE__ */ React.createElement("div", { className: "gp-buttons" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "bridged-remove-confirm",
+		onClick: () => go("confirm")
+	}, W.confirm), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		onClick: () => go("cancel")
+	}, W.cancel))) : step.kind === "removing" ? /* @__PURE__ */ React.createElement("p", { role: "status" }, W.removing) : step.kind === "removed" ? /* @__PURE__ */ React.createElement("p", {
+		role: "status",
+		"data-gp": "bridged-removed"
+	}, W.removed) : /* @__PURE__ */ React.createElement(React.Fragment, null, (step.kind === "kept" || step.kind === "failed") && /* @__PURE__ */ React.createElement("p", { role: "alert" }, step.why), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "bridged-remove-ask-button",
+		onClick: () => go("ask")
+	}, W.button)));
+}
+function createAgentTab(host, book, bridged) {
 	const ClaudePanel = createClaudePanel(host);
 	const StatusScreen = createStatusScreen(host);
 	return function GhostProtocolTab({ agent }) {
+		const isBridged = bridged?.is(agent) === true;
 		const written = book.get(agent.pubkey);
-		const slug = written ?? slugFromName(agent.name);
+		const slug = written ?? (isBridged ? bridged?.slug(agent) : slugFromName(agent.name));
+		const problem = isBridged ? bridged?.problem(agent.pubkey) : void 0;
+		const limits = isBridged ? /* @__PURE__ */ React.createElement("div", {
+			className: "gp-create gp-hint",
+			"data-gp": "bridged-limits"
+		}, /* @__PURE__ */ React.createElement("p", null, BRIDGE_WORDS.limits), /* @__PURE__ */ React.createElement("p", null, BRIDGE_WORDS.tools), /* @__PURE__ */ React.createElement("p", null, BRIDGE_WORDS.signIn), problem !== void 0 && /* @__PURE__ */ React.createElement("p", {
+			role: "alert",
+			"data-gp": "bridged-problem"
+		}, BRIDGE_WORDS.said, ": ", problem)) : null;
 		const [guard, setGuard] = React.useState("checking");
 		const [signedIn, setSignedIn] = React.useState(0);
 		React.useEffect(() => {
@@ -3024,15 +3183,15 @@ function createAgentTab(host, book) {
 			className: "gp-create gp-hint",
 			"data-gp": "no-container"
 		}, "This computer has no GHOST Protocol container for this agent.");
-		if (guard !== "ok") return /* @__PURE__ */ React.createElement("p", {
+		if (guard !== "ok") return /* @__PURE__ */ React.createElement(React.Fragment, null, limits, /* @__PURE__ */ React.createElement("p", {
 			className: "gp-create gp-hint",
 			role: guard === "checking" ? "status" : "alert",
 			"data-gp": guard === "checking" ? "checking" : `container-${guard}`
-		}, guard === "checking" ? "Looking at this agent's container…" : guard === "other" ? `This container belongs to another agent: gp-${slug} on this computer is not this agent's, so nothing here acts on it.` : `Nothing here acts on gp-${slug}: this computer has no record of which container is this agent's, and Docker did not say whose it is.`);
+		}, guard === "checking" ? "Looking at this agent's container…" : guard === "other" ? `This container belongs to another agent: gp-${slug} on this computer is not this agent's, so nothing here acts on it.` : `Nothing here acts on gp-${slug}: this computer has no record of which container is this agent's, and Docker did not say whose it is.`));
 		return /* @__PURE__ */ React.createElement("div", {
 			className: "gp-root gp-in-tab",
 			"data-gp": "agent-tab"
-		}, /* @__PURE__ */ React.createElement(StatusScreen, {
+		}, limits, /* @__PURE__ */ React.createElement(StatusScreen, {
 			key: slug,
 			slug,
 			again: signedIn
@@ -3040,6 +3199,14 @@ function createAgentTab(host, book) {
 			key: `claude-${slug}`,
 			slug,
 			onSignedIn: () => setSignedIn((n) => n + 1)
+		}), bridged !== void 0 && offerRemove({
+			bridged: isBridged,
+			guard,
+			running: bridged.running(agent.pubkey)
+		}) && /* @__PURE__ */ React.createElement(RemovePanel, {
+			key: `remove-${slug}`,
+			slug,
+			remove: () => bridged.remove(agent.pubkey)
 		}));
 	};
 }
@@ -4031,6 +4198,612 @@ function createPage(host) {
 		}), /* @__PURE__ */ React.createElement("p", { className: "gp-note" }, "GHOST Protocol runs as a container in Docker on this computer. This page checks Docker and shows an agent's status.")));
 	};
 }
+// src/bridge/type.ts
+var BRIDGE_TYPE_ID = "desktop-key";
+var HEX64 = /^[0-9a-f]{64}$/;
+/** The thread root an event replies to, read from its NIP-10 `e` tags as GHOST Protocol's channel reads it; undefined at the top level. */
+function threadOf(event) {
+	let root;
+	let reply;
+	for (const t of event.tags) {
+		if (t[0] !== "e" || typeof t[1] !== "string" || !HEX64.test(t[1])) continue;
+		if (t[3] === "root") root = t[1];
+		else if (t[3] === "reply") reply = t[1];
+	}
+	return reply ? root ?? reply : void 0;
+}
+/** The messages of a thread the agent may read, for the delivery's thread context; undefined when they could not be read. */
+async function threadEvents(delivery, root) {
+	try {
+		return await delivery.agent.query([{ ids: [root] }, {
+			kinds: [9],
+			"#e": [root],
+			limit: 200
+		}]);
+	} catch {
+		return;
+	}
+}
+/** One delivery for the agent: a mention or DM Desktop admits, with its thread; anything else is declined. */
+async function handle(deps, delivery) {
+	const event = delivery.trigger.event;
+	if (delivery.trigger.type !== "mention" || event === void 0 || !deps.harness) return delivery.ignored?.();
+	const conversation = await deps.harness.conversation(delivery, "thread");
+	if (conversation === void 0) return delivery.ignored?.();
+	const root = threadOf(event);
+	const context = root === void 0 ? void 0 : await threadEvents(delivery, root);
+	if (!deps.deliver(delivery.agent.pubkey, {
+		id: event.id,
+		event,
+		...context === void 0 ? {} : { context },
+		...conversation.where === "DM" ? { dm: true } : {}
+	})) delivery.ignored?.();
+}
+function bridgeAgentType(deps) {
+	return {
+		id: BRIDGE_TYPE_ID,
+		title: "Megatech, key in Buzz",
+		description: "Your GHOST Protocol agent in Docker on this computer, for a community that requires your organization's sign-in. Buzz holds its key, so it works only while Buzz is open, and it answers mentions and direct messages only.",
+		defaults: () => ({ config: {} }),
+		summary: () => "On this computer, key in Buzz",
+		run: (delivery) => handle(deps, delivery),
+		timeoutMs: 6e4
+	};
+}
+/** The JSON-RPC methods carried to Desktop: MCP's handshake, the tools, and the notifications. */
+var MCP_METHODS = Object.freeze([
+	"initialize",
+	"notifications/initialized",
+	"ping",
+	"tools/list",
+	"tools/call",
+	"notifications/cancelled"
+]);
+Object.freeze([
+	"agent_create",
+	"agent_update",
+	"self_handoff",
+	"solo_worker_archive",
+	"solo_worker_connections",
+	"solo_worker_create",
+	"solo_worker_list",
+	"solo_worker_read",
+	"solo_worker_readiness",
+	"solo_worker_send",
+	"solo_worker_stop",
+	"team_update"
+]);
+/**
+* GHOST Protocol's Buzz tools, the only ones an agent reaches through the bridge: those of the buzz-mcp its image builds (block/buzz-app
+* v1.0.9: src/buzz-mcp/tools.ts `TOOLS` and src/buzz-mcp/solo-worker.ts `SOLO_WORKER_TOOLS`), less BRIDGE_EXCLUDED. The image keeps the
+* same lists (adapters/buzz/src/bridge-tools.mjs, held to its pinned buzz-mcp.tools by a test); this one decides.
+*/
+var GP_TOOLS = Object.freeze([
+	"agent_read",
+	"agent_types",
+	"buzz_help",
+	"canvas_get",
+	"canvas_history",
+	"canvas_restore",
+	"canvas_set",
+	"channel_archive",
+	"channel_create",
+	"channel_delete",
+	"channel_get",
+	"channel_join",
+	"channel_leave",
+	"channel_list",
+	"channel_move",
+	"channel_unarchive",
+	"channel_update",
+	"delete",
+	"dm",
+	"edit",
+	"media_get",
+	"member_add",
+	"member_list",
+	"member_remove",
+	"mem_get",
+	"mem_rm",
+	"mem_set",
+	"notes_get",
+	"notes_rm",
+	"notes_set",
+	"pin",
+	"react",
+	"read",
+	"reply_in_subthread",
+	"repo",
+	"search",
+	"send",
+	"tabs",
+	"team_read",
+	"users",
+	"workspace_list"
+]);
+var TOOLS = new Set(GP_TOOLS);
+var toolAllowed = (name) => typeof name === "string" && TOOLS.has(name);
+var ID = /^[A-Za-z0-9._:-]{1,64}$/;
+var isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+var rpcId = (m) => {
+	const id = m.id;
+	return typeof id === "string" || typeof id === "number" || id === null ? id : void 0;
+};
+/** The answer to a refused message: a tool error for a tool call, which the agent reads, a JSON-RPC error otherwise. */
+function refused(m, why) {
+	const id = rpcId(m);
+	if (id === void 0 || id === null) return void 0;
+	if (m.method === "tools/call") return {
+		jsonrpc: "2.0",
+		id,
+		result: {
+			content: [{
+				type: "text",
+				text: why
+			}],
+			isError: true
+		}
+	};
+	return {
+		jsonrpc: "2.0",
+		id,
+		error: {
+			code: -32601,
+			message: why
+		}
+	};
+}
+/** Judges one line from the container. */
+function judgeLine(text) {
+	let v;
+	try {
+		v = JSON.parse(text);
+	} catch {
+		return {
+			kind: "drop",
+			why: "not JSON"
+		};
+	}
+	if (!isObject(v)) return {
+		kind: "drop",
+		why: "not an object"
+	};
+	if (v.t === "hello") return v.v === 1 ? { kind: "hello" } : {
+		kind: "drop",
+		why: "another bridge version"
+	};
+	if (v.t !== "mcp") return {
+		kind: "drop",
+		why: "unknown type"
+	};
+	if (typeof v.id !== "string" || !ID.test(v.id)) return {
+		kind: "drop",
+		why: "no id"
+	};
+	const m = v.message;
+	if (!isObject(m) || m.jsonrpc !== "2.0" || typeof m.method !== "string") return {
+		kind: "drop",
+		why: "not JSON-RPC"
+	};
+	if (m.id !== void 0 && rpcId(m) === void 0) return {
+		kind: "drop",
+		why: "a JSON-RPC id that is neither a string nor a number"
+	};
+	if (!MCP_METHODS.includes(m.method)) {
+		const why = `the method ${m.method.slice(0, 60)} is not carried to Buzz Desktop`;
+		return {
+			kind: "refuse",
+			id: v.id,
+			answer: refused(m, why),
+			why
+		};
+	}
+	if (m.method === "tools/call") {
+		const name = isObject(m.params) ? m.params.name : void 0;
+		if (!toolAllowed(name)) {
+			const why = `no Buzz tool named ${String(name).slice(0, 60)} here: a GHOST Protocol agent has only its own Buzz tools`;
+			return {
+				kind: "refuse",
+				id: v.id,
+				answer: refused(m, why),
+				why
+			};
+		}
+	}
+	return {
+		kind: "ask",
+		id: v.id,
+		message: m
+	};
+}
+/** Desktop's answer, as it goes back: with the request's own JSON-RPC id, and for `tools/list`, only GP_TOOLS. */
+function answerFor(message, reply) {
+	const out = isObject(reply) ? { ...reply } : { error: {
+		code: -32603,
+		message: "Buzz Desktop gave no answer"
+	} };
+	out.jsonrpc = "2.0";
+	out.id = message.id ?? null;
+	if (message.method === "tools/list" && isObject(out.result) && Array.isArray(out.result.tools)) out.result = {
+		...out.result,
+		tools: out.result.tools.filter((t) => isObject(t) && toolAllowed(t.name))
+	};
+	return out;
+}
+/** A failed answer from Desktop's handler (it threw): the agent reads the error's words. */
+function failureFor(message, error) {
+	if (message.id === void 0 || message.id === null) return void 0;
+	const text = error instanceof Error ? error.message : "Buzz Desktop could not do that";
+	if (message.method === "tools/call") return {
+		jsonrpc: "2.0",
+		id: message.id,
+		result: {
+			content: [{
+				type: "text",
+				text: text.slice(0, 2e3)
+			}],
+			isError: true
+		}
+	};
+	return {
+		jsonrpc: "2.0",
+		id: message.id,
+		error: {
+			code: -32603,
+			message: text.slice(0, 2e3)
+		}
+	};
+}
+/** One line to write. */
+var line = (value) => `${JSON.stringify(value)}\n`;
+// src/bridge/link.ts
+/** Deliveries kept while the bridge is not up, oldest dropped first: the hub in the container keeps more. */
+var HELD_MAX = 20;
+var BACKOFF = [
+	1e3,
+	2e3,
+	5e3,
+	1e4,
+	3e4
+];
+var encoder = new TextEncoder();
+function startLink(d) {
+	const setTimer = d.setTimer ?? ((f, ms) => setTimeout(f, ms));
+	const clearTimer = d.clearTimer ?? ((t) => clearTimeout(t));
+	const backoff = d.backoffMs ?? BACKOFF;
+	const note = d.note ?? (() => {});
+	let proc;
+	let wanted = true;
+	let tries = 0;
+	let timer;
+	let inFlight = 0;
+	const held = [];
+	let refusal;
+	const write = (p, text) => {
+		p.write(text).catch(() => note("a write to the bridge failed"));
+	};
+	const answer = async (p, id, message) => {
+		const notification = message.id === void 0 || message.id === null;
+		if (!notification && inFlight >= 8) {
+			note("refused: too many requests at once");
+			write(p, line({
+				t: "mcp-reply",
+				id,
+				message: {
+					jsonrpc: "2.0",
+					id: message.id,
+					error: {
+						code: -32e3,
+						message: "too many Buzz requests at once; try again"
+					}
+				}
+			}));
+			return;
+		}
+		const tools = d.tools();
+		if (!tools) {
+			if (!notification) write(p, line({
+				t: "mcp-reply",
+				id,
+				message: {
+					jsonrpc: "2.0",
+					id: message.id,
+					error: {
+						code: -32e3,
+						message: "Buzz Desktop does not run this agent now"
+					}
+				}
+			}));
+			return;
+		}
+		if (!notification) inFlight++;
+		try {
+			const reply = await tools(message);
+			refusal = void 0;
+			if (!notification) write(p, line({
+				t: "mcp-reply",
+				id,
+				message: answerFor(message, reply)
+			}));
+		} catch (error) {
+			refusal = error instanceof Error ? error.message.slice(0, 300) : "Buzz Desktop could not act for the agent";
+			const failed = failureFor(message, error);
+			if (failed) write(p, line({
+				t: "mcp-reply",
+				id,
+				message: failed
+			}));
+		} finally {
+			if (!notification) inFlight--;
+		}
+	};
+	const take = (p, text) => {
+		const judged = judgeLine(text);
+		switch (judged.kind) {
+			case "hello": return;
+			case "drop": return note(`dropped: ${judged.why}`);
+			case "refuse":
+				note("refused: a method or tool off the list");
+				if (judged.answer) write(p, line({
+					t: "mcp-reply",
+					id: judged.id,
+					message: judged.answer
+				}));
+				return;
+			case "ask":
+				answer(p, judged.id, judged.message);
+				return;
+		}
+	};
+	const again = () => {
+		if (!wanted || timer !== void 0) return;
+		const wait = backoff[Math.min(tries++, backoff.length - 1)] ?? 3e4;
+		timer = setTimer(() => {
+			timer = void 0;
+			open();
+		}, wait);
+	};
+	const open = async () => {
+		if (!wanted || proc) return;
+		let pending = "";
+		let size = 0;
+		let p;
+		try {
+			p = await d.start(d.call, {
+				onStdout: (data) => {
+					let rest = data;
+					for (;;) {
+						const nl = rest.indexOf("\n");
+						if (nl < 0) {
+							pending += rest;
+							size += encoder.encode(rest).length;
+							if (size > 1048576) {
+								note("dropped: a line over the size cap; the bridge starts again");
+								pending = "";
+								size = 0;
+								p.kill();
+							}
+							return;
+						}
+						const text = pending + rest.slice(0, nl);
+						rest = rest.slice(nl + 1);
+						pending = "";
+						size = 0;
+						if (encoder.encode(text).length > 1048576) note("dropped: a line over the size cap");
+						else if (text.trim() !== "") take(p, text);
+					}
+				},
+				onStderr: () => {}
+			});
+		} catch {
+			again();
+			return;
+		}
+		if (!wanted) {
+			p.kill();
+			return;
+		}
+		proc = p;
+		tries = 0;
+		write(p, line({
+			t: "hello",
+			v: 1,
+			agent: d.agent,
+			relay: d.relay
+		}));
+		for (const text of held.splice(0)) write(p, text);
+		p.exited.then(() => {
+			if (proc === p) proc = void 0;
+			again();
+		});
+	};
+	open();
+	return {
+		deliver(delivery) {
+			const text = line({
+				...delivery,
+				t: "delivery"
+			});
+			if (proc) return write(proc, text);
+			held.push(text);
+			if (held.length > HELD_MAX) {
+				held.shift();
+				note("dropped: a delivery while the bridge was down");
+			}
+		},
+		up: () => proc !== void 0,
+		refusal: () => refusal,
+		async stop() {
+			wanted = false;
+			if (timer !== void 0) clearTimer(timer);
+			timer = void 0;
+			const p = proc;
+			proc = void 0;
+			if (p) {
+				await p.end().catch(() => {});
+				await p.kill().catch(() => {});
+			}
+		}
+	};
+}
+// src/bridge/keeper.ts
+/** The slug of an agent of this type: its name's, and the start of its key, so two agents of one name never share a container. */
+function bridgedSlug(agent) {
+	const base = slugFromName(agent.name);
+	return base === void 0 ? void 0 : `${base}-${agent.pubkey.slice(0, 8)}`;
+}
+function startKeeper(d) {
+	const type = `${d.pluginId}/${BRIDGE_TYPE_ID}`;
+	const links = /* @__PURE__ */ new Map();
+	const making = /* @__PURE__ */ new Map();
+	const problems = /* @__PURE__ */ new Map();
+	const RETRY_MS = 6e4;
+	const failed = (pubkey, text) => problems.set(pubkey, {
+		text,
+		at: Date.now()
+	});
+	const tools = /* @__PURE__ */ new Map();
+	const retiring = /* @__PURE__ */ new Map();
+	const removing = /* @__PURE__ */ new Set();
+	const timers = /* @__PURE__ */ new Set();
+	const setTimer = d.setTimer ?? ((f, ms) => setTimeout(f, ms));
+	const clearTimer = d.clearTimer ?? ((t) => clearTimeout(t));
+	let stopped = false;
+	const toolsOf = (agent) => {
+		const handle = d.agents.handle?.(agent.key);
+		if (!handle || !d.agents.harness) return void 0;
+		const kept = tools.get(agent.pubkey);
+		if (kept?.handle === handle) return kept.mcp;
+		const mcp = d.agents.harness.tools(handle);
+		tools.set(agent.pubkey, {
+			handle,
+			mcp
+		});
+		return mcp;
+	};
+	const make = async (agent) => {
+		const slug = d.book.get(agent.pubkey) ?? bridgedSlug(agent);
+		if (slug === void 0) return void failed(agent.pubkey, "Give the agent a name with at least one letter or number, as docker names are made of them.");
+		const controller = new AbortController();
+		making.set(agent.pubkey, controller);
+		try {
+			const flow = d.flow();
+			await provisionBridged(flow, {
+				slug,
+				name: agent.name,
+				community: agent.relay,
+				owner: agent.owner,
+				pubkey: agent.pubkey,
+				signal: controller.signal
+			});
+			d.book.set(agent.pubkey, slug);
+			problems.delete(agent.pubkey);
+			if (controller.signal.aborted) return;
+			links.set(agent.pubkey, startLink({
+				start: flow.start,
+				call: commands$1.bridge(slug),
+				agent: agent.pubkey,
+				relay: agent.relay,
+				tools: () => toolsOf(agent),
+				note: d.note
+			}));
+		} catch (error) {
+			failed(agent.pubkey, error instanceof CreateError ? error.message : "GHOST Protocol could not start the agent.");
+		} finally {
+			making.delete(agent.pubkey);
+		}
+	};
+	const isRunning = (pubkey) => {
+		const snapshot = d.agents.snapshot?.();
+		return snapshot === void 0 || snapshot.status !== "ready" || snapshot.running.some((a) => a.pubkey === pubkey && !a.deleting);
+	};
+	const removeNow = async (pubkey) => {
+		if (isRunning(pubkey)) return "running";
+		const slug = d.book.get(pubkey);
+		if (slug === void 0) return "unknown";
+		const link = links.get(pubkey);
+		links.delete(pubkey);
+		tools.delete(pubkey);
+		making.get(pubkey)?.abort();
+		await link?.stop();
+		const done = await removeBridged(d.flow().start, slug, pubkey, new AbortController().signal);
+		if (done === "another-agent") return done;
+		retiring.delete(pubkey);
+		if (d.book.get(pubkey) === slug) d.book.delete(pubkey);
+		problems.delete(pubkey);
+		return "removed";
+	};
+	const retire = async (pubkey, slug) => {
+		removing.add(pubkey);
+		const controller = new AbortController();
+		const link = links.get(pubkey);
+		links.delete(pubkey);
+		tools.delete(pubkey);
+		making.get(pubkey)?.abort();
+		try {
+			await link?.stop();
+			if (await removeBridged(d.flow().start, slug, pubkey, controller.signal) === "another-agent") d.note?.("not removed: the container answers for another agent");
+			retiring.delete(pubkey);
+			if (d.book.get(pubkey) === slug) d.book.delete(pubkey);
+			problems.delete(pubkey);
+		} catch {
+			d.note?.("a deleted agent's container could not be removed yet; trying again in a minute");
+			if (!stopped) {
+				const t = setTimer(() => {
+					timers.delete(t);
+					sync();
+				}, RETRY_MS);
+				timers.add(t);
+			}
+		} finally {
+			removing.delete(pubkey);
+		}
+	};
+	const sync = () => {
+		if (stopped) return;
+		const snapshot = d.agents.snapshot?.();
+		if (!snapshot || snapshot.status !== "ready") return;
+		for (const agent of snapshot.agents) {
+			if (agent.type !== type || !agent.deleting) continue;
+			const slug = d.book.get(agent.pubkey);
+			if (slug !== void 0) retiring.set(agent.pubkey, slug);
+		}
+		const listed = new Set(snapshot.agents.map((a) => a.pubkey));
+		for (const [pubkey, slug] of retiring) if (!listed.has(pubkey) && !removing.has(pubkey)) retire(pubkey, slug);
+		const here = new Map(snapshot.running.filter((a) => a.type === type && !a.deleting && !a.unfinished).map((a) => [a.pubkey, a]));
+		for (const [pubkey, agent] of here) if (!links.has(pubkey) && !making.has(pubkey) && Date.now() - (problems.get(pubkey)?.at ?? -Infinity) >= RETRY_MS) make(agent);
+		for (const [pubkey, link] of links) {
+			if (here.has(pubkey)) continue;
+			links.delete(pubkey);
+			tools.delete(pubkey);
+			link.stop();
+		}
+		for (const [pubkey, controller] of making) if (!here.has(pubkey)) controller.abort();
+	};
+	const unsubscribe = d.agents.subscribe?.(sync);
+	sync();
+	return {
+		deliver(agent, delivery) {
+			const link = links.get(agent);
+			if (!link) return false;
+			link.deliver(delivery);
+			return true;
+		},
+		problem: (agent) => problems.get(agent)?.text ?? links.get(agent)?.refusal(),
+		up: (agent) => links.get(agent)?.up() === true,
+		running: (agent) => isRunning(agent),
+		remove: (agent) => removeNow(agent),
+		stop() {
+			stopped = true;
+			for (const t of timers) clearTimer(t);
+			timers.clear();
+			unsubscribe?.();
+			for (const controller of making.values()) controller.abort();
+			for (const link of links.values()) link.stop();
+			links.clear();
+		}
+	};
+}
 // src/index.tsx
 var inject = [
 	"react",
@@ -4076,12 +4849,44 @@ function apply(ctx) {
 		content,
 		...createParts(progress, secrets, ContentForm)
 	}));
-	const ours = (agent) => agent.type === `${PLUGIN_ID}/${TYPE_ID}`;
+	const agents = ctx.agents;
+	const keeper = agents.harness && agents.snapshot && agents.subscribe && agents.handle ? startKeeper({
+		agents,
+		pluginId: PLUGIN_ID,
+		book,
+		flow: () => {
+			const start = startOn(ctx.host);
+			if (!start) throw new CreateError("This Buzz cannot start programs. Use the Buzz desktop app.");
+			return {
+				start,
+				checkDocker: (signal) => checkDocker(ctx.host, signal),
+				progress: createProgress(),
+				token: () => "",
+				clearToken: () => {},
+				sleep,
+				now: () => Date.now()
+			};
+		}
+	}) : void 0;
+	if (keeper) {
+		ctx.effect(() => () => keeper.stop());
+		ctx.agents.register(bridgeAgentType({
+			harness: agents.harness,
+			deliver: keeper.deliver
+		}));
+	}
+	const ours = (agent) => agent.type === `megatech.ghost-protocol/ghost-protocol` || agent.type === `megatech.ghost-protocol/desktop-key`;
 	const machine = (agent) => isContent(agent.config) || typeof agent.pubkey === "string" && content.machine(agent.pubkey) !== void 0;
 	ctx.agents.registerTab({
 		id: "ghost-protocol",
 		title: "GHOST Protocol",
-		component: createAgentTab(ctx.host, book),
+		component: createAgentTab(ctx.host, book, {
+			is: (agent) => agent.type === `${PLUGIN_ID}/${BRIDGE_TYPE_ID}`,
+			slug: (agent) => bridgedSlug(agent),
+			problem: (pubkey) => keeper?.problem(pubkey),
+			running: (pubkey) => keeper?.running(pubkey) ?? true,
+			remove: async (pubkey) => keeper ? keeper.remove(pubkey) : "unknown"
+		}),
 		when: (agent) => ours(agent) && !machine(agent)
 	});
 	ctx.agents.registerTab({

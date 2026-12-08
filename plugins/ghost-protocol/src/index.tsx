@@ -14,6 +14,11 @@ import { PAGE_ICON } from "./ui/icons";
 import { CSS } from "./ui/styles";
 import { isContent } from "./gp/config";
 import { createPage } from "./ui/Page";
+import { bridgeAgentType, BRIDGE_TYPE_ID } from "./bridge/type";
+import { bridgedSlug, startKeeper } from "./bridge/keeper";
+import { checkDocker, startOn } from "./docker";
+import { sleep } from "./gp/host";
+import { CreateError } from "./gp/flow";
 
 export const inject = ["react", "pages", "host", "agents", "relay"];
 
@@ -49,9 +54,30 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
   const content = createContentStore();
   const ContentForm = createContentForm({ host: ctx.host, relay: ctx.relay, store: content });
   ctx.agents.register(agentType({ host: ctx.host, relay: ctx.relay, progress, secrets, book, content, ...createParts(progress, secrets, ContentForm) }));
+  // The "Megatech, key in Buzz" type (src/bridge/): an agent whose key Buzz Desktop holds, for a community that requires NIP-FI. Only a
+  // Buzz that runs a plugin's own agent and lends it its Buzz tools has it (block/buzz-app 90598dc and later); an older one offers only
+  // the Remote type. Its containers and bridges follow Buzz's list of the agents it runs here, with a progress of their own.
+  const agents = ctx.agents;
+  const keeper =
+    agents.harness && agents.snapshot && agents.subscribe && agents.handle
+      ? startKeeper({
+          agents,
+          pluginId: PLUGIN_ID,
+          book,
+          flow: () => {
+            const start = startOn(ctx.host);
+            if (!start) throw new CreateError("This Buzz cannot start programs. Use the Buzz desktop app.");
+            return { start, checkDocker: (signal) => checkDocker(ctx.host, signal), progress: createProgress(), token: () => "", clearToken: () => {}, sleep, now: () => Date.now() };
+          },
+        })
+      : undefined;
+  if (keeper) {
+    ctx.effect(() => () => keeper.stop());
+    ctx.agents.register(bridgeAgentType({ harness: agents.harness, deliver: keeper.deliver }));
+  }
   // Its own tabs in the panel of the agents of this type, and in no other agent's: GHOST Protocol's for a personal agent, and a content
   // machine's for a content machine (its config says which).
-  const ours = (agent: { type: string }) => agent.type === `${PLUGIN_ID}/${TYPE_ID}`;
+  const ours = (agent: { type: string }) => agent.type === `${PLUGIN_ID}/${TYPE_ID}` || agent.type === `${PLUGIN_ID}/${BRIDGE_TYPE_ID}`;
   // A content machine by its config, or by this computer's own record of the machines it made: Buzz does not always hand a remote
   // agent's tab the config it was created with (seen 2026-11-30: a content machine showed the GHOST Protocol tab).
   const machine = (agent: { pubkey?: string; config?: unknown }) =>
@@ -59,7 +85,13 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
   ctx.agents.registerTab({
     id: "ghost-protocol",
     title: "GHOST Protocol",
-    component: createAgentTab(ctx.host, book),
+    component: createAgentTab(ctx.host, book, {
+      is: (agent) => agent.type === `${PLUGIN_ID}/${BRIDGE_TYPE_ID}`,
+      slug: (agent) => bridgedSlug(agent),
+      problem: (pubkey) => keeper?.problem(pubkey),
+      running: (pubkey) => keeper?.running(pubkey) ?? true,
+      remove: async (pubkey) => (keeper ? keeper.remove(pubkey) : "unknown"),
+    }),
     when: (agent) => ours(agent) && !machine(agent),
   });
   ctx.agents.registerTab({
