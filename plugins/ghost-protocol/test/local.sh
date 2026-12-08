@@ -9,7 +9,8 @@
 #   install  the install check (test/install/run.sh) and the same check on broken copies (test/install/breaks.sh)
 #
 # What it needs: `dev-env` on the PATH (or DEV_ENV naming it), with its stack up (`dev-env up`) for a class that has the Buzz app; node 24
-# with corepack; git; and for `install`, rustup (the app's rust-toolchain.toml names the toolchain, installed here when it is missing).
+# with corepack; git; and for `install` and `all`, rustup with cargo (the app's rust-toolchain.toml names the toolchain, installed here when it
+# is missing). Without them `install` and `all` refuse before anything runs (exit 3), and `unit` and `browser` still run.
 # It reads `dev-env env` for the app's Chromium (DEV_ENV_APP_BROWSERS), which it copies once as the start of a browser folder of its own.
 #
 # Its own checkout of block/buzz-app: the suite copies its specs and a fixture into the app checkout it runs in, and the pin it must run at is
@@ -42,6 +43,13 @@ export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 # The pnpm that the plugin's CI job prepares (ghost-protocol-tests.yml, job `test`).
 PLUGIN_PNPM=$(sed -n 's/^ *corepack prepare \(pnpm@[0-9][0-9.]*\) --activate$/\1/p' "$repo/.github/workflows/ghost-protocol-tests.yml" | head -n 1)
 [ -n "$PLUGIN_PNPM" ] || cannot "the workflow names no pnpm version for the plugin"
+
+# The install check builds bridge.rs with cargo, through rustup (the app's rust-toolchain.toml names the toolchain). Asked before anything runs,
+# so a machine without them is told at once, not after the unit tests and the browser suite.
+need_rust() {
+  command -v rustup >/dev/null 2>&1 && command -v cargo >/dev/null 2>&1 || cannot "the install check builds bridge.rs with cargo through rustup, and this machine has $(command -v rustup >/dev/null 2>&1 || printf 'no rustup')$(command -v rustup >/dev/null 2>&1 || command -v cargo >/dev/null 2>&1 || printf ' and ')$(command -v cargo >/dev/null 2>&1 || printf 'no cargo'): install rustup (https://rustup.rs), or run 'local.sh unit' and 'local.sh browser', which need neither"
+}
+case $what in install|all) need_rust ;; esac
 
 run_unit() {
   step "unit: install, type check, unit tests, fake docker tests, plugin.js is the build of src/"
@@ -118,7 +126,6 @@ NOT_RUN=""
 run_install() {
   step "install: the install check (test/install/run.sh) and broken copies (test/install/breaks.sh)"
   local channel branch upstream
-  command -v rustup >/dev/null 2>&1 || cannot "the install check builds bridge.rs and needs rustup"
   channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$APP/rust-toolchain.toml")
   [ -n "$channel" ] || cannot "the app's rust-toolchain.toml names no channel"
   rustup toolchain list | grep -q "^$channel" || rustup toolchain install "$channel" --profile minimal

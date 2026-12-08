@@ -40,8 +40,17 @@ describe("test/local.sh", () => {
     }
   });
 
+  it("refuses the install check at once on a machine with no rustup or cargo, before the unit tests or the browser suite run", () => {
+    for (const part of ["install", "all"]) {
+      const r = run([part]);
+      expect(r.status, part).toBe(3);
+      expect(r.output).toMatch(/the install check builds bridge\.rs with cargo through rustup, and this machine has no rustup and no cargo: install rustup/);
+      expect(r.output).not.toMatch(/====/);
+    }
+  });
+
   it("says it needs dev-env when there is none, before it writes anything", () => {
-    for (const part of ["browser", "install"]) {
+    for (const part of ["browser"]) {
       const r = run([part]);
       expect(r.status, part).toBe(3);
       expect(r.output).toMatch(/needs dev-env on the PATH/);
