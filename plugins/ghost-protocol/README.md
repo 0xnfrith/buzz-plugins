@@ -129,7 +129,7 @@ An interface number the plugin does not know stops Create with *Update this plug
 
 ## What it asks for
 
-The install review shows what a plugin asks of your computer. For this one it must show exactly these, and nothing else: one command, sixteen processes, the folder grant (`files`) and four HTTPS origins. The command and eleven of the processes are the program `docker` with its first words fixed, so the plugin can start `docker` for these verbs and no other; two processes and the origins are the content machine's (after this table), and three processes and `files` are the folder choosers' (see [Folders the agent can use](#folders-the-agent-can-use)):
+The install review shows what a plugin asks of your computer. For this one it must show exactly these, and nothing else: one command, sixteen processes, the folder grant (`files`) and four HTTPS origins. Sixteen is the most processes Buzz takes in one manifest (*Too many host declarations*), so a new process here means taking one out or making two into one. The command and eleven of the processes are the program `docker` with its first words fixed, so the plugin can start `docker` for these verbs and no other; two processes and the origins are the content machine's (after this table), and three processes and `files` are the folder choosers' (see [Folders the agent can use](#folders-the-agent-can-use)):
 
 | Entry | Starts | What follows, which the plugin gives |
 | --- | --- | --- |
