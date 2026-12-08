@@ -59,6 +59,13 @@ jobs:
           pnpm exec vitest run --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/unit.json"
           jq '{tests: .numTotalTests, passed: .numPassedTests, failed: .numFailedTests, skipped: .numPendingTests}' "$RUNNER_TEMP/unit.json"
           jq -e '.numTotalTests > 0 and .numPassedTests == .numTotalTests and .numFailedTests == 0 and .numPendingTests == 0' "$RUNNER_TEMP/unit.json"
+      - name: The install check's broken copies still apply, and their list of inputs is what they read
+        # The install job runs the broken copies (test/install/breaks.sh) only when one of their inputs changed (test/install/breaks-inputs.sh), and
+        # plugin.js, the build of src/, is not one of them. So they are made here on every change: make-breaks.mjs fails when a place it edits in
+        # plugin.js is gone or is there twice, which a change to src/ can do. breaks-inputs.test.mjs holds the list of inputs to what the copies read.
+        run: |
+          node test/install/make-breaks.mjs . "$RUNNER_TEMP/broken-copies" >/dev/null
+          node --test test/install/breaks-inputs.test.mjs
       - name: Fake docker tests
         # The fake `docker` the plugin's later tests put first on the PATH has node:test files and needs no install. The script runs them
         # once the folder exists. From then on it fails when the folder has no *.test.mjs file (`node --test` with a glob that matches
@@ -152,6 +159,9 @@ jobs:
     # its page must be in Search and in the Messages sidebar's page block. Then the same check runs on copies of the plugin that are broken one
     # way each, and the job fails unless every one of them fails where it should (breaks.sh). It reads GitHub, so it needs the network: an error
     # that says it could not reach GitHub fails the job, after one more try of the clone, and is never skipped.
+    # The install from GitHub runs on every change to the plugin. The broken copies prove the check itself, so they run only when what they read
+    # changed (test/install/breaks-inputs.sh: the harness, the manifest and the files copied beside it, this workflow and its BUZZ_APP_REF), and
+    # always on a push to main: a change to src/ alone skips them, and the run after its merge still makes all of them.
     #
     # What it cannot cover: the desktop app itself (the Tauri window and commands of src-tauri, macOS, signature enforcement, the managed
     # plugin policy), and anything the plugin does through the host (`ctx.host.spawn`, `runCommand`), because the page is never opened here.
@@ -166,6 +176,15 @@ jobs:
           # person wrote, so it is safe here.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          fetch-depth: 0 # the whole history, so the base of the change is there for breaks-inputs.sh to diff against
+      - name: Do the broken copies need to run
+        id: breaks
+        env:
+          EVENT: ${{ github.event_name }}
+          # As in tests.yml: a pull request's base and head, a merge group's base and commit. A push runs them whatever these are.
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+        run: plugins/ghost-protocol/test/install/breaks-inputs.sh
       - name: Which branch the importer reads
         id: source
         # The Add dialog has no field for a commit, and its Branch field takes a branch or a tag but not a commit id, so the importer reads the tip of
@@ -231,8 +250,9 @@ jobs:
         run: plugins/ghost-protocol/test/install/run.sh buzz-app
       - name: Install check on broken copies of the plugin
         # Runs whether or not the step above did: its answer does not depend on it. All but two of its cases read a folder on disk; those two
-        # (the host that never resolves, and the commit that does not match the one checked out) read GitHub or try to.
-        if: ${{ !cancelled() }}
+        # (the host that never resolves, and the commit that does not match the one checked out) read GitHub or try to. Only when the step
+        # "Do the broken copies need to run" says so; it says why in the log and the run's summary either way.
+        if: ${{ !cancelled() && steps.breaks.outputs.run == 'true' }}
         env:
           INSTALL_REFERENCE: ${{ steps.source.outputs.reference }}
           INSTALL_ARTIFACTS: ${{ runner.temp }}/install-check-results
