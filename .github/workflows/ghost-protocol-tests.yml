@@ -59,6 +59,15 @@ jobs:
           pnpm exec vitest run --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/unit.json"
           jq '{tests: .numTotalTests, passed: .numPassedTests, failed: .numFailedTests, skipped: .numPendingTests}' "$RUNNER_TEMP/unit.json"
           jq -e '.numTotalTests > 0 and .numPassedTests == .numTotalTests and .numFailedTests == 0 and .numPendingTests == 0' "$RUNNER_TEMP/unit.json"
+      - name: Image pin tool tests
+        # The tool that moves the image pin by itself (.github/gp-pin/pin.mjs, run by .github/workflows/gp-pin.yml) finds each place the pin is
+        # written by its words, so a change that rewords one of them is red in its own pull request, not in the next pin's.
+        working-directory: .
+        run: node --test .github/gp-pin/pin.test.mjs
+      - name: The pin workflow's chat program takes the options its post uses
+        # .github/gp-pin/post.sh gets the pinned buzz program (by sha256) and checks its `messages send --help`, and sends nothing.
+        working-directory: .
+        run: .github/gp-pin/post.sh --check
       - name: The install check's broken copies still apply, and their list of inputs is what they read
         # The install job runs the broken copies (test/install/breaks.sh) only when one of their inputs changed (test/install/breaks-inputs.sh), and
         # plugin.js, the build of src/, is not one of them. So they are made here on every change: make-breaks.mjs fails when a place it edits in
