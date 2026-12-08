@@ -1,0 +1,210 @@
+// Tests of the image pin tool (.github/gp-pin/pin.mjs) and the shape of .github/workflows/gp-pin.yml. node:test, no network, no key.
+//   node --test .github/gp-pin/
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, mkdtempSync, cpSync, writeFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { execFileSync } from "node:child_process";
+import {
+  ROOT, RULES, PIN_FILES, parseRef, compareVersions, moveTexts, pinOfManifest, pinOfGetSh, pickTarget, decide, prText, holdTitle, readyTitle,
+} from "./pin.mjs";
+
+const PIN = join(dirname(new URL(import.meta.url).pathname), "pin.mjs");
+const read = (f) => readFileSync(join(ROOT, f), "utf8");
+const files = [...new Set(RULES.map((r) => r.file))];
+const tree = () => Object.fromEntries(files.map((f) => [f, read(f)]));
+const MAIN = pinOfManifest(read("plugins/ghost-protocol/manifest.json"));
+const main = parseRef(MAIN);
+const bump = (v) => v.split(".").map((n, i) => (i === 1 ? Number(n) + 1 : i === 2 ? 0 : Number(n))).join(".");
+const NEXT = `ghcr.io/0xnfrith/ghost-protocol:${bump(main.version)}@sha256:${"ab".repeat(32)}`;
+
+test("every rule finds its place exactly once in this tree, so a rewording that loses one is red here", () => {
+  const texts = tree();
+  for (const rule of RULES) {
+    const needle = rule.find(main);
+    assert.equal(texts[rule.file].split(needle).length - 1, 1, `${rule.file}: ${needle}`);
+  }
+});
+
+test("the manifest's pin is a full reference, and the rules cover the files the hand moves changed", () => {
+  assert.match(MAIN, /^ghcr\.io\/0xnfrith\/ghost-protocol:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/);
+  assert.deepEqual(PIN_FILES, [
+    "README.md",
+    "plugins/ghost-protocol/README.md",
+    "plugins/ghost-protocol/manifest.json",
+    "plugins/ghost-protocol/plugin.js",
+    "plugins/ghost-protocol/src/gp/constants.ts",
+    "plugins/ghost-protocol/test/unit/image.test.ts",
+    "plugins/ghost-protocol/test/unit/manifest.test.ts",
+  ]);
+});
+
+test("a move changes every rule's file, leaves no trace of the old pin in a rule's place, and moving back gives the tree back", () => {
+  const before = tree();
+  const moved = moveTexts(before, MAIN, NEXT);
+  for (const f of files) assert.notEqual(moved[f], before[f], f);
+  assert.equal(pinOfManifest(moved["plugins/ghost-protocol/manifest.json"]), NEXT);
+  for (const rule of RULES) assert.equal(moved[rule.file].split(rule.find(parseRef(NEXT))).length - 1, 1, rule.file);
+  assert.deepEqual(moveTexts(moved, NEXT, MAIN), before);
+  for (const f of files) assert.ok(!moved[f].includes(MAIN), `${f} still names the old reference`);
+});
+
+test("a rule that does not match once stops the whole move, naming it", () => {
+  const texts = tree();
+  texts["plugins/ghost-protocol/README.md"] = texts["plugins/ghost-protocol/README.md"].replace(`and not a placeholder`, `and no placeholder`);
+  assert.throws(() => moveTexts(texts, MAIN, NEXT), /plugins\/ghost-protocol\/README\.md: .* is there 0 times, not once[\s\S]*nothing changed|nothing changed[\s\S]*README/);
+  const twice = tree();
+  twice["README.md"] += `\nnames the public v${main.version} image, the one that release's`;
+  assert.throws(() => moveTexts(twice, MAIN, NEXT), /README\.md: .* is there 2 times/);
+  assert.throws(() => moveTexts(tree(), MAIN, MAIN), /already/);
+});
+
+test("references: only the public image, a three-part version and a full digest", () => {
+  for (const bad of ["", "ghcr.io/0xnfrith/ghost-protocol:0.22.0", `ghcr.io/0xnfrith/ghost-protocol@sha256:${"a".repeat(64)}`, `ghcr.io/other/ghost-protocol:1.0.0@sha256:${"a".repeat(64)}`,
+    `ghcr.io/0xnfrith/ghost-protocol:1.0@sha256:${"a".repeat(64)}`, `ghcr.io/0xnfrith/ghost-protocol:1.0.0@sha256:${"A".repeat(64)}`, `${NEXT}\n`]) {
+    assert.throws(() => parseRef(bad), /not a pinned/, JSON.stringify(bad));
+  }
+  assert.equal(compareVersions("0.22.0", "0.9.10"), 1);
+  assert.equal(compareVersions("1.0.0", "1.0.0"), 0);
+  assert.equal(compareVersions("0.22.1", "0.23.0"), -1);
+});
+
+test("get.sh: exactly one reference, of the tag's own version", () => {
+  const d = "c".repeat(64);
+  assert.equal(pinOfGetSh(`IMAGE="\${GP_IMAGE:-ghcr.io/0xnfrith/ghost-protocol:0.23.0@sha256:${d}}"\n`, "v0.23.0"), `ghcr.io/0xnfrith/ghost-protocol:0.23.0@sha256:${d}`);
+  assert.throws(() => pinOfGetSh(`ghcr.io/0xnfrith/ghost-protocol:0.22.0@sha256:${d}`, "v0.23.0"), /pins version 0\.22\.0/);
+  assert.throws(() => pinOfGetSh(`ghcr.io/0xnfrith/ghost-protocol:0.23.0@sha256:${d} ghcr.io/0xnfrith/ghost-protocol:0.23.0@sha256:${"e".repeat(64)}`, "v0.23.0"), /2 image references/);
+  assert.throws(() => pinOfGetSh("no pin", "v0.23.0"), /0 image references/);
+});
+
+const promoted = (v) => ({ tag_name: `v${v}`, draft: false, prerelease: false, body: `GHOST Protocol v${v}. Promoted on 2026-12-08, after one of our own agents had run it cleanly for 1 h 2 min.\n\nnotes` });
+const pre = (v) => ({ tag_name: `v${v}`, draft: false, prerelease: true, body: `GHOST Protocol v${v}. A pre-release until one of our own agents has run it cleanly.` });
+
+test("the target: the highest promoted release, or a pre-release above it; never a draft, a withdrawn one, or a full one without the promotion line", () => {
+  assert.equal(pickTarget([]), null);
+  assert.equal(pickTarget([promoted("0.22.0"), pre("0.21.0"), pre("0.20.0")]).tag, "v0.22.0");
+  const t = pickTarget([pre("0.23.0"), promoted("0.22.0")]);
+  assert.equal(t.tag, "v0.23.0");
+  assert.equal(t.prerelease, true);
+  assert.equal(pickTarget([{ ...pre("0.24.0"), body: "WITHDRAWN: broke sign-in\n" }, promoted("0.22.0")]).tag, "v0.22.0");
+  assert.equal(pickTarget([{ ...promoted("0.24.0"), draft: true }, promoted("0.22.0")]).tag, "v0.22.0");
+  assert.equal(pickTarget([{ ...promoted("0.24.0"), body: "published as full by hand" }, promoted("0.22.0")]).tag, "v0.22.0");
+  assert.equal(pickTarget([{ ...promoted("0.24.0"), tag_name: "v0.24.0-rc1" }, promoted("0.22.0")]).tag, "v0.22.0");
+  assert.equal(pickTarget([promoted("0.9.0"), promoted("0.10.0")]).tag, "v0.10.0");
+});
+
+test("the decision", () => {
+  const S = (pin, title) => ({ number: 7, pin, title });
+  const ready = { ref: NEXT, prerelease: false };
+  const held = { ref: NEXT, prerelease: true };
+  assert.deepEqual(decide({ mainPin: MAIN, target: null, standing: null }), { result: "none", reason: "no_release" });
+  assert.deepEqual(decide({ mainPin: MAIN, target: { ref: MAIN, prerelease: false }, standing: null }), { result: "none", reason: "pinned" });
+  assert.deepEqual(decide({ mainPin: MAIN, target: { ref: MAIN, prerelease: false }, standing: S(NEXT, "x") }), { result: "needed", reason: "standing_stale" });
+  assert.deepEqual(decide({ mainPin: MAIN, target: ready, standing: null }), { result: "needed", reason: "no_standing" });
+  const v = parseRef(NEXT).version;
+  assert.deepEqual(decide({ mainPin: MAIN, target: ready, standing: S(NEXT, readyTitle(v)) }), { result: "none", reason: "standing_holds_it" });
+  assert.deepEqual(decide({ mainPin: MAIN, target: ready, standing: S(NEXT, holdTitle(v)) }), { result: "needed", reason: "standing_differs" }, "promoted: the hold comes off");
+  assert.deepEqual(decide({ mainPin: MAIN, target: held, standing: S(NEXT, holdTitle(v)) }), { result: "none", reason: "standing_holds_it" });
+  assert.deepEqual(decide({ mainPin: MAIN, target: held, standing: S(NEXT, readyTitle(v)) }), { result: "needed", reason: "standing_differs" });
+  assert.deepEqual(decide({ mainPin: MAIN, target: ready, standing: S(MAIN, readyTitle(main.version)) }), { result: "needed", reason: "standing_differs" });
+  assert.deepEqual(decide({ mainPin: MAIN, target: ready, standing: S(NEXT, "HOLD: wait for the docs") }), { result: "none", reason: "held_by_a_person" });
+  assert.deepEqual(decide({ mainPin: MAIN, target: ready, standing: S(MAIN, "hold: a person's") }), { result: "none", reason: "held_by_a_person" });
+  assert.deepEqual(decide({ mainPin: MAIN, target: { ref: MAIN, prerelease: false }, standing: S(NEXT, "HOLD: a person's") }), { result: "none", reason: "held_by_a_person" });
+  assert.deepEqual(decide({ mainPin: MAIN, target: ready, standing: S(NEXT, "GHOST Protocol: retitled by a person") }), { result: "needed", reason: "standing_differs" }, "a title without a hold is made again");
+  const lower = `ghcr.io/0xnfrith/ghost-protocol:0.1.0@sha256:${"ab".repeat(32)}`;
+  assert.deepEqual(decide({ mainPin: MAIN, target: { ref: lower, prerelease: false }, standing: null }), { result: "none", reason: "lower" });
+  const sameVersion = MAIN.replace(/sha256:.*/, `sha256:${"cd".repeat(32)}`);
+  assert.deepEqual(decide({ mainPin: MAIN, target: { ref: sameVersion, prerelease: false }, standing: null }), { result: "none", reason: "same_version_other_digest" });
+});
+
+test("the pull request's title and body: held for a pre-release, nothing private, the pipeline line", () => {
+  const v = parseRef(NEXT).version;
+  assert.equal(prText({ to: NEXT, prerelease: true, kind: "title" }), `HOLD: GHOST Protocol: pin the v${v} image (a pre-release, not promoted yet)`);
+  assert.equal(prText({ to: NEXT, prerelease: false, kind: "title" }), `GHOST Protocol: pin the v${v} image`);
+  const body = prText({ to: NEXT, prerelease: true, kind: "body" });
+  assert.match(body, /^Origin: /);
+  assert.match(body, /\nPipeline: yes \(/);
+  assert.match(body, /held/);
+  assert.doesNotMatch(prText({ to: NEXT, prerelease: false, kind: "body" }), /held/);
+  assert.doesNotMatch(body, /MT-\d|linear\.app|buzz\.|relay|channel|room|section-9|s9-/i);
+});
+
+function scratchRepo() {
+  const dir = mkdtempSync(join(tmpdir(), "gp-pin-"));
+  for (const f of PIN_FILES) { mkdirSync(dirname(join(dir, f)), { recursive: true }); cpSync(join(ROOT, f), join(dir, f)); }
+  const git = (...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base");
+  return { dir, git };
+}
+const run = (...a) => { try { return { code: 0, out: execFileSync(process.execPath, [PIN, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) }; } catch (e) { return { code: e.status, out: `${e.stdout}${e.stderr}` }; } };
+
+test("move and files, in a scratch repository: the move, plus the rebuilt plugin.js, is exactly the pin's files", () => {
+  const { dir } = scratchRepo();
+  assert.equal(run("move", "--root", dir, "--to", MAIN).code, 1, "not newer");
+  let r = run("move", "--root", dir, "--to", NEXT);
+  assert.equal(r.code, 0, r.out);
+  r = run("files", "--root", dir, "--base", "HEAD");
+  assert.equal(r.code, 1);
+  assert.match(r.out, /not changed: plugins\/ghost-protocol\/plugin\.js/);
+  writeFileSync(join(dir, "plugins/ghost-protocol/plugin.js"), "// rebuilt\n");
+  r = run("files", "--root", dir, "--base", "HEAD");
+  assert.equal(r.code, 0, r.out);
+  writeFileSync(join(dir, "stray.txt"), "x");
+  r = run("files", "--root", dir, "--base", "HEAD");
+  assert.equal(r.code, 1);
+  assert.match(r.out, /also changed: stray\.txt/);
+});
+
+// ---------------------------------------------------------------- the workflow's shape
+
+const WF = readFileSync(join(ROOT, ".github/workflows/gp-pin.yml"), "utf8");
+const jobs = () => {
+  const out = {};
+  let name = null;
+  let inJobs = false;
+  for (const line of WF.split("\n")) {
+    if (/^jobs:/.test(line)) { inJobs = true; continue; }
+    if (!inJobs) continue;
+    const m = /^  ([a-z-]+):\s*$/.exec(line);
+    if (m) { name = m[1]; out[name] = ""; continue; }
+    if (name) out[name] += line + "\n";
+  }
+  return out;
+};
+
+test("gp-pin.yml: dormant until its switch, every action pinned by sha, no expression inside a run block", () => {
+  const j = jobs();
+  assert.deepEqual(Object.keys(j).sort(), ["look", "pin", "report"]);
+  for (const [name, body] of Object.entries(j)) assert.match(body.split("runs-on:")[0], /if: [\s\S]*vars\.GP_PIN_APP_ID != ''/, `${name} is not behind the switch`);
+  for (const m of WF.matchAll(/uses: ([^\s]+)/g)) assert.match(m[1], /@[0-9a-f]{40}$/, m[1]);
+  const lines = WF.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const run = /^(\s*)run: \|/.exec(lines[i]);
+    if (run) {
+      for (let k = i + 1; k < lines.length && (lines[k].trim() === "" || lines[k].search(/\S/) > run[1].length); k++) assert.doesNotMatch(lines[k], /\$\{\{/, `line ${k + 1}`);
+    } else if (/^\s*run: /.test(lines[i])) {
+      assert.doesNotMatch(lines[i], /\$\{\{/, `line ${i + 1}`);
+    }
+  }
+});
+
+test("gp-pin.yml: the App's key reaches the pin job alone, in the environment gp-pin; the look holds no secret and writes nothing", () => {
+  const j = jobs();
+  assert.match(WF, /^permissions:\s*\n\s+contents: read\s*$/m);
+  assert.doesNotMatch(j.look, /secrets\./);
+  assert.doesNotMatch(j.look, /environment:/);
+  assert.match(j.pin, /environment: gp-pin\n/);
+  assert.match(j.report, /environment: gp-pin\n/);
+  assert.match(j.pin, /secrets\.GP_PIN_APP_KEY/);
+  assert.doesNotMatch(j.report, /GP_PIN_APP_KEY/);
+  assert.equal(WF.split("secrets.GP_PIN_APP_KEY").length - 1, 1);
+  assert.match(j.pin, /needs: look/);
+  assert.match(j.pin, /needs\.look\.outputs\.result == 'needed'/);
+  assert.match(j.report, /github\.event\.workflow_run\.head_branch == 'gp-pin\/standing'/);
+  assert.match(j.report, /github\.event\.workflow_run\.conclusion == 'failure'/);
+  assert.match(WF, /persist-credentials: false/);
+  assert.doesNotMatch(WF, /pull_request_target|issue_comment/);
+});

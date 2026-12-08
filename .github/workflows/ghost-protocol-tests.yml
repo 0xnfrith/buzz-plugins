@@ -59,6 +59,11 @@ jobs:
           pnpm exec vitest run --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/unit.json"
           jq '{tests: .numTotalTests, passed: .numPassedTests, failed: .numFailedTests, skipped: .numPendingTests}' "$RUNNER_TEMP/unit.json"
           jq -e '.numTotalTests > 0 and .numPassedTests == .numTotalTests and .numFailedTests == 0 and .numPendingTests == 0' "$RUNNER_TEMP/unit.json"
+      - name: Image pin tool tests
+        # The tool that moves the image pin by itself (.github/gp-pin/pin.mjs, run by .github/workflows/gp-pin.yml) finds each place the pin is
+        # written by its words, so a change that rewords one of them is red in its own pull request, not in the next pin's.
+        working-directory: .
+        run: node --test .github/gp-pin/pin.test.mjs
       - name: Fake docker tests
         # The fake `docker` the plugin's later tests put first on the PATH has node:test files and needs no install. The script runs them
         # once the folder exists. From then on it fails when the folder has no *.test.mjs file (`node --test` with a glob that matches
