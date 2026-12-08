@@ -9,7 +9,7 @@
 # The same checkout, and the same set-up, as run.sh needs. $INSTALL_BRIDGE names an already built bridge; without it one is built.
 # $INSTALL_ARTIFACTS, if set, is a folder that gets the Playwright results of every copy that did not go as it should.
 # Two cases read GitHub (the unreachable host and the commit that does not match), as run.sh does without INSTALL_SOURCE=folder: the branch is
-# $INSTALL_REFERENCE, or the branch this checkout is on, and it has to be pushed.
+# $INSTALL_REFERENCE, or the branch this checkout is on, and it has to be pushed. INSTALL_BREAKS_FROM_DISK_ONLY=1 leaves those two out.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 plugin=$(cd "$here/../.." && pwd)
@@ -54,19 +54,25 @@ while IFS=$'\t' read -r name expect; do
   attempt "$name" "$expect" INSTALL_SOURCE=folder "INSTALL_FOLDER=$scratch/copies/$name"
 done <"$scratch/breaks.tsv"
 
-# GitHub cannot be reached. A host under .invalid never resolves, whatever the network is, so this needs none. The importer's own error says
-# so, the clone is tried a second time (the log line), and the check ends in [network], not in a failure that looks like the plugin's.
-attempt "github-unreachable" '\[network\] the Git importer could not reach GitHub, twice' \
-  INSTALL_SOURCE=git INSTALL_REPOSITORY=https://github.invalid/0xnfrith/buzz-plugins INSTALL_REFERENCE=main
-for text in 'retrying the clone once' 'Could not resolve host'; do
-  grep -q "$text" "$scratch/github-unreachable.log" || { echo "::error::github-unreachable: the log does not say '$text'"; wrong=1; }
-done
+# The two copies below read GitHub, or try to. INSTALL_BREAKS_FROM_DISK_ONLY=1 leaves them out: test/local.sh sets it on a branch that is not
+# pushed yet, and says that they did not run. CI never sets it.
+if [ -z "${INSTALL_BREAKS_FROM_DISK_ONLY:-}" ]; then
+  # GitHub cannot be reached. A host under .invalid never resolves, whatever the network is, so this needs none. The importer's own error says
+  # so, the clone is tried a second time (the log line), and the check ends in [network], not in a failure that looks like the plugin's.
+  attempt "github-unreachable" '\[network\] the Git importer could not reach GitHub, twice' \
+    INSTALL_SOURCE=git INSTALL_REPOSITORY=https://github.invalid/0xnfrith/buzz-plugins INSTALL_REFERENCE=main
+  for text in 'retrying the clone once' 'Could not resolve host'; do
+    grep -q "$text" "$scratch/github-unreachable.log" || { echo "::error::github-unreachable: the log does not say '$text'"; wrong=1; }
+  done
 
-# The importer reads GitHub and gets a commit that is not the one the job is told it checked out (a commit id that is nobody's). The check has
-# to end in [commit]: a guard that compared the wrong thing would let a branch that moved, or the wrong branch, pass. This one reads GitHub, so
-# it needs the network, like the install check itself.
-attempt "commit-mismatch" '\[commit\] the importer read' \
-  INSTALL_SOURCE=git INSTALL_COMMIT_OVERRIDE=0123456789abcdef0123456789abcdef01234567
+  # The importer reads GitHub and gets a commit that is not the one the job is told it checked out (a commit id that is nobody's). The check has
+  # to end in [commit]: a guard that compared the wrong thing would let a branch that moved, or the wrong branch, pass. This one reads GitHub, so
+  # it needs the network, like the install check itself.
+  attempt "commit-mismatch" '\[commit\] the importer read' \
+    INSTALL_SOURCE=git INSTALL_COMMIT_OVERRIDE=0123456789abcdef0123456789abcdef01234567
+else
+  echo "The two copies that read GitHub did not run (INSTALL_BREAKS_FROM_DISK_ONLY)."
+fi
 
 {
   echo "| Copy of the plugin | Install check | Time |"
