@@ -597,14 +597,20 @@ async function dockerVolume(ctx) {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // GHOST Protocol's own commands
 
-/** `docker run --rm -v gp-<slug>-data:/data <IMAGE> init --name <name> --relay <url> --owner <hex>` */
+/**
+ * `docker run --rm -v gp-<slug>-data:/data <IMAGE> init --name <name> --relay <url> --owner <hex> [--agent <hex>]`. With `--agent`, the
+ * agent's key is Buzz Desktop's (the Desktop-key type): no key is made, the volume is marked bridged, and the given key is printed. A
+ * volume that holds a key of its own is refused, as GHOST Protocol refuses it.
+ */
 async function init(ctx, { flags, image, volume, command, detached }) {
   if (detached || !flag(flags, "--rm") || flags["--name"] || flags["--restart"]) {
     throw new Refused("`init` runs as `docker run --rm -v gp-<slug>-data:/data <IMAGE> init ...`, without -d, --name or --restart");
   }
   if (command[0] !== "init") throw new Refused(`${plainWord(command[0])} is not a command of the image the interface lists (init)`);
-  const { flags: given, rest } = parseFlags(command.slice(1), { value: ["--name", "--relay", "--owner"] });
-  if (rest.length) throw new Refused("`init` takes only --name, --relay and --owner");
+  const { flags: given, rest } = parseFlags(command.slice(1), { value: ["--name", "--relay", "--owner", "--agent"] });
+  if (rest.length) throw new Refused("`init` takes only --name, --relay, --owner and --agent");
+  const agent = single(given, "--agent", "--agent");
+  if (agent !== undefined && !HEX64.test(agent)) throw new Refused("--agent must be 64 lower-case hex characters");
   const name = single(given, "--name", "--name");
   const relay = single(given, "--relay", "--relay");
   const owner = single(given, "--owner", "--owner");
@@ -619,12 +625,16 @@ async function init(ctx, { flags, image, volume, command, detached }) {
   if (problem) throw new GpError(problem.code, problem.message);
   const pubkey = withState(dir, (state) => {
     implicitPull(state, image, output);
-    const data = state.volumes[volume.name] ?? {
+    const had = state.volumes[volume.name];
+    if (agent !== undefined && had && !had.bridged) throw new GpError("init-failed", "this volume holds an agent key already: an agent whose key Buzz Desktop holds needs a volume of its own");
+    if (agent === undefined && had?.bridged) throw new GpError("init-failed", "this volume is a Desktop bridge agent's: its key is Buzz Desktop's, so give --agent");
+    // A bridged agent needs no attestation tag: Desktop attaches the owner's to everything it signs.
+    const data = had ?? (agent !== undefined ? { pubkey: agent, bridged: true, claude: scenario.claude, tagAccepted: true, loginAttempts: 0 } : {
       pubkey: sha256(`agent-key:${volume.name}:${++state.counter}`),
       claude: scenario.claude,
       tagAccepted: false,
       loginAttempts: 0,
-    };
+    });
     // Running init again keeps the key; the other settings are the latest given.
     Object.assign(data, { name, relay, owner });
     state.volumes[volume.name] = data;
@@ -671,6 +681,30 @@ async function gpAuthTag(ctx, name) {
     if (volume.claude === "active") container.connectingLeft = scenario.connectingPolls;
   });
   gp.pair("AUTH_TAG", "accepted");
+  return 0;
+}
+
+/**
+ * `docker exec -i gp-<slug> gp bridge`: the Desktop bridge's container end, for a bridged volume only. It says its hello, reads the
+ * plugin's (which must name the volume's agent), and ends: the plugin starts it again. The bridge's lines are the plugin's unit tests'.
+ */
+async function gpBridge(ctx, name) {
+  const { output } = ctx;
+  let agent;
+  onContainer(ctx, name, ({ volume }) => {
+    if (!volume.bridged) throw new GpError("not-bridged", "this agent's key is in its volume, not Buzz Desktop's: it has no bridge");
+    agent = volume.pubkey;
+  });
+  if (!ctx.interactive) throw new Refused("`gp bridge` runs with -i: its stdin is the plugin's");
+  output.out(`${JSON.stringify({ t: "hello", v: 1 })}\n`);
+  const text = await ctx.readLine(true);
+  let hello;
+  try {
+    hello = JSON.parse(text);
+  } catch {
+    hello = null;
+  }
+  if (hello?.t !== "hello" || hello.v !== 1 || hello.agent !== agent) throw new Refused("the plugin's first line on the bridge is its hello, naming the agent");
   return 0;
 }
 
@@ -839,7 +873,7 @@ function gpUpdate(ctx, name, action) {
 
 // The words of the `gp` commands the interface lists. Anything else after `gp` may be a secret given by mistake, as an argument and not on
 // stdin: it is neither shown in a message nor kept in the call log.
-const GP_WORDS = { "auth-tag": ["set"], claude: ["status", "login", "token"], status: ["--json"], update: ["request", "rollback"] };
+const GP_WORDS = { "auth-tag": ["set"], claude: ["status", "login", "token"], status: ["--json"], update: ["request", "rollback"], bridge: [] };
 
 function describeGp(command) {
   const [group, action] = command;
@@ -853,7 +887,7 @@ function describeGp(command) {
 // token put in an environment flag, a `--token` flag, a container's or an image's place or a stray word, is `<not logged>`.
 const LOGGED_WORDS = [
   /^(exec|version|pull|run|restart|stop|rm|inspect|volume|init|gp)$/, // the commands
-  /^(-d|--detach|--rm|--name|--restart|-v|--volume|-i|--interactive|-f|--force|--format|--target|--relay|--owner)$/, // the flags the interface lists
+  /^(-d|--detach|--rm|--name|--restart|-v|--volume|-i|--interactive|-f|--force|--format|--target|--relay|--owner|--agent)$/, // the flags the interface lists
   /^gp-[a-z0-9-]+(\.updater|-data(:\/data)?)?$/, // containers, the helper, the data volume and its mount
   /^unless-stopped$/,
   /^\/var\/run\/docker\.sock:\/var\/run\/docker\.sock$/,
@@ -886,10 +920,12 @@ async function dockerExec(ctx) {
     (group === "auth-tag" && action === "set" && !extra.length && "auth-tag") ||
     (group === "claude" && ["status", "login", "token"].includes(action) && !extra.length && `claude-${action}`) ||
     (group === "status" && action === "--json" && !extra.length && "status") ||
-    (group === "update" && ["request", "rollback"].includes(action) && !extra.length && `update-${action}`);
+    (group === "update" && ["request", "rollback"].includes(action) && !extra.length && `update-${action}`) ||
+    (group === "bridge" && action === undefined && "bridge");
   if (!step) throw new Refused(`${describeGp(command)} is not a command of the interface`);
   await wait(ctx.scenario, step);
   if (step === "auth-tag") return gpAuthTag(ctx, name);
+  if (step === "bridge") return gpBridge(ctx, name);
   if (step === "status") return gpStatus(ctx, name);
   if (group === "claude") return gpClaude(ctx, name, action);
   return gpUpdate(ctx, name, action);

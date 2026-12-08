@@ -80,7 +80,7 @@ export async function openForm(page) {
   const dialog = dialogOf(page);
   await expect(dialog).toBeVisible();
   await dialog.getByRole("combobox", { name: "Harness" }).click();
-  await page.getByRole("option", { name: "Megatech" }).click();
+  await page.getByRole("option", { name: "Megatech", exact: true }).click();
   await expect(form(page)).toBeVisible();
   return dialog;
 }

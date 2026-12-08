@@ -53,6 +53,16 @@ export const commands = {
   init: (slug: string, name: string, relay: string, owner: string): Call =>
     make(PROCESS.runInit, "run", "--rm", "-v", `${volumeOf(slug)}:/data`, pinned(), "init", "--name", name, "--relay", relay, "--owner", owner),
 
+  /**
+   * Sets up the volume of an agent whose key Buzz Desktop holds (the Desktop-key type, src/bridge/): no key is made in it, and its
+   * public key is the one given. A volume that holds a key already is refused by GHOST Protocol.
+   */
+  initBridged: (slug: string, name: string, relay: string, owner: string, agent: string): Call =>
+    make(PROCESS.runInit, "run", "--rm", "-v", `${volumeOf(slug)}:/data`, pinned(), "init", "--name", name, "--relay", relay, "--owner", owner, "--agent", agent),
+
+  /** The container's end of the Desktop bridge: its stdin and stdout are the bridge's lines (src/bridge/link.ts). */
+  bridge: (slug: string): Call => make(PROCESS.exec, "exec", "-i", containerOf(slug), "gp", "bridge"),
+
   /** The container's state, or docker's "no such object" when it is not there. The helper's too: it is a container. */
   state: (container: string): Call => make(PROCESS.inspectState, "inspect", "--format", "{{.State.Status}}", container),
 
