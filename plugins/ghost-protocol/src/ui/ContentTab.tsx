@@ -5,7 +5,7 @@
 import type { Relay, TabAgent } from "../agents.d";
 import type { Host } from "../buzz";
 import { cancelOrder, getMachine, mediaLink, PLATFORMS, socialsLink, uploadLink, type Machine, type Platform } from "../content/api";
-import { canCancel, CANCEL, cancelFailure } from "../content/cancel";
+import { canCancel, CANCEL, cancelFailure, cancelScreen } from "../content/cancel";
 import { mediaOrigin, NOT_STARTED_AGAIN, sessionDeps, type MachineDeps } from "../content/machine";
 import { objectKey, pickVideo, readListing, safeName, sizeText, uploadFile, type Folder, type MediaFile } from "../content/media";
 import { withSession } from "../content/session";
@@ -65,7 +65,7 @@ export function createContentTab(deps: ContentTabDeps) {
     const [problem, setProblem] = React.useState("");
     const [look, setLook] = React.useState(0);
     // The cancel: nothing is sent until the owner says yes to the ask.
-    const [cancelStep, setCancelStep] = React.useState<"idle" | "asking" | "working" | "done">("idle");
+    const [cancelStep, setCancelStep] = React.useState<"idle" | "asking" | "working" | "done" | "pending">("idle");
     const [cancelProblem, setCancelProblem] = React.useState("");
 
     const machineDeps: MachineDeps = { host, store, owner: () => viewer ?? "", now };
@@ -80,8 +80,9 @@ export function createContentTab(deps: ContentTabDeps) {
       setCancelStep("working");
       setCancelProblem("");
       call((token, api) => cancelOrder(api, token, orderId))
-        .then(() => {
-          setCancelStep("done");
+        .then((cancelled) => {
+          // The machine and the order are ended either way; the subscription is said to have ended only when the service says it has.
+          setCancelStep(cancelScreen(cancelled));
           setLook((n) => n + 1);
         })
         .catch((error: unknown) => {
@@ -163,6 +164,11 @@ export function createContentTab(deps: ContentTabDeps) {
           {cancelStep === "done" && (
             <p className="gp-hint" role="status" data-gp="cancel-done">
               {CANCEL.done}
+            </p>
+          )}
+          {cancelStep === "pending" && (
+            <p className="gp-hint gp-problem" role="alert" data-gp="cancel-pending">
+              {CANCEL.notEnded}
             </p>
           )}
           <p className="gp-hint">{CANCEL.deleting}</p>

@@ -1,7 +1,7 @@
 // The Megatech part of Buzz's "New agent" dialog: which agent to make (a personal agent on this computer, a hosted one that is coming
-// soon, a content machine, or Ripper, which are bought from Megatech and run on Megatech's machine), then, for the personal agent on this
-// computer, the Claude account, the question about updating itself, and the steps of Create as they happen; for a content machine or
-// Ripper, their own form (src/ui/ContentForm.tsx), which holds Create back until its order is paid. Buzz owns the dialog, the name, the avatar and the Create
+// soon, or Ripper, which is bought from Megatech and runs on Megatech's machine; the content machine is retired and is not offered), then, for
+// the personal agent on this computer, the Claude account, the question about updating itself, and the steps of Create as they happen; for
+// Ripper, its own form (src/ui/ContentForm.tsx), which holds Create back until its order is paid. Buzz owns the dialog, the name, the avatar and the Create
 // button; this holds the type's own choices and reports through `onReadyChange` when they are enough for Create.
 import type { ComponentType, ReactNode } from "react";
 import type { AgentCreateProps } from "../agents.d";
@@ -35,7 +35,7 @@ export function createParts(progress: Progress, secrets: Secrets, ContentForm?: 
     const claude = view.steps.find((step) => step.id === "claude");
     // Done in this dialog: the agent already has its sign-in (a press of Create after a later step failed needs no token again).
     const signedIn = claude?.state === "done";
-    // A hosted machine, the content machine or Ripper: both are bought and made the same way.
+    // A hosted machine, which is Ripper: a config that says "content" and names no product is a content machine of before it was retired, which this form no longer offers and still reads.
     const content = config.machine === "content";
     const product = productOf(config);
     const ready = !content && config.selfUpdate !== null && (config.claudeWay === "login" || signedIn || tokenFit(token));
@@ -74,11 +74,6 @@ export function createParts(progress: Progress, secrets: Secrets, ContentForm?: 
             <span className="gp-soon">coming soon</span>
           </label>
           <p className="gp-hint gp-detail">Would run on a megatech machine, not on your computer.</p>
-          <label className="gp-choice">
-            <input type="radio" name="gp-machine" value="content" checked={content && product === "content"} onChange={() => onChange(withProduct(config, "content"))} />
-            <span>Content machine, hosted</span>
-          </label>
-          <p className="gp-hint gp-detail">Runs on a megatech machine, not on your computer.</p>
           <label className="gp-choice">
             <input type="radio" name="gp-machine" value="ripper" checked={content && product === "ripper"} onChange={() => onChange(withProduct(config, "ripper"))} />
             <span>Ripper, hosted</span>
