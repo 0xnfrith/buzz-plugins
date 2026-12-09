@@ -89,7 +89,7 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
           // The name typed here is the agent's for good: a name the order service would refuse is refused now, before anything is sent, and the order (or the claim code) is kept.
           const named = agentNameOf(name);
           if (named === null) throw new CreateError(NAME_PROBLEM);
-          const machine = "claim" in hosted ? await provisionClaim(machineDeps, { community, name: named, signal }) : await provisionContent(machineDeps, { community, orderId: hosted.orderId, name: named, signal });
+          const machine = "claim" in hosted ? await provisionClaim(machineDeps, { community, name: named, signal }) : await provisionContent(machineDeps, { community, orderId: hosted.orderId, name: named, signal, product: productOf(config) });
           return { pubkey: machine.agentPubkey };
         }
         const { selfUpdate } = chosen(config);

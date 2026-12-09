@@ -7,10 +7,10 @@
 import type { Relay } from "../agents.d";
 import type { Host } from "../buzz";
 import type { Order } from "../content/api";
-import { sessionDeps, type MachineDeps } from "../content/machine";
+import { apiHost, sessionDeps, type MachineDeps } from "../content/machine";
 import { activeOrderId, CLOSED_TEXT, isPaid, orderFor, parseOrderId, readyFor, stageOf, waitForPaid } from "../content/order";
 import { signIn, withSession } from "../content/session";
-import { buyUrl, communityOf, readOverride, stageFor, writeOverride } from "../content/stage";
+import { buyUrl, communityOf, readOverride, STAGES, stageFor, writeOverride } from "../content/stage";
 import { claimCodeOf, scopeOf, type ContentStore } from "../content/store";
 import { sleep } from "../gp/host";
 import { productOf, withClaim, type Config } from "../gp/config";
@@ -133,15 +133,24 @@ export function createContentForm(deps: ContentFormDeps) {
       store.setPurchase(scope, { ...kept, orderId: id, ...(product !== "content" ? { product } : {}) });
       setAgain((n) => n + 1);
     };
-    // The tester's switch: a purchase begun on one stage is no use on the other, so it starts over.
+    // The tester's switch: a purchase begun on one stage is no use on the other, so it starts over. A claim code typed in is kept: it is
+    // the person's to send to whichever stage the switch says.
     const useStaging = (on: boolean) => {
       // Off is "no override", unless the community is itself a staging one: then it has to say production.
       writeOverride(on ? "staging" : community !== undefined && stageFor(community, null) === "staging" ? "production" : null);
       setOverride(readOverride());
-      if (who !== undefined) store.clearPurchase(scope);
+      if (who !== undefined && !claiming) store.clearPurchase(scope);
       setOrder(undefined);
       setProblem("");
     };
+    // The same switch wherever the stage is used: under "Buy it for yourself", and on the claim screen whenever the stage is not
+    // production, since the override is kept on this computer and a claim code bought on one stage is unknown to the other.
+    const stagingSwitch = (off: boolean) => (
+      <label className="gp-row" data-gp="staging-switch">
+        <input type="checkbox" checked={stage === "staging"} disabled={off} onChange={(event) => useStaging(event.target.checked)} />
+        <span>Use Megatech staging (for testers)</span>
+      </label>
+    );
     const startOver = () => {
       store.clearPurchase(scope);
       setOrder(undefined);
@@ -190,6 +199,14 @@ export function createContentForm(deps: ContentFormDeps) {
           <fieldset className="gp-create-group" data-gp="claim">
             <legend>Your claim code</legend>
             <p className="gp-hint">{CLAIM_NOTE}</p>
+            {stage !== "production" && (
+              <>
+                <p className="gp-hint" role="status" data-gp="claim-stage">
+                  Megatech staging is on: this code goes to {apiHost(STAGES[stage].api)}, Megatech&rsquo;s test site, and a code bought on {apiHost(STAGES.production.site)} is unknown there. Turn it off to use a code you were given.
+                </p>
+                {stagingSwitch(busy || disabled)}
+              </>
+            )}
             {claimCode !== undefined ? (
               <div className="gp-create-fields" data-gp="claim-ready">
                 <p className="gp-hint" role="status">
@@ -255,10 +272,7 @@ export function createContentForm(deps: ContentFormDeps) {
               <p className="gp-hint">
                 It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech&rsquo;s website; this form waits for the payment.
               </p>
-              <label className="gp-row" data-gp="staging-switch">
-                <input type="checkbox" checked={stage === "staging"} disabled={off} onChange={(event) => useStaging(event.target.checked)} />
-                <span>Use Megatech staging (for testers)</span>
-              </label>
+              {stagingSwitch(off)}
               {stage === "staging" && (
                 <p className="gp-hint" data-gp="staging-note">
                   Staging is Megatech&rsquo;s test site: pay with the test card 4242 4242 4242 4242, any future date and any CVC, and nothing is charged. Keep this on while you use a machine bought here.

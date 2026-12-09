@@ -3,6 +3,7 @@
 // so each is safe to repeat. `remove` retires the machine. Megatech holds the agent's key: the plugin never sees it.
 import type { OwnerAuthorization } from "../buzz";
 import type { Host } from "../buzz";
+import type { Product } from "../gp/config";
 import { activateMachine, ContentError, createApi, createMachine, redeemClaim, removeMachine, type Machine } from "./api";
 import { withSession, type SessionDeps } from "./session";
 import { readOverride, STAGES, stageFor } from "./stage";
@@ -29,10 +30,10 @@ export function sessionDeps(deps: MachineDeps, community: string, signal?: Abort
 export const mediaOrigin = (deps: MachineDeps, community: string): string => STAGES[stageOf(deps, community)].media;
 
 /** `POST /v1/machines` for the paid order the form found, under the name typed in New agent (already checked: src/content/name.ts): resolves with the agent's public key. */
-export async function provisionContent(deps: MachineDeps, input: Readonly<{ community: string; orderId: string; name: string; signal: AbortSignal }>): Promise<Machine> {
+export async function provisionContent(deps: MachineDeps, input: Readonly<{ community: string; orderId: string; name: string; signal: AbortSignal; product?: Product }>): Promise<Machine> {
   const session = sessionDeps(deps, input.community, input.signal);
   const machine = await withSession(session, (token) => createMachine(session.api, token, input.orderId, input.community, input.name));
-  deps.store.setMachine(machine.agentPubkey, { community: input.community, orderId: machine.orderId || input.orderId });
+  deps.store.setMachine(machine.agentPubkey, { community: input.community, orderId: machine.orderId || input.orderId, ...(input.product === "ripper" || input.product === "personal" ? { product: input.product } : {}) });
   // The purchase stays until the machine is started: if `activate` fails, Back still shows the paid order.
   return machine;
 }
@@ -42,6 +43,18 @@ export const NO_CLAIM_CODE = "Enter the claim code you were given first, in this
 
 /** What Create says of a claim code Megatech does not take: one unknown, expired, replaced by a newer one, or redeemed by another Buzz key. Megatech gives one answer for all of them. */
 export const CLAIM_REFUSED = "Megatech did not take that claim code: it may be mistyped, expired, replaced by a newer one, or used by another Buzz account. Check it, or ask the person who bought it for a new code.";
+
+/** The host of a stage's order service, as a refusal names it. */
+export const apiHost = (api: string): string => {
+  try {
+    return new URL(api).host;
+  } catch {
+    return api;
+  }
+};
+
+/** The refusal with the order service it asked: a code bought on one stage is unknown to the other, and the stage override is on this computer only (src/content/stage.ts). */
+export const claimRefused = (api: string): string => `${CLAIM_REFUSED} This computer asked ${apiHost(api)}.`;
 
 /** `POST /v1/claims/redeem` for the claim code this computer holds for the owner: resolves with the agent's public key. The code's order goes into the purchase, so `activate` clears it once the machine starts, and a failed start may
  * redeem the same code again (the order service lets the same key resume). */
@@ -54,10 +67,10 @@ export async function provisionClaim(deps: MachineDeps, input: Readonly<{ commun
   try {
     machine = await withSession(session, (token) => redeemClaim(session.api, token, code, input.community, input.name));
   } catch (error) {
-    if (error instanceof ContentError && error.code === "invalid_code") throw new ContentError(error.code, error.status, CLAIM_REFUSED);
+    if (error instanceof ContentError && error.code === "invalid_code") throw new ContentError(error.code, error.status, claimRefused(STAGES[stageOf(deps, input.community)].api));
     throw error;
   }
-  deps.store.setMachine(machine.agentPubkey, { community: input.community, orderId: machine.orderId });
+  deps.store.setMachine(machine.agentPubkey, { community: input.community, orderId: machine.orderId, product: "personal" });
   deps.store.setPurchase(scope, { claimCode: code, orderId: machine.orderId, product: "personal" });
   return machine;
 }
@@ -70,7 +83,7 @@ export async function activateContent(deps: MachineDeps, input: Readonly<{ pubke
   const session = sessionDeps(deps, input.community, input.signal);
   try {
     const machine = await withSession(session, (token) => activateMachine(session.api, token, input.pubkey, input.auth));
-    deps.store.setMachine(input.pubkey, { community: input.community, orderId: machine.orderId });
+    deps.store.setMachine(input.pubkey, { ...deps.store.machine(input.pubkey), community: input.community, orderId: machine.orderId });
     // The purchase is spent: the next New agent dialog starts a new one and does not offer this order (Buzz would refuse its machine's
     // key). Only this order's: a newer purchase under way is left alone.
     const scope = scopeOf(input.community, session.owner);

@@ -99,6 +99,39 @@ test("Personal agent, hosted is bought, or redeemed from a claim code: the code 
   await expect(submit).toBeDisabled();
 });
 
+test("the staging switch left on under Buy it for yourself is shown on the claim screen with the host the code goes to, and turning it off there clears it and keeps the code", async ({ page, app }) => {
+  const fake = await arrange(page, app);
+  const dialog = await openForm(page);
+  const override = () => page.evaluate(() => localStorage.getItem("megatech.ghost-protocol.content-stage"));
+  await dialog.getByPlaceholder("Name").fill("Pal");
+  await form(page).getByRole("radio", { name: /^Personal agent, hosted/ }).check();
+  const ways = form(page).locator('[data-gp="personal-way"]');
+  // On production, the claim screen has no stage line and no switch.
+  await ways.getByRole("radio", { name: "I have a claim code" }).check();
+  const claim = form(page).locator('[data-gp="claim"]');
+  await expect(claim).toContainText("The person who paid keeps the subscription");
+  await expect(claim.locator('[data-gp="claim-stage"]')).toHaveCount(0);
+  await expect(claim.locator('[data-gp="staging-switch"]')).toHaveCount(0);
+  // A tester turns staging on under Buy it for yourself, then goes to the claim code: the switch is still on, and the claim screen says so.
+  await ways.getByRole("radio", { name: "Buy it for yourself" }).check();
+  await form(page).getByRole("checkbox", { name: "Use Megatech staging (for testers)" }).check();
+  expect(await override()).toBe("staging");
+  await ways.getByRole("radio", { name: "I have a claim code" }).check();
+  await expect(claim.locator('[data-gp="claim-stage"]')).toContainText("Megatech staging is on: this code goes to content-api.megatech-staging.systems");
+  const switchHere = claim.getByRole("checkbox", { name: "Use Megatech staging (for testers)" });
+  await expect(switchHere).toBeChecked();
+  await claim.getByLabel("Claim code").fill("01234-56789-abcde-fghjk-mnpqr-s");
+  await claim.getByRole("button", { name: "Use this code" }).click();
+  await expect(claim.locator('[data-gp="claim-ready"]')).toContainText("Claim code entered");
+  // Off here: back to production, the line and the switch go (so it is clicked, not unchecked: there is no switch left to read back), and the code typed in is kept.
+  await switchHere.click();
+  expect(await override()).toBeNull();
+  await expect(claim.locator('[data-gp="claim-stage"]')).toHaveCount(0);
+  await expect(claim.locator('[data-gp="claim-ready"]')).toContainText("Claim code entered");
+  await expect(dialog.getByRole("button", { name: "Create agent" })).toBeEnabled();
+  expect(fake.calls()).toEqual([]);
+});
+
 test("each choice says where it runs, the content machine is not offered, and Ripper, hosted shows its buy step, hides the personal agent's questions, and holds Create back until paid", async ({ page, app }) => {
   const fake = await arrange(page, app);
   const dialog = await openForm(page);
