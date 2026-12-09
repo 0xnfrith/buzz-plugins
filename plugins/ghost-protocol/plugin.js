@@ -214,6 +214,21 @@ async function createMachine(api, token, orderId, relayUrl, name) {
 		timeoutMs: SLOW_MS
 	}));
 }
+/** `POST /v1/claims/redeem`: a claim code someone bought for this key, redeemed for a machine whose owner is this key, under the name typed in New agent. The same key redeeming again answers the same machine (or a new one, when the first
+* failed to start); a code that is not good, or is another key's, is `invalid_code`. */
+async function redeemClaim(api, token, code, relayUrl, name) {
+	return machineOf(await api.call({
+		method: "POST",
+		path: "/v1/claims/redeem",
+		token,
+		body: {
+			code,
+			relayUrl,
+			name
+		},
+		timeoutMs: SLOW_MS
+	}));
+}
 /** `POST /v1/machines/{pubkey}/activate`: the owner's NIP-OA tag over the agent's key; starts the machine. A second call starts nothing. */
 async function activateMachine(api, token, pubkey, attestation) {
 	return machineOf(await api.call({
@@ -284,6 +299,12 @@ async function mediaLink(api, token, pubkey, op, key) {
 }
 // src/content/store.ts
 var KEY$1 = "megatech.ghost-protocol.content";
+/** A claim code as the person typed it, read the way Megatech reads it: groups and spaces out, any case, I and L as 1, O as 0, and 26 characters of Crockford's base32. Undefined for anything else. */
+function claimCodeOf(text) {
+	if (text.length > 64) return void 0;
+	const code = text.replace(/[\s-]/g, "").toUpperCase().replace(/[IL]/g, "1").replace(/O/g, "0");
+	return /^[0-9A-HJKMNP-TV-Z]{26}$/.test(code) ? code : void 0;
+}
 /** The key a session and a purchase are kept under: one per community and owner. */
 var scopeOf = (community, owner) => `${community}|${owner}`;
 var HEX32 = /^[0-9a-f]{32}$/;
@@ -316,11 +337,13 @@ function parse(text) {
 		} : {};
 		const order = typeof v.orderId === "string" && UUID$2.test(v.orderId) ? {
 			orderId: v.orderId,
-			...v.product === "ripper" ? { product: "ripper" } : {}
+			...v.product === "ripper" || v.product === "personal" ? { product: v.product } : {}
 		} : {};
-		if ("code" in code || "orderId" in order) purchases[scope] = {
+		const claim = typeof v.claimCode === "string" && claimCodeOf(v.claimCode) === v.claimCode ? { claimCode: v.claimCode } : {};
+		if ("code" in code || "orderId" in order || "claimCode" in claim) purchases[scope] = {
 			...code,
-			...order
+			...order,
+			...claim
 		};
 	}
 	const machines = {};
@@ -491,7 +514,8 @@ function writeOverride(stage) {
 /** Each hosted machine's buy page on the website. */
 var BUY_PAGE = {
 	content: "/buy/content-machine/",
-	ripper: "/buy/ripper/"
+	ripper: "/buy/ripper/",
+	personal: "/buy/personal/"
 };
 /** The website's buy page for a code the plugin has proven: Megatech's sign-in and the payment are there. The content machine's, unless `product` is Ripper. */
 var buyUrl = (stage, code, product = "content") => `${STAGES[stage].site}${BUY_PAGE[product]}?code=${encodeURIComponent(code)}`;
@@ -518,6 +542,35 @@ async function provisionContent(deps, input) {
 	deps.store.setMachine(machine.agentPubkey, {
 		community: input.community,
 		orderId: machine.orderId || input.orderId
+	});
+	return machine;
+}
+/** What Create says when this computer holds no claim code for the signed-in owner. */
+var NO_CLAIM_CODE = "Enter the claim code you were given first, in this dialog, on this computer.";
+/** What Create says of a claim code Megatech does not take: one unknown, expired, replaced by a newer one, or redeemed by another Buzz key. Megatech gives one answer for all of them. */
+var CLAIM_REFUSED = "Megatech did not take that claim code: it may be mistyped, expired, replaced by a newer one, or used by another Buzz account. Check it, or ask the person who bought it for a new code.";
+/** `POST /v1/claims/redeem` for the claim code this computer holds for the owner: resolves with the agent's public key. The code's order goes into the purchase, so `activate` clears it once the machine starts, and a failed start may
+* redeem the same code again (the order service lets the same key resume). */
+async function provisionClaim(deps, input) {
+	const session = sessionDeps(deps, input.community, input.signal);
+	const scope = scopeOf(input.community, session.owner);
+	const code = deps.store.purchase(scope)?.claimCode;
+	if (code === void 0) throw new ContentError("invalid_code", 400, NO_CLAIM_CODE);
+	let machine;
+	try {
+		machine = await withSession(session, (token) => redeemClaim(session.api, token, code, input.community, input.name));
+	} catch (error) {
+		if (error instanceof ContentError && error.code === "invalid_code") throw new ContentError(error.code, error.status, CLAIM_REFUSED);
+		throw error;
+	}
+	deps.store.setMachine(machine.agentPubkey, {
+		community: input.community,
+		orderId: machine.orderId
+	});
+	deps.store.setPurchase(scope, {
+		claimCode: code,
+		orderId: machine.orderId,
+		product: "personal"
 	});
 	return machine;
 }
@@ -1028,27 +1081,40 @@ var startingConfig = (leads = CLAUDE_LEADS) => ({
 /** What Create says of a content machine whose order is not paid yet. */
 var CONTENT_NOT_PAID = "Buy the content machine first: Create agent waits until the order is paid.";
 /** Which hosted machine a config chose: Ripper when it says so, the content machine otherwise. */
-var productOf = (config) => typeof config === "object" && config !== null && config.product === "ripper" ? "ripper" : "content";
+function productOf(config) {
+	const product = typeof config === "object" && config !== null ? config.product : void 0;
+	return product === "ripper" || product === "personal" ? product : "content";
+}
 /**
 * The config for a hosted machine of `product`. Choosing the other one drops the paid order: an order is bought on one product's page, and
 * the machine Create makes is the order's, whatever the form says.
 */
 function withProduct(config, product) {
-	const { product: _was, orderId, ...rest } = config;
+	const { product: _was, orderId, claim, ...rest } = config;
 	const same = productOf(config) === product && config.machine === "content";
 	return {
 		...rest,
 		machine: "content",
-		...product === "ripper" ? { product } : {},
-		...same && orderId !== void 0 ? { orderId } : {}
+		...product !== "content" ? { product } : {},
+		...same && orderId !== void 0 ? { orderId } : {},
+		...same && claim === true ? { claim } : {}
 	};
+}
+/** The config of a hosted personal agent made from a claim code (`on`), or bought by its owner (`!on`): a change of way drops the order. */
+function withClaim(config, on) {
+	const { orderId: _order, claim: _claim, ...rest } = withProduct(config, "personal");
+	return on ? {
+		...rest,
+		claim: true
+	} : rest;
 }
 /** Whether a saved config is a content machine's. */
 var isContent = (config) => typeof config === "object" && config !== null && config.machine === "content";
-/** A content machine's paid order, or why there is none. */
+/** A content machine's paid order, a hosted personal agent's claim, or why there is neither. */
 function contentFrom(config) {
 	const value = typeof config === "object" && config !== null ? config : {};
 	if (value.machine !== "content") return { problem: "Choose which agent to make." };
+	if (value.claim === true && value.product === "personal") return { claim: true };
 	if (typeof value.orderId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value.orderId)) return { problem: CONTENT_NOT_PAID };
 	return { orderId: value.orderId };
 }
@@ -2105,6 +2171,12 @@ var sleep = (ms, signal) => new Promise((resolve) => {
 });
 // src/agent-type.ts
 var TYPE_ID = "ghost-protocol";
+/** What Buzz's agent list says of a hosted machine, by its product. */
+var SUMMARY = {
+	content: "Content machine, hosted by Megatech",
+	ripper: "Ripper, hosted by Megatech",
+	personal: "Personal agent, hosted by Megatech"
+};
 function agentType(deps) {
 	const { host, relay, progress, secrets, book, content } = deps;
 	const startOrThrow = () => {
@@ -2135,10 +2207,10 @@ function agentType(deps) {
 		owner: ownerOf,
 		now: () => Date.now()
 	};
-	const orderOf = (config) => {
+	const hostedOf = (config) => {
 		const result = contentFrom(config);
 		if ("problem" in result) throw new CreateError(result.problem);
-		return result.orderId;
+		return result;
 	};
 	const chosen = (config) => {
 		const result = chosenFrom(config);
@@ -2148,20 +2220,24 @@ function agentType(deps) {
 	return {
 		id: TYPE_ID,
 		title: "Megatech",
-		description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or Ripper, hosted by Megatech.",
+		description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer or hosted by Megatech, or Ripper, hosted by Megatech.",
 		defaults: () => ({ config: startingConfig() }),
-		summary: (agent) => isContent(agent.config) ? productOf(agent.config) === "ripper" ? "Ripper, hosted by Megatech" : "Content machine, hosted by Megatech" : "On this computer",
+		summary: (agent) => isContent(agent.config) ? SUMMARY[productOf(agent.config)] : "On this computer",
 		...deps.CreateConfiguration ? { CreateConfiguration: deps.CreateConfiguration } : {},
 		...deps.Create ? { Create: deps.Create } : {},
 		remote: {
 			async provision({ name, community, config, signal }) {
 				if (isContent(config)) {
-					const orderId = orderOf(config);
+					const hosted = hostedOf(config);
 					const named = agentNameOf(name);
 					if (named === null) throw new CreateError(NAME_PROBLEM);
-					return { pubkey: (await provisionContent(machineDeps, {
+					return { pubkey: ("claim" in hosted ? await provisionClaim(machineDeps, {
 						community,
-						orderId,
+						name: named,
+						signal
+					}) : await provisionContent(machineDeps, {
+						community,
+						orderId: hosted.orderId,
 						name: named,
 						signal
 					})).agentPubkey };
@@ -2179,7 +2255,7 @@ function agentType(deps) {
 			},
 			async activate({ pubkey, name, community, auth, config, signal }) {
 				if (isContent(config)) {
-					orderOf(config);
+					hostedOf(config);
 					await activateContent(machineDeps, {
 						pubkey,
 						community,
@@ -2972,17 +3048,13 @@ function createParts(progress, secrets, ContentForm, folders) {
 				claudeWay: config.claudeWay,
 				...config.folders ? { folders: config.folders } : {}
 			})
-		}), /* @__PURE__ */ React.createElement("span", null, "Personal agent, this computer")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Runs in Docker, on your own computer."), /* @__PURE__ */ React.createElement("label", {
-			className: "gp-choice",
-			"aria-disabled": "true"
-		}, /* @__PURE__ */ React.createElement("input", {
+		}), /* @__PURE__ */ React.createElement("span", null, "Personal agent, this computer")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Runs in Docker, on your own computer."), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
 			type: "radio",
 			name: "gp-machine",
 			value: "personal-hosted",
-			checked: false,
-			disabled: true,
-			readOnly: true
-		}), /* @__PURE__ */ React.createElement("span", null, "Personal agent, hosted"), /* @__PURE__ */ React.createElement("span", { className: "gp-soon" }, "coming soon")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Would run on a megatech machine, not on your computer."), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
+			checked: content && product === "personal",
+			onChange: () => onChange(withProduct(config, "personal"))
+		}), /* @__PURE__ */ React.createElement("span", null, "Personal agent, hosted")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Runs on a megatech machine, not on your computer. Buy it, or use a claim code someone bought for you."), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
 			type: "radio",
 			name: "gp-machine",
 			value: "ripper",
@@ -2997,7 +3069,7 @@ function createParts(progress, secrets, ContentForm, folders) {
 			className: "gp-hint",
 			role: "status",
 			"data-gp": "content-machine"
-		}, "This Buzz cannot make ", product === "ripper" ? "Ripper" : "a content machine", ".") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("fieldset", { className: "gp-create-group" }, /* @__PURE__ */ React.createElement("legend", null, "Your Claude account"), /* @__PURE__ */ React.createElement("p", {
+		}, "This Buzz cannot make ", product === "ripper" ? "Ripper" : product === "personal" ? "a hosted personal agent" : "a content machine", ".") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("fieldset", { className: "gp-create-group" }, /* @__PURE__ */ React.createElement("legend", null, "Your Claude account"), /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
 			role: "status",
 			"data-gp": "claude-status"
@@ -3962,8 +4034,11 @@ var CLAUDE_NOTE = "Once it runs, the agent sends you a direct message with a “
 /** The legend of the buy step: what is being bought. */
 var BUY_LEGEND = {
 	content: "Buy a content machine",
-	ripper: "Buy Ripper"
+	ripper: "Buy Ripper",
+	personal: "Buy a hosted personal agent"
 };
+/** What the person reads about a hosted personal agent someone else bought for them: whose it is, and who pays. */
+var CLAIM_NOTE = "Someone bought this agent for you and gave you a claim code. The agent is yours: only your Buzz account can start it and give it work. The person who paid keeps the subscription, and if they end it, your agent is stopped (it is kept, not deleted).";
 var messageOf$1 = (error) => error instanceof Error ? error.message : String(error);
 var timeOf = (ms) => new Date(ms).toLocaleTimeString([], {
 	hour: "2-digit",
@@ -4005,7 +4080,9 @@ function createContentForm(deps) {
 		};
 		const orderId = activeOrderId(orderFor(purchase, product), config.orderId);
 		const paid = isPaid(order, orderId);
-		const ready = readyFor(config.orderId, order);
+		const claiming = product === "personal" && config.claim === true;
+		const claimCode = purchase?.claimCode;
+		const ready = claiming ? claimCode !== void 0 : readyFor(config.orderId, order);
 		React.useEffect(() => {
 			onReadyChange?.(ready);
 		}, [ready, onReadyChange]);
@@ -4021,7 +4098,7 @@ function createContentForm(deps) {
 			config.orderId
 		]);
 		React.useEffect(() => {
-			if (who === void 0 || orderId === void 0) return;
+			if (who === void 0 || orderId === void 0 || claiming) return;
 			const abort = new AbortController();
 			const session = sessionDeps(machineDeps, who.community, abort.signal, who.owner);
 			setProblem("");
@@ -4076,7 +4153,7 @@ function createContentForm(deps) {
 			store.setPurchase(scope, {
 				...kept,
 				orderId: id,
-				...product === "ripper" ? { product } : {}
+				...product !== "content" ? { product } : {}
 			});
 			setAgain((n) => n + 1);
 		};
@@ -4097,11 +4174,85 @@ function createContentForm(deps) {
 				machine: "content"
 			});
 		};
+		const [typed, setTyped] = React.useState("");
+		const useClaim = () => {
+			const read = claimCodeOf(typed);
+			if (read === void 0) {
+				setProblem("That is not a claim code. It is 26 letters and digits, often written in groups with dashes.");
+				return;
+			}
+			setTyped("");
+			setProblem("");
+			store.setPurchase(scope, { claimCode: read });
+		};
+		const chooseWay = (claim) => {
+			store.clearPurchase(scope);
+			setOrder(void 0);
+			setProblem("");
+			onChange(withClaim(config, claim));
+		};
+		const ways = product === "personal" ? /* @__PURE__ */ React.createElement("fieldset", {
+			className: "gp-create-group",
+			"data-gp": "personal-way",
+			disabled: busy || disabled
+		}, /* @__PURE__ */ React.createElement("legend", null, "How you get it"), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
+			type: "radio",
+			name: "gp-personal-way",
+			value: "buy",
+			checked: !claiming,
+			onChange: () => chooseWay(false)
+		}), /* @__PURE__ */ React.createElement("span", null, "Buy it for yourself")), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
+			type: "radio",
+			name: "gp-personal-way",
+			value: "claim",
+			checked: claiming,
+			onChange: () => chooseWay(true)
+		}), /* @__PURE__ */ React.createElement("span", null, "I have a claim code"))) : null;
+		if (claiming) return /* @__PURE__ */ React.createElement(React.Fragment, null, ways, /* @__PURE__ */ React.createElement("fieldset", {
+			className: "gp-create-group",
+			"data-gp": "claim"
+		}, /* @__PURE__ */ React.createElement("legend", null, "Your claim code"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAIM_NOTE), claimCode !== void 0 ? /* @__PURE__ */ React.createElement("div", {
+			className: "gp-create-fields",
+			"data-gp": "claim-ready"
+		}, /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "status"
+		}, "Claim code entered. Press Create agent: Megatech makes your agent and starts it."), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			disabled: busy || disabled,
+			onClick: () => store.clearPurchase(scope)
+		}, "Use another code"))) : /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("input", {
+			className: "gp-input gp-grow",
+			type: "text",
+			autoComplete: "off",
+			spellCheck: false,
+			"aria-label": "Claim code",
+			placeholder: "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-X",
+			value: typed,
+			disabled: busy || disabled,
+			onChange: (event) => setTyped(event.target.value),
+			onKeyDown: (event) => {
+				if (event.key === "Enter") {
+					event.preventDefault();
+					useClaim();
+				}
+			}
+		}), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			disabled: busy || disabled || typed.trim() === "",
+			onClick: useClaim
+		}, "Use this code")), problem !== "" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint gp-problem",
+			role: "alert",
+			"data-gp": "content-problem"
+		}, problem)), /* @__PURE__ */ React.createElement("fieldset", { className: "gp-create-group" }, /* @__PURE__ */ React.createElement("legend", null, "Your Claude account"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAUDE_NOTE)));
 		const code = purchase?.code;
 		const live = code !== void 0 && (purchase?.codeExpiresAt ?? 0) > now();
 		const closed = order !== void 0 && order.id === orderId && stageOf(order.state) === "closed";
 		const off = busy || disabled;
-		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("fieldset", {
+		return /* @__PURE__ */ React.createElement(React.Fragment, null, ways, /* @__PURE__ */ React.createElement("fieldset", {
 			className: "gp-create-group",
 			"data-gp": "content-machine"
 		}, /* @__PURE__ */ React.createElement("legend", null, BUY_LEGEND[product]), orderId === void 0 || closed ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech’s website; this form waits for the payment."), /* @__PURE__ */ React.createElement("label", {
@@ -4722,7 +4873,6 @@ var CREATE_CSS = `
 .gp-create-fields { display: flex; flex-direction: column; gap: 6px; }
 .gp-choice { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .gp-choice[aria-disabled="true"] { opacity: 0.6; cursor: default; }
-.gp-soon { color: var(--gp-muted); font-size: 12px; }
 .gp-hint { margin: 0; color: var(--gp-muted); overflow-wrap: anywhere; }
 .gp-choice + .gp-detail { margin: -2px 0 4px 24px; font-size: 12px; }
 .gp-question { margin: 0; font-weight: 500; overflow-wrap: anywhere; }

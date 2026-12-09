@@ -11,9 +11,9 @@ import { sessionDeps, type MachineDeps } from "../content/machine";
 import { activeOrderId, CLOSED_TEXT, isPaid, orderFor, parseOrderId, readyFor, stageOf, waitForPaid } from "../content/order";
 import { signIn, withSession } from "../content/session";
 import { buyUrl, communityOf, readOverride, stageFor, writeOverride } from "../content/stage";
-import { scopeOf, type ContentStore } from "../content/store";
+import { claimCodeOf, scopeOf, type ContentStore } from "../content/store";
 import { sleep } from "../gp/host";
-import { productOf, type Config } from "../gp/config";
+import { productOf, withClaim, type Config } from "../gp/config";
 import { React } from "../react";
 
 export type ContentFormProps = Readonly<{
@@ -30,7 +30,11 @@ export const CLAUDE_NOTE =
   "Once it runs, the agent sends you a direct message with a “Sign in to Claude” link. Open it, sign in with your Claude account, and paste the code it shows back into that message thread.";
 
 /** The legend of the buy step: what is being bought. */
-export const BUY_LEGEND = { content: "Buy a content machine", ripper: "Buy Ripper" } as const;
+export const BUY_LEGEND = { content: "Buy a content machine", ripper: "Buy Ripper", personal: "Buy a hosted personal agent" } as const;
+
+/** What the person reads about a hosted personal agent someone else bought for them: whose it is, and who pays. */
+export const CLAIM_NOTE =
+  "Someone bought this agent for you and gave you a claim code. The agent is yours: only your Buzz account can start it and give it work. The person who paid keeps the subscription, and if they end it, your agent is stopped (it is kept, not deleted).";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const timeOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -68,7 +72,10 @@ export function createContentForm(deps: ContentFormDeps) {
     // The order pasted here for this product, or, once Create has started (and the purchase may be spent), the one the settings name.
     const orderId = activeOrderId(orderFor(purchase, product), config.orderId);
     const paid = isPaid(order, orderId);
-    const ready = readyFor(config.orderId, order);
+    // A hosted personal agent may come from a claim code instead of an order: then the code this computer holds is what Create needs.
+    const claiming = product === "personal" && config.claim === true;
+    const claimCode = purchase?.claimCode;
+    const ready = claiming ? claimCode !== undefined : readyFor(config.orderId, order);
     React.useEffect(() => {
       onReadyChange?.(ready);
     }, [ready, onReadyChange]);
@@ -79,7 +86,7 @@ export function createContentForm(deps: ContentFormDeps) {
 
     // Asks after the pasted order until it is paid or over. Paid puts it in the config, which is what Create reads.
     React.useEffect(() => {
-      if (who === undefined || orderId === undefined) return;
+      if (who === undefined || orderId === undefined || claiming) return;
       const abort = new AbortController();
       const session = sessionDeps(machineDeps, who.community, abort.signal, who.owner);
       setProblem("");
@@ -123,7 +130,7 @@ export function createContentForm(deps: ContentFormDeps) {
       setPasted("");
       setOrder(undefined);
       const { product: _other, ...kept } = purchase ?? {};
-      store.setPurchase(scope, { ...kept, orderId: id, ...(product === "ripper" ? { product } : {}) });
+      store.setPurchase(scope, { ...kept, orderId: id, ...(product !== "content" ? { product } : {}) });
       setAgain((n) => n + 1);
     };
     // The tester's switch: a purchase begun on one stage is no use on the other, so it starts over.
@@ -143,6 +150,96 @@ export function createContentForm(deps: ContentFormDeps) {
       onChange({ ...rest, machine: "content" });
     };
 
+    const [typed, setTyped] = React.useState("");
+    const useClaim = () => {
+      const read = claimCodeOf(typed);
+      if (read === undefined) {
+        setProblem("That is not a claim code. It is 26 letters and digits, often written in groups with dashes.");
+        return;
+      }
+      setTyped("");
+      setProblem("");
+      store.setPurchase(scope, { claimCode: read });
+    };
+    // The way a hosted personal agent comes: bought here by its owner, or from a claim code. A change of way starts over.
+    const chooseWay = (claim: boolean) => {
+      store.clearPurchase(scope);
+      setOrder(undefined);
+      setProblem("");
+      onChange(withClaim(config, claim));
+    };
+    const ways =
+      product === "personal" ? (
+        <fieldset className="gp-create-group" data-gp="personal-way" disabled={busy || disabled}>
+          <legend>How you get it</legend>
+          <label className="gp-choice">
+            <input type="radio" name="gp-personal-way" value="buy" checked={!claiming} onChange={() => chooseWay(false)} />
+            <span>Buy it for yourself</span>
+          </label>
+          <label className="gp-choice">
+            <input type="radio" name="gp-personal-way" value="claim" checked={claiming} onChange={() => chooseWay(true)} />
+            <span>I have a claim code</span>
+          </label>
+        </fieldset>
+      ) : null;
+
+    if (claiming) {
+      return (
+        <>
+          {ways}
+          <fieldset className="gp-create-group" data-gp="claim">
+            <legend>Your claim code</legend>
+            <p className="gp-hint">{CLAIM_NOTE}</p>
+            {claimCode !== undefined ? (
+              <div className="gp-create-fields" data-gp="claim-ready">
+                <p className="gp-hint" role="status">
+                  Claim code entered. Press Create agent: Megatech makes your agent and starts it.
+                </p>
+                <div className="gp-row">
+                  <button type="button" className="gp-button" disabled={busy || disabled} onClick={() => store.clearPurchase(scope)}>
+                    Use another code
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="gp-row">
+                <input
+                  className="gp-input gp-grow"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label="Claim code"
+                  placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-X"
+                  value={typed}
+                  disabled={busy || disabled}
+                  onChange={(event) => setTyped(event.target.value)}
+                  onKeyDown={(event) => {
+                    // The form is inside Buzz's own form: Enter here must not submit it.
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      useClaim();
+                    }
+                  }}
+                />
+                <button type="button" className="gp-button" disabled={busy || disabled || typed.trim() === ""} onClick={useClaim}>
+                  Use this code
+                </button>
+              </div>
+            )}
+            {problem !== "" && (
+              <p className="gp-hint gp-problem" role="alert" data-gp="content-problem">
+                {problem}
+              </p>
+            )}
+          </fieldset>
+          <fieldset className="gp-create-group">
+            <legend>Your Claude account</legend>
+            <p className="gp-hint">{CLAUDE_NOTE}</p>
+          </fieldset>
+        </>
+      );
+    }
+
     const code = purchase?.code;
     const live = code !== undefined && (purchase?.codeExpiresAt ?? 0) > now();
     const closed = order !== undefined && order.id === orderId && stageOf(order.state) === "closed";
@@ -150,6 +247,7 @@ export function createContentForm(deps: ContentFormDeps) {
 
     return (
       <>
+        {ways}
         <fieldset className="gp-create-group" data-gp="content-machine">
           <legend>{BUY_LEGEND[product]}</legend>
           {orderId === undefined || closed ? (
