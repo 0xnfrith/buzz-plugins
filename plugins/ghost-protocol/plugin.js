@@ -197,7 +197,8 @@ function machineOf(answer) {
 		createdAt: num(machine.createdAt) ?? 0,
 		updatedAt: num(machine.updatedAt) ?? 0,
 		lastStatus: typeof machine.lastStatus === "string" ? machine.lastStatus : null,
-		lastSeenAt: num(machine.lastSeenAt)
+		lastSeenAt: num(machine.lastSeenAt),
+		product: machine.product === "content" || machine.product === "ripper" || machine.product === "personal" ? machine.product : null
 	};
 }
 /** `POST /v1/machines`: the machine a paid order of this key bought, under the name typed in New agent. The same order again answers the same machine, and keeps its first name. */
@@ -351,7 +352,8 @@ function parse(text) {
 		const v = record(value);
 		if (HEX64$2.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
 			community: v.community,
-			orderId: v.orderId
+			orderId: v.orderId,
+			...v.product === "ripper" || v.product === "personal" ? { product: v.product } : {}
 		};
 	}
 	return {
@@ -541,7 +543,8 @@ async function provisionContent(deps, input) {
 	const machine = await withSession(session, (token) => createMachine(session.api, token, input.orderId, input.community, input.name));
 	deps.store.setMachine(machine.agentPubkey, {
 		community: input.community,
-		orderId: machine.orderId || input.orderId
+		orderId: machine.orderId || input.orderId,
+		...input.product === "ripper" || input.product === "personal" ? { product: input.product } : {}
 	});
 	return machine;
 }
@@ -549,6 +552,16 @@ async function provisionContent(deps, input) {
 var NO_CLAIM_CODE = "Enter the claim code you were given first, in this dialog, on this computer.";
 /** What Create says of a claim code Megatech does not take: one unknown, expired, replaced by a newer one, or redeemed by another Buzz key. Megatech gives one answer for all of them. */
 var CLAIM_REFUSED = "Megatech did not take that claim code: it may be mistyped, expired, replaced by a newer one, or used by another Buzz account. Check it, or ask the person who bought it for a new code.";
+/** The host of a stage's order service, as a refusal names it. */
+var apiHost = (api) => {
+	try {
+		return new URL(api).host;
+	} catch {
+		return api;
+	}
+};
+/** The refusal with the order service it asked: a code bought on one stage is unknown to the other, and the stage override is on this computer only (src/content/stage.ts). */
+var claimRefused = (api) => `${CLAIM_REFUSED} This computer asked ${apiHost(api)}.`;
 /** `POST /v1/claims/redeem` for the claim code this computer holds for the owner: resolves with the agent's public key. The code's order goes into the purchase, so `activate` clears it once the machine starts, and a failed start may
 * redeem the same code again (the order service lets the same key resume). */
 async function provisionClaim(deps, input) {
@@ -560,12 +573,13 @@ async function provisionClaim(deps, input) {
 	try {
 		machine = await withSession(session, (token) => redeemClaim(session.api, token, code, input.community, input.name));
 	} catch (error) {
-		if (error instanceof ContentError && error.code === "invalid_code") throw new ContentError(error.code, error.status, CLAIM_REFUSED);
+		if (error instanceof ContentError && error.code === "invalid_code") throw new ContentError(error.code, error.status, claimRefused(STAGES[stageOf$1(deps, input.community)].api));
 		throw error;
 	}
 	deps.store.setMachine(machine.agentPubkey, {
 		community: input.community,
-		orderId: machine.orderId
+		orderId: machine.orderId,
+		product: "personal"
 	});
 	deps.store.setPurchase(scope, {
 		claimCode: code,
@@ -582,6 +596,7 @@ async function activateContent(deps, input) {
 	try {
 		const machine = await withSession(session, (token) => activateMachine(session.api, token, input.pubkey, input.auth));
 		deps.store.setMachine(input.pubkey, {
+			...deps.store.machine(input.pubkey),
 			community: input.community,
 			orderId: machine.orderId
 		});
@@ -2239,7 +2254,8 @@ function agentType(deps) {
 						community,
 						orderId: hosted.orderId,
 						name: named,
-						signal
+						signal,
+						product: productOf(config)
 					})).agentPubkey };
 				}
 				const { selfUpdate } = chosen(config);
@@ -4160,10 +4176,19 @@ function createContentForm(deps) {
 		const useStaging = (on) => {
 			writeOverride(on ? "staging" : community !== void 0 && stageFor(community, null) === "staging" ? "production" : null);
 			setOverride(readOverride());
-			if (who !== void 0) store.clearPurchase(scope);
+			if (who !== void 0 && !claiming) store.clearPurchase(scope);
 			setOrder(void 0);
 			setProblem("");
 		};
+		const stagingSwitch = (off) => /* @__PURE__ */ React.createElement("label", {
+			className: "gp-row",
+			"data-gp": "staging-switch"
+		}, /* @__PURE__ */ React.createElement("input", {
+			type: "checkbox",
+			checked: stage === "staging",
+			disabled: off,
+			onChange: (event) => useStaging(event.target.checked)
+		}), /* @__PURE__ */ React.createElement("span", null, "Use Megatech staging (for testers)"));
 		const startOver = () => {
 			store.clearPurchase(scope);
 			setOrder(void 0);
@@ -4211,7 +4236,11 @@ function createContentForm(deps) {
 		if (claiming) return /* @__PURE__ */ React.createElement(React.Fragment, null, ways, /* @__PURE__ */ React.createElement("fieldset", {
 			className: "gp-create-group",
 			"data-gp": "claim"
-		}, /* @__PURE__ */ React.createElement("legend", null, "Your claim code"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAIM_NOTE), claimCode !== void 0 ? /* @__PURE__ */ React.createElement("div", {
+		}, /* @__PURE__ */ React.createElement("legend", null, "Your claim code"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAIM_NOTE), stage !== "production" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "status",
+			"data-gp": "claim-stage"
+		}, "Megatech staging is on: this code goes to ", apiHost(STAGES[stage].api), ", Megatech’s test site, and a code bought on ", apiHost(STAGES.production.site), " is unknown there. Turn it off to use a code you were given."), stagingSwitch(busy || disabled)), claimCode !== void 0 ? /* @__PURE__ */ React.createElement("div", {
 			className: "gp-create-fields",
 			"data-gp": "claim-ready"
 		}, /* @__PURE__ */ React.createElement("p", {
@@ -4255,15 +4284,7 @@ function createContentForm(deps) {
 		return /* @__PURE__ */ React.createElement(React.Fragment, null, ways, /* @__PURE__ */ React.createElement("fieldset", {
 			className: "gp-create-group",
 			"data-gp": "content-machine"
-		}, /* @__PURE__ */ React.createElement("legend", null, BUY_LEGEND[product]), orderId === void 0 || closed ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech’s website; this form waits for the payment."), /* @__PURE__ */ React.createElement("label", {
-			className: "gp-row",
-			"data-gp": "staging-switch"
-		}, /* @__PURE__ */ React.createElement("input", {
-			type: "checkbox",
-			checked: stage === "staging",
-			disabled: off,
-			onChange: (event) => useStaging(event.target.checked)
-		}), /* @__PURE__ */ React.createElement("span", null, "Use Megatech staging (for testers)")), stage === "staging" && /* @__PURE__ */ React.createElement("p", {
+		}, /* @__PURE__ */ React.createElement("legend", null, BUY_LEGEND[product]), orderId === void 0 || closed ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech’s website; this form waits for the payment."), stagingSwitch(off), stage === "staging" && /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
 			"data-gp": "staging-note"
 		}, "Staging is Megatech’s test site: pay with the test card 4242 4242 4242 4242, any future date and any CVC, and nothing is charged. Keep this on while you use a machine bought here."), live ? /* @__PURE__ */ React.createElement("div", {
@@ -4538,6 +4559,18 @@ function stateText(machine) {
 		case "failed": return NOT_STARTED_AGAIN;
 	}
 }
+/**
+* Which hosted machine an agent is, as best this computer knows it: what the order service says, then the config Buzz handed the tab, then
+* this computer's own record of the machines it made. Undefined when none of them says (a machine made elsewhere, before any of them did).
+*/
+function machineProduct(agent, store, machine) {
+	return machine?.product ?? (isContent(agent.config) ? productOf(agent.config) : void 0) ?? store.machine(agent.pubkey)?.product;
+}
+/**
+* Whether the tab shows Social accounts and Videos: they are Ripper's (and the retired content machine's), and a personal agent has neither,
+* so it keeps Machine and Claude only. A machine whose product nobody says shows them once the service has answered without one, as before.
+*/
+var hasMedia = (product, machine) => product === "ripper" || product === "content" || product === void 0 && machine !== void 0 && machine.product === null;
 var messageOf = (error) => error instanceof Error ? error.message : String(error);
 var when = (ms) => ms === null || ms <= 0 ? "" : new Date(ms).toLocaleString();
 /** How often the tab looks at the machine again while it is open. */
@@ -4600,6 +4633,7 @@ function createContentTab(deps) {
 			pubkey,
 			look
 		]);
+		const media = hasMedia(machineProduct(agent, store, machine), machine);
 		if (!ownerOk || community === void 0) return /* @__PURE__ */ React.createElement("p", {
 			className: "gp-create gp-hint",
 			role: "status",
@@ -4660,11 +4694,11 @@ function createContentTab(deps) {
 		}, CANCEL.notEnded), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CANCEL.deleting)), /* @__PURE__ */ React.createElement("section", {
 			className: "gp-create",
 			"aria-label": "Claude"
-		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Claude"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAUDE_NOTE)), /* @__PURE__ */ React.createElement(Socials, {
+		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Claude"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAUDE_NOTE)), media && /* @__PURE__ */ React.createElement(Socials, {
 			call,
 			pubkey,
 			started: machine?.state === "starting" || machine?.state === "running"
-		}), /* @__PURE__ */ React.createElement(Videos, {
+		}), media && /* @__PURE__ */ React.createElement(Videos, {
 			call,
 			pubkey,
 			mediaOrigin: () => mediaOrigin(machineDeps, community ?? "")
@@ -5737,15 +5771,23 @@ function apply(ctx) {
 		}, folders),
 		when: (agent) => ours(agent) && !machine(agent)
 	});
+	const personal = (agent) => machineProduct(agent, content) === "personal";
+	const machineTab = createContentTab({
+		host: ctx.host,
+		relay: ctx.relay,
+		store: content
+	});
 	ctx.agents.registerTab({
 		id: "content-machine",
 		title: "Content machine",
-		component: createContentTab({
-			host: ctx.host,
-			relay: ctx.relay,
-			store: content
-		}),
-		when: (agent) => ours(agent) && machine(agent)
+		component: machineTab,
+		when: (agent) => ours(agent) && machine(agent) && !personal(agent)
+	});
+	ctx.agents.registerTab({
+		id: "personal-machine",
+		title: "Machine",
+		component: machineTab,
+		when: (agent) => ours(agent) && machine(agent) && personal(agent)
 	});
 }
 export { PLUGIN_ID, apply, inject };
