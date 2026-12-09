@@ -296,11 +296,11 @@ describe("the repository's README and AGENTS.md", () => {
 });
 
 describe("what the docs say of the Megatech Harness entry and the hand run", () => {
-  it("README: the browser suite row names the Megatech entry, the disabled choice and Ripper's Create held back until paid, and no choice for the retired content machine", () => {
+  it("README: the browser suite row names the Megatech entry, the hosted personal agent's claim code and Ripper's Create held back until paid, and no choice for the retired content machine", () => {
     const row = readme.split("\n").find((line) => line.startsWith("| Browser suite (`test/web`) |")) ?? "";
     for (const part of [
       "the type in the Harness list as Megatech (one entry, and none still named GHOST Protocol)",
-      "**Personal agent, hosted** disabled with *coming soon* and no call",
+      "**Personal agent, hosted** bought or redeemed from a claim code, the code holding Create back until it is entered and kept on this computer and never in the settings, with no call",
       "**Ripper, hosted** showing its own buy step (**Buy Ripper**), hiding the two questions and holding Create back until its order is paid",
       "and no choice for the content machine, which is retired",
       "starting nothing from a press of Create, Enter in the name, the form submitted by the page, the button's own click method or a submit event",
