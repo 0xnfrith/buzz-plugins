@@ -21,6 +21,8 @@ rows=(
   "after-merge               .github/after-merge/ .github/workflows/after-merge.yml .github/workflows/after-merge-tests.yml"
   "agent-skills-highlighter  plugins/agent-skills-highlighter/"
   "agent-stats               plugins/agent-stats/"
+  "agent-vouch               plugins/agent-vouch/"
+  "agent-vouch-browser       plugins/agent-vouch/"
   "ai-sorter                 .github/sorter/ .github/workflows/ai-sorter.yml .github/workflows/ai-sorter-tests.yml"
   "artifacts                 plugins/artifacts/"
   "artifacts-browser         plugins/artifacts/"

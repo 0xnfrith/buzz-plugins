@@ -1,0 +1,10 @@
+{
+  "id": "agent-vouch",
+  "name": "Agent vouch",
+  "apiVersion": 1,
+  "description": "Vouch for a new agent with one tap: it lists the vouch requests one key you trust posts in a channel, signs your owner attestation for the agent's key on this device, and replies with it. Start in its Settings card.",
+  "discovery": {
+    "category": "agents",
+    "tags": ["Agents", "Owner attestation", "Vouch"]
+  }
+}

@@ -47,6 +47,8 @@ jobs:
       after-merge: ${{ steps.match.outputs.after-merge }}
       agent-skills-highlighter: ${{ steps.match.outputs.agent-skills-highlighter }}
       agent-stats: ${{ steps.match.outputs.agent-stats }}
+      agent-vouch: ${{ steps.match.outputs.agent-vouch }}
+      agent-vouch-browser: ${{ steps.match.outputs.agent-vouch-browser }}
       ai-sorter: ${{ steps.match.outputs.ai-sorter }}
       artifacts: ${{ steps.match.outputs.artifacts }}
       artifacts-browser: ${{ steps.match.outputs.artifacts-browser }}
@@ -139,6 +141,18 @@ jobs:
     if: ${{ needs.changes.outputs.linear == 'true' }}
     uses: ./.github/workflows/linear-tests.yml
 
+  agent-vouch:
+    name: Agent vouch tests
+    needs: changes
+    if: ${{ needs.changes.outputs.agent-vouch == 'true' }}
+    uses: ./.github/workflows/agent-vouch-tests.yml
+
+  agent-vouch-browser:
+    name: Agent vouch browser tests
+    needs: changes
+    if: ${{ needs.changes.outputs.agent-vouch-browser == 'true' }}
+    uses: ./.github/workflows/agent-vouch-browser-tests.yml
+
   megatech-support:
     name: Megatech support tests
     needs: changes
@@ -183,7 +197,7 @@ jobs:
     #     left without a job and no job without a row;
     #   - each test workflow did what its row said: passed when it was called ("true"), was skipped when it was not ("false").
     name: all-tests
-    needs: [changes, after-merge, agent-skills-highlighter, agent-stats, ai-sorter, artifacts, artifacts-browser, beeper, ghost-protocol, ghostty-terminal, linear, megatech-support, megatech-support-browser, merge-by-policy, plugin-assets, vim-tests, vim-latency]
+    needs: [changes, after-merge, agent-skills-highlighter, agent-stats, agent-vouch, agent-vouch-browser, ai-sorter, artifacts, artifacts-browser, beeper, ghost-protocol, ghostty-terminal, linear, megatech-support, megatech-support-browser, merge-by-policy, plugin-assets, vim-tests, vim-latency]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

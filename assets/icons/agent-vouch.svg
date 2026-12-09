@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 376 376" width="376" height="376" role="img" aria-label="Agent vouch"><title>Agent vouch</title><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#101418"/><stop offset="1" stop-color="#16261a"/></linearGradient><radialGradient id="h" cx="50%" cy="44%" r="60%"><stop offset="0" stop-color="#b6f23c" stop-opacity="0.18"/><stop offset="1" stop-color="#b6f23c" stop-opacity="0"/></radialGradient></defs>
+<rect width="376" height="376" fill="url(#g)"/>
+<rect width="376" height="376" fill="url(#h)"/>
+<path d="M188 58 L292 98 V180 C292 246 248 292 188 318 C128 292 84 246 84 180 V98 Z" fill="none" stroke="#b6f23c" stroke-width="18" stroke-linejoin="round"/>
+<path d="M140 186 L176 222 L240 150" fill="none" stroke="#e8ffd0" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
