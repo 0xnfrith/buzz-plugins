@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: pnpm, as the app pins it
         run: |
           corepack enable
@@ -49,7 +49,8 @@ jobs:
         working-directory: buzz-app
         run: pnpm exec playwright install --with-deps chromium
       - name: Browser tests
-        run: plugins/artifacts/test/run.sh buzz-app
+        # The same command a builder runs: plugins/artifacts/test/run.sh in buzz-app/ at BUZZ_APP_REF
+        run: tools/check/check artifacts-browser/browser
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:

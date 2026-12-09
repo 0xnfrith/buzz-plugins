@@ -32,23 +32,12 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
-      - name: Tests
-        # A run that finds no tests passes too, so the TAP result says it: some tests ran and none failed, was skipped or was cancelled.
-        run: |
-          node --test --test-reporter=tap .github/after-merge/after-merge.test.mjs | tee "$RUNNER_TEMP/tap.txt"
-          grep -Eq '^# pass [1-9]' "$RUNNER_TEMP/tap.txt"
-          grep -Eq '^# fail 0$' "$RUNNER_TEMP/tap.txt"
-          grep -Eq '^# skipped 0$' "$RUNNER_TEMP/tap.txt"
-          grep -Eq '^# cancelled 0$' "$RUNNER_TEMP/tap.txt"
-      - name: The way back (restore-plugin.mjs)
-        # The same four checks on the result. The stand-in for gh is a file the tests write; nothing here calls GitHub, and the job has no token.
-        run: |
-          node --test --test-reporter=tap .github/after-merge/restore-plugin.test.mjs | tee "$RUNNER_TEMP/tap-restore.txt"
-          grep -Eq '^# pass [1-9]' "$RUNNER_TEMP/tap-restore.txt"
-          grep -Eq '^# fail 0$' "$RUNNER_TEMP/tap-restore.txt"
-          grep -Eq '^# skipped 0$' "$RUNNER_TEMP/tap-restore.txt"
-          grep -Eq '^# cancelled 0$' "$RUNNER_TEMP/tap-restore.txt"
+          node-version-file: .github/check/node-version
+      - name: Tests, and the way back (restore-plugin.mjs)
+        # The same command a builder runs (tools/check/check after-merge/test): each test file with the TAP reporter, and its result read,
+        # because a run that finds no tests passes too: some tests ran and none failed, was skipped or was cancelled. The stand-in for gh is a
+        # file the tests write; nothing here calls GitHub, and the job has no token.
+        run: tools/check/check after-merge/test
 
   load-check:
     name: Load check of every plugin, and its canary
@@ -68,7 +57,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: pnpm, as the app pins it
         run: |
           corepack enable
@@ -79,17 +68,12 @@ jobs:
       - name: Install Chromium
         working-directory: buzz-app
         run: pnpm exec playwright install --with-deps chromium
-      - name: Load every installable plugin
+      - name: Load every installable plugin, and the canary
+        # The same command a builder runs (tools/check/check after-merge/load-check): .github/after-merge/load-check/run.sh on every
+        # installable plugin of .github/after-merge/lib.mjs, then canary.mjs, in buzz-app/ at BUZZ_APP_REF.
         env:
           LOAD_CHECK_ARTIFACTS: ${{ runner.temp }}/load-check-artifacts
-        run: |
-          set -euo pipefail
-          mapfile -t folders < <(node --input-type=module -e 'import { installable } from "./.github/after-merge/lib.mjs"; console.log(installable("HEAD").names.join("\n"))')
-          [ ${#folders[@]} -gt 0 ] || { echo "::error::no installable plugin was found"; exit 1; }
-          echo "Plugins: ${folders[*]}"
-          .github/after-merge/load-check/run.sh buzz-app "${folders[@]}"
-      - name: The canary
-        run: node .github/after-merge/load-check/canary.mjs buzz-app
+        run: tools/check/check after-merge/load-check
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:

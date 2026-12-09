@@ -97,6 +97,12 @@ test("any change under .github/ calls every test workflow", () => {
   assert.deepEqual(pullRequest({}, [".github/workflows/tests.yml"]), ROWS);
 });
 
+test("any change under tools/check/ calls every test workflow: they run their tests through tools/check/check", () => {
+  assert.deepEqual(pullRequest({ "tools/check/check": "x\n" }), ROWS);
+  assert.deepEqual(pullRequest({ "tools/check/test": "x\n" }), ROWS);
+  assert.deepEqual(pullRequest({ "tools/other/x": "x\n" }), []);
+});
+
 test("a moved file calls the tests of the folder it left (no rename detection)", () => {
   assert.deepEqual(pullRequest({ "docs/plugin.js": "vim\n" }, ["plugins/vim/plugin.js"]), ["plugin-assets", "vim-tests", "vim-latency"]);
 });

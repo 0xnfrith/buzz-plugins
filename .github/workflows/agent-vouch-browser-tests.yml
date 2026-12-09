@@ -38,7 +38,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: pnpm, as the app pins it
         run: |
           corepack enable
@@ -49,10 +49,10 @@ jobs:
       - name: Install Chromium
         working-directory: buzz-app
         run: pnpm exec playwright install --with-deps chromium
-      - name: "Install the plugin's own dependencies (frozen lockfile; the fake service checks Nostr signatures with @noble/curves)"
-        run: corepack pnpm@12.16.1 --dir plugins/agent-vouch install --frozen-lockfile
-      - name: Browser tests
-        run: plugins/agent-vouch/test/run.sh buzz-app
+      - name: "The plugin's own dependencies (frozen lockfile; the fake service checks Nostr signatures with @noble/curves), and the browser tests"
+        # The same command a builder runs: corepack pnpm@12.16.1 --dir plugins/agent-vouch install --frozen-lockfile, then
+        # plugins/agent-vouch/test/run.sh in buzz-app/ at BUZZ_APP_REF.
+        run: tools/check/check agent-vouch-browser/browser
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:

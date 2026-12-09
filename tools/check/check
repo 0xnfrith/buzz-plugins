@@ -1,0 +1,315 @@
+#!/usr/bin/env bash
+# tools/check/check: this repository's tests, run on a builder's machine exactly as CI runs them, and the record that they passed at a commit.
+#
+#   tools/check/check                 what CI would run for this branch against origin/main (.github/tests-to-run.sh decides, as the `changes` job
+#                                     of tests.yml does), every job of those rows that can run here, then the record
+#   tools/check/check <job> ...       one or more jobs by name (<row>/<job id of the row's workflow>), as the test workflows call it (no record);
+#                                     a row's name alone runs each of its jobs that can run here
+#   tools/check/check toolchain       the pinned tools only: exit 2 when one is not the pinned version
+#   tools/check/check rows            the jobs this script knows, and why a job does not run here
+#
+# THE PINS. Node is one exact version, in .github/check/node-version (never a major alone): every setup-node step of the workflows reads that same
+# file (`node-version-file`), and this script refuses to run with any other Node (exit 2, naming both). pnpm is one exact version, PNPM_VERSION
+# below, the one every workflow prepares (`corepack prepare pnpm@<version>`, `corepack pnpm@<version>`): the script runs it through corepack, first
+# on the PATH. A browser job runs the pnpm the app's package.json names, as CI does. Bun is the build the AI sorter's workflow pins by sha256.
+#
+# THE JOBS it cannot run on a builder's machine are SKIPPED BY NAME, with the reason, and never counted as passed:
+#   ghost-protocol/fake-docker-macos  needs_macos: CI runs the fake docker tests on macOS too (they run on Linux in ghost-protocol/test)
+#   ghost-protocol/install            needs_pushed_branch: the install check imports the plugin from this branch on GitHub, at the pushed commit
+#   vim-latency                       ci_runner_timing: the key latency gate is the CI runner's numbers; a local run is for comparing (CONTRIBUTING.md)
+#   ai-sorter/test                    bun_not_pinned_build, when the `bun` on the PATH is not the build ai-sorter-tests.yml pins
+#   linear/secret-service             needs_secret_service, when dbus-run-session, gnome-keyring-daemon or secret-tool is missing (CI installs them)
+#   every browser job                 needs_buzz_app (no checkout of block/buzz-app here, see below), app_not_at_BUZZ_APP_REF (the checkout
+#                                     is not at the workflows' BUZZ_APP_REF), or app_checkout_has_changes
+# Named on the command line (as CI names them), a job that cannot run is refused (exit 2), never passed.
+#
+# A browser job's app is BUZZ_APP_DIR, else buzz-app/ in the repository root when CI checked it out there, else the checkout that
+# `plugins/ghost-protocol/test/local.sh browser` keeps at BUZZ_APP_REF, with its packages and Chromium ($GHOST_PROTOCOL_LOCAL_STATE, default
+# ~/.cache/buzz-plugins-ghost-protocol): run that once to make it. It never uses a checkout that a development stack keeps for itself: the
+# suites copy their specs into the checkout, and it must be at BUZZ_APP_REF. On a builder's machine the script puts the checkout, which it
+# found clean, back as it was after each job.
+#
+# THE RECORD (the same in every repository of ours, so a pull request can be opened only from a commit that passed): on a green run with no job
+# named, ~/.gp/checks/<owner>/<repo>/<commit> and the log beside it, <commit>.log. key=value lines: repo, commit, tree, clean, result, started,
+# ended, ran, skipped (name:reason), toolchain, log_sha256. A worktree with changes is refused before anything runs: a record describes a commit.
+# A red job writes no record, and neither does a worktree that changed while the check ran.
+set -uo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$here" || exit 2
+REPO="0xnfrith/buzz-plugins"
+PIN_FILE=".github/check/node-version"
+PNPM_VERSION="12.16.1"
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+
+die() { printf 'check: %s\n' "$1" >&2; exit "${2:-2}"; }
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+export RUNNER_TEMP="${RUNNER_TEMP:-$WORK}"
+# pnpm, first on the PATH: the version CHECK_PNPM names, through corepack (the plugins' pin by default; a browser job sets the app's).
+mkdir -p "$WORK/bin"
+printf '#!/bin/sh\nexec corepack "${CHECK_PNPM:-pnpm@%s}" "$@"\n' "$PNPM_VERSION" >"$WORK/bin/pnpm"
+chmod 0755 "$WORK/bin/pnpm"
+export PATH="$WORK/bin:$PATH"
+
+pinned_node() {
+  local want got
+  want="$(tr -d ' \n' <"$PIN_FILE")" || die "no pin file $PIN_FILE"
+  [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the pin in $PIN_FILE is not one exact version: $want"
+  got="$(node --version 2>/dev/null | sed 's/^v//')"
+  [ "$got" = "$want" ] || die "node is ${got:-missing}, the pin is $want ($PIN_FILE): put the pinned Node first on PATH"
+  printf 'node=%s' "$got"
+}
+pinned_pnpm() {
+  local got
+  got="$(corepack "pnpm@$PNPM_VERSION" --version 2>/dev/null)"
+  [ "$got" = "$PNPM_VERSION" ] || die "pnpm through corepack is ${got:-missing}, the pin is $PNPM_VERSION"
+  printf 'pnpm=%s' "$got"
+}
+
+# The pins the workflows hold: BUZZ_APP_REF (the same in every workflow, .github/check-app-ref.sh) and the AI sorter's Bun.
+app_ref() { sed -n 's/^  BUZZ_APP_REF: \([0-9a-f]\{40\}\).*$/\1/p' .github/workflows/vim-tests.yml | head -n 1; }
+bun_sha() { sed -n 's/^ *BUN_SHA256: \([0-9a-f]\{64\}\)$/\1/p' .github/workflows/ai-sorter-tests.yml | head -n 1; }
+bun_version() { sed -n 's/^ *bun-download-url: .*\/bun-v\([0-9.]*\)\/.*$/\1/p' .github/workflows/ai-sorter-tests.yml | head -n 1; }
+
+# The app a browser job runs in (see the header); empty when there is none.
+APP="" APP_FROM=""
+find_app() {
+  [ -z "$APP_FROM" ] || return 0
+  APP_FROM=none
+  local state="${GHOST_PROTOCOL_LOCAL_STATE:-$HOME/.cache/buzz-plugins-ghost-protocol}"
+  if [ -n "${BUZZ_APP_DIR:-}" ]; then APP="$BUZZ_APP_DIR" APP_FROM=given
+  elif [ "${GITHUB_ACTIONS:-}" = true ] && [ -d buzz-app ]; then APP="$here/buzz-app" APP_FROM=ci
+  elif [ -d "$state/buzz-app/.git" ]; then
+    APP="$state/buzz-app" APP_FROM=local
+    if [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ] && [ -d "$state/browsers" ]; then export PLAYWRIGHT_BROWSERS_PATH="$state/browsers"; fi
+  fi
+}
+app_reason() {
+  find_app
+  [ -n "$APP" ] && [ -d "$APP" ] || { echo needs_buzz_app; return; }
+  [ "$(git -C "$APP" rev-parse HEAD 2>/dev/null)" = "$(app_ref)" ] || { echo app_not_at_BUZZ_APP_REF; return; }
+  [ "$APP_FROM" = ci ] || [ -z "$(git -C "$APP" status --porcelain 2>/dev/null)" ] || { echo app_checkout_has_changes; return; }
+  echo ""
+}
+
+# The jobs: <row of .github/tests-to-run.sh>/<job id in the row's workflow>, and `changes` (the `changes` job of tests.yml, which always runs).
+KNOWN="changes after-merge/test after-merge/load-check agent-skills-highlighter/unit agent-skills-highlighter/browser agent-stats/unit
+agent-stats/browser agent-vouch/test agent-vouch-browser/browser ai-sorter/test artifacts/test artifacts-browser/browser beeper/test beeper/browser
+ghost-protocol/test ghost-protocol/fake-docker-macos ghost-protocol/browser ghost-protocol/install ghostty-terminal/test ghostty-terminal/browser
+linear/test linear/secret-service linear/browser megatech-support/test megatech-support-browser/browser merge-by-policy/test plugin-assets/check
+vim-tests/build vim-tests/functional vim-latency"
+is_browser() {
+  case "$1" in
+    after-merge/load-check | */browser | vim-tests/functional) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+skip_reason() {
+  case "$1" in
+    ghost-protocol/fake-docker-macos) echo needs_macos ;;
+    ghost-protocol/install) echo needs_pushed_branch ;;
+    vim-latency) echo ci_runner_timing ;;
+    ai-sorter/test)
+      if command -v bun >/dev/null 2>&1 && [ "$(sha256sum "$(command -v bun)" | cut -d' ' -f1)" = "$(bun_sha)" ]; then echo ""; else echo bun_not_pinned_build; fi ;;
+    linear/secret-service)
+      if command -v dbus-run-session >/dev/null 2>&1 && command -v gnome-keyring-daemon >/dev/null 2>&1 && command -v secret-tool >/dev/null 2>&1; then echo ""; else echo needs_secret_service; fi ;;
+    *) if is_browser "$1"; then app_reason; else echo ""; fi ;;
+  esac
+}
+# The jobs that run Node, and so need the pinned one. merge-by-policy/test runs the runner's own Python and ai-sorter/test the pinned Bun, as
+# in CI, where their workflows set up no Node.
+needs_node() { case "$1" in merge-by-policy/test | ai-sorter/test) return 1 ;; *) return 0 ;; esac; }
+jobs_of() {
+  local j
+  for j in $KNOWN; do case "$j" in "$1" | "$1"/*) echo "$j" ;; esac; done
+}
+
+# What the workflows' steps run, word for word (tests.yml and the plugin workflows call this script with the job's name).
+vitest_json() {
+  pnpm exec vitest run --reporter=json --outputFile="$RUNNER_TEMP/unit.json" &&
+    jq -e '.numTotalTests > 0 and .numPassedTests == .numTotalTests and .numFailedTests == 0 and .numPendingTests == 0' "$RUNNER_TEMP/unit.json" &&
+    jq '{tests: .numTotalTests, passed: .numPassedTests, failed: .numFailedTests, skipped: .numPendingTests}' "$RUNNER_TEMP/unit.json"
+}
+# plugin.js is the build of the source (run in the plugin's folder).
+built_is_committed() {
+  local status
+  rm -f plugin.js
+  pnpm run build || return 1
+  status=$(git status --porcelain --ignored -- plugin.js) || return 1
+  if [ -n "$status" ]; then
+    echo "$status"
+    git diff -- plugin.js
+    echo "::error::plugin.js is not the build of src/: run 'pnpm run build' in plugins/$1 and commit it"
+    return 1
+  fi
+}
+# The type check, unit tests and build of a plugin built with pnpm (beeper, agent-vouch, megatech-support).
+pnpm_plugin() {
+  (cd "plugins/$1" && pnpm install --frozen-lockfile && pnpm exec tsc && vitest_json && built_is_committed "$1")
+}
+tap() {
+  node --test --test-reporter=tap "$1" | tee "$2" &&
+    grep -Eq '^# pass [1-9]' "$2" && grep -Eq '^# fail 0$' "$2" && grep -Eq '^# skipped 0$' "$2" && grep -Eq '^# cancelled 0$' "$2"
+}
+browser() {
+  local app="$1" job="$2" pm rc
+  pm="$(node -p "require('$app/package.json').packageManager")" || return 1
+  CHECK_PNPM="$pm" run_browser "$app" "$job"
+  rc=$?
+  # A checkout of a builder's machine, found clean (app_reason), is put back: the suites copy their specs and fixtures into it.
+  if [ "$APP_FROM" != ci ]; then git -C "$app" checkout -q -- . && git -C "$app" clean -fdq; fi
+  return "$rc"
+}
+run_browser() {
+  local app="$1"
+  case "$2" in
+    after-merge/load-check)
+      local folders
+      mapfile -t folders < <(node --input-type=module -e 'import { installable } from "./.github/after-merge/lib.mjs"; console.log(installable("HEAD").names.join("\n"))')
+      [ ${#folders[@]} -gt 0 ] || { echo "::error::no installable plugin was found"; return 1; }
+      echo "Plugins: ${folders[*]}"
+      LOAD_CHECK_RESULTS="${LOAD_CHECK_RESULTS:-$RUNNER_TEMP/load-check-results.json}" .github/after-merge/load-check/run.sh "$app" "${folders[@]}" &&
+        node .github/after-merge/load-check/canary.mjs "$app"
+      ;;
+    agent-skills-highlighter/browser) plugins/agent-skills-highlighter/test/run.sh "$app" ;;
+    agent-stats/browser) plugins/agent-stats/test/run.sh "$app" ;;
+    agent-vouch-browser/browser)
+      corepack "pnpm@$PNPM_VERSION" --dir plugins/agent-vouch install --frozen-lockfile && plugins/agent-vouch/test/run.sh "$app" ;;
+    artifacts-browser/browser) plugins/artifacts/test/run.sh "$app" ;;
+    beeper/browser) plugins/beeper/test/run.sh "$app" ;;
+    ghost-protocol/browser) plugins/ghost-protocol/test/run.sh "$app" ;;
+    ghostty-terminal/browser)
+      corepack "pnpm@$PNPM_VERSION" --dir plugins/ghostty-terminal install --frozen-lockfile &&
+        corepack "pnpm@$PNPM_VERSION" --dir plugins/ghostty-terminal run build &&
+        plugins/ghostty-terminal/test/run.sh "$app" ;;
+    linear/browser)
+      corepack "pnpm@$PNPM_VERSION" --dir plugins/linear install --frozen-lockfile && plugins/linear/test/run.sh "$app" ;;
+    megatech-support-browser/browser)
+      corepack "pnpm@$PNPM_VERSION" --dir plugins/megatech-support install --frozen-lockfile && plugins/megatech-support/test/run.sh "$app" ;;
+    vim-tests/functional) plugins/vim/test/run.sh "$app" ;;
+    *) echo "check: no browser job $2"; return 2 ;;
+  esac
+}
+run_job() {
+  if is_browser "$1"; then find_app; browser "$APP" "$1"; return; fi
+  case "$1" in
+    changes) node --test .github/tests-to-run.test.mjs && tools/check/test && .github/check-app-ref.sh ;;
+    after-merge/test) tap .github/after-merge/after-merge.test.mjs "$RUNNER_TEMP/tap.txt" && tap .github/after-merge/restore-plugin.test.mjs "$RUNNER_TEMP/tap-restore.txt" ;;
+    agent-skills-highlighter/unit) node --test plugins/agent-skills-highlighter/test/*.test.mjs ;;
+    agent-stats/unit) node --test plugins/agent-stats/test/*.test.mjs ;;
+    agent-vouch/test) pnpm_plugin agent-vouch ;;
+    ai-sorter/test) (cd .github/sorter && bun install --frozen-lockfile --ignore-scripts && SORTER_TEST=1 bun test) ;;
+    artifacts/test) node --test plugins/artifacts/test/*.test.mjs ;;
+    beeper/test) pnpm_plugin beeper ;;
+    ghost-protocol/test)
+      (cd plugins/ghost-protocol && pnpm install --frozen-lockfile && pnpm exec tsc &&
+        pnpm exec vitest run --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/unit.json" &&
+        jq '{tests: .numTotalTests, passed: .numPassedTests, failed: .numFailedTests, skipped: .numPendingTests}' "$RUNNER_TEMP/unit.json" &&
+        jq -e '.numTotalTests > 0 and .numPassedTests == .numTotalTests and .numFailedTests == 0 and .numPendingTests == 0' "$RUNNER_TEMP/unit.json") &&
+        node --test .github/gp-pin/pin.test.mjs &&
+        .github/gp-pin/post.sh --check &&
+        (cd plugins/ghost-protocol && node test/install/make-breaks.mjs . "$RUNNER_TEMP/broken-copies" >/dev/null && node --test test/install/breaks-inputs.test.mjs) &&
+        plugins/ghost-protocol/test/fake-docker-tests.sh &&
+        (cd plugins/ghost-protocol && built_is_committed ghost-protocol)
+      ;;
+    ghostty-terminal/test)
+      local tracked
+      tracked=$(git ls-files -- plugins/ghostty-terminal/plugin.js)
+      if [ -n "$tracked" ]; then
+        echo "::error::plugins/ghostty-terminal/plugin.js is committed: that makes the folder installable. Ship it in its own change, after a run in the desktop app."
+        return 1
+      fi
+      (cd plugins/ghostty-terminal && pnpm install --frozen-lockfile &&
+        { pnpm run manifest && git diff --exit-code -- manifest.json || { echo "::error::manifest.json is not the build of src/bridge.py: run 'pnpm run manifest' in plugins/ghostty-terminal and commit it"; exit 1; }; } &&
+        pnpm exec tsc && pnpm test && pnpm run build)
+      ;;
+    linear/test)
+      (cd plugins/linear && pnpm install --frozen-lockfile && test/fake-linear/fetch-schema.sh && pnpm exec tsc && pnpm test && built_is_committed linear) ;;
+    linear/secret-service)
+      (cd plugins/linear && pnpm install --frozen-lockfile &&
+        LINEAR_REAL_SECRET_TOOL=1 dbus-run-session -- bash -ec '
+          eval "$(printf "ci-keyring-password" | gnome-keyring-daemon --unlock --components=secrets)"
+          export GNOME_KEYRING_CONTROL
+          pnpm exec vitest run test/unit/secret-service.real.test.ts --reporter=json --outputFile="$RUNNER_TEMP/real.json"
+        ' &&
+        jq -e '.numTotalTests > 0 and .numPassedTests == .numTotalTests and .numFailedTests == 0 and .numPendingTests == 0' "$RUNNER_TEMP/real.json" &&
+        jq '{tests: .numTotalTests, passed: .numPassedTests, failed: .numFailedTests, skipped: .numPendingTests}' "$RUNNER_TEMP/real.json")
+      ;;
+    megatech-support/test) pnpm_plugin megatech-support ;;
+    merge-by-policy/test) python3 -I .github/merge-by-policy/test_merge_by_policy.py ;;
+    plugin-assets/check) node --test .github/plugin-assets/plugin-assets.test.mjs && node .github/plugin-assets/check.mjs ;;
+    vim-tests/build) (cd plugins/vim && pnpm install --frozen-lockfile && pnpm exec tsc && built_is_committed vim) ;;
+    *) echo "check: no job $1"; return 2 ;;
+  esac
+}
+
+case "${1:-}" in
+  toolchain) pinned_node; echo -n ' '; pinned_pnpm; echo; exit 0 ;;
+  rows) for j in $KNOWN; do s="$(skip_reason "$j")"; echo "$j${s:+ (skipped here: $s)}"; done; exit 0 ;;
+  "") ;;
+  *)
+    rc=0
+    for name in "$@"; do
+      list="$(jobs_of "$name")"
+      [ -n "$list" ] || die "no job or row $name (tools/check/check rows lists them)"
+      for j in $list; do
+        s="$(skip_reason "$j")"
+        if [ -n "$s" ]; then
+          [ "$j" != "$name" ] || die "job $j is not run here ($s)"
+          echo "skipped: $j ($s)"
+          continue
+        fi
+        if needs_node "$j"; then pinned_node >/dev/null || exit 2; fi
+        run_job "$j" || { echo "check: FAIL $j"; rc=1; }
+      done
+    done
+    exit "$rc"
+    ;;
+esac
+
+# The whole check of the branch, and its record.
+[ -z "$(git status --porcelain)" ] || die "the worktree has changes: commit them, then check (a record describes a commit)"
+commit="$(git rev-parse HEAD)" || die "no HEAD"
+tree="$(git rev-parse 'HEAD^{tree}')"
+tc="$(pinned_node)" || exit 2
+tc="$tc $(pinned_pnpm)" || exit 2
+git fetch -q origin main 2>/dev/null || true
+out="$WORK/rows"
+EVENT=pull_request BASE="$(git merge-base origin/main HEAD)" HEAD="$commit" GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY=/dev/null bash .github/tests-to-run.sh >/dev/null || die "tests-to-run.sh failed"
+mapfile -t called < <(grep -E '^[a-z-]+=true$' "$out" | cut -d= -f1)
+jobs=(changes)
+for r in "${called[@]}"; do mapfile -t -O "${#jobs[@]}" jobs < <(jobs_of "$r"); done
+dir="$HOME/.gp/checks/$REPO"
+mkdir -p "$dir"
+log="$dir/$commit.log"
+started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+ran=() skipped=() rc=0 browsed=""
+: >"$log"
+for j in "${jobs[@]}"; do
+  s="$(skip_reason "$j")"
+  if [ -n "$s" ]; then skipped+=("$j:$s"); echo "skipped: $j ($s)" | tee -a "$log"; continue; fi
+  echo "== $j" | tee -a "$log"
+  if run_job "$j" >>"$log" 2>&1; then ran+=("$j"); echo "PASS $j"; else rc=1; echo "FAIL $j (log: $log)"; fi
+  if is_browser "$j"; then browsed=1; fi
+  if [ "$j" = ai-sorter/test ]; then tc="$tc bun=$(bun_version)"; fi
+done
+[ -z "$browsed" ] || tc="$tc buzz-app=$(app_ref)"
+ended="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+[ "$rc" -eq 0 ] || die "a job failed: no record is written" 1
+[ "$(git rev-parse HEAD)" = "$commit" ] && [ -z "$(git status --porcelain)" ] || die "the worktree changed while the check ran: no record is written" 1
+{
+  echo "repo=$REPO"
+  echo "commit=$commit"
+  echo "tree=$tree"
+  echo "clean=yes"
+  echo "result=green"
+  echo "started=$started"
+  echo "ended=$ended"
+  echo "ran=${ran[*]}"
+  echo "skipped=${skipped[*]}"
+  echo "toolchain=$tc"
+  echo "log_sha256=$(sha256sum "$log" | cut -d' ' -f1)"
+} >"$dir/$commit"
+echo "check: green at ${commit:0:12}; record $dir/$commit${skipped:+ (skipped: ${skipped[*]})}"
