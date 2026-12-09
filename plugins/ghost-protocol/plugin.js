@@ -198,7 +198,7 @@ function machineOf(answer) {
 		updatedAt: num(machine.updatedAt) ?? 0,
 		lastStatus: typeof machine.lastStatus === "string" ? machine.lastStatus : null,
 		lastSeenAt: num(machine.lastSeenAt),
-		product: machine.product === "content" || machine.product === "ripper" || machine.product === "personal" ? machine.product : null
+		product: machine.product === "content-machine" ? "content" : machine.product === "ripper" || machine.product === "personal" ? machine.product : null
 	};
 }
 /** `POST /v1/machines`: the machine a paid order of this key bought, under the name typed in New agent. The same order again answers the same machine, and keeps its first name. */

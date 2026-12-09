@@ -7,6 +7,19 @@ import { AGENT, API, COMMUNITY, contentHost, json, machineBody, ORDER, OWNER, SI
 
 const LINK = "https://6b04048c38c73e01c0a910397df2f45e.r2.cloudflarestorage.com/media-bucket/machines/x?X-Amz-Signature=1";
 
+describe("a machine's product", () => {
+  it("is read as the service says it, its content-machine as this plugin's content, and anything else as unknown", async () => {
+    const read = async (product: unknown) => {
+      const { host } = contentHost({ [`GET /v1/machines/${AGENT}`]: json(200, machineBody("running", { product })) });
+      return (await getMachine(createApi(host, API), TOKEN, AGENT)).product;
+    };
+    expect(await read("personal")).toBe("personal");
+    expect(await read("ripper")).toBe("ripper");
+    expect(await read("content-machine")).toBe("content");
+    for (const odd of ["content", "other", 7, null, undefined]) expect(await read(odd)).toBeNull();
+  });
+});
+
 describe("the routes", () => {
   it("send what the contract asks, with the session as a bearer", async () => {
     const { host, sent } = contentHost({
@@ -25,7 +38,7 @@ describe("the routes", () => {
     expect(await getOrder(api, TOKEN, ORDER)).toEqual({ id: ORDER, state: "paid", paidAt: 3 });
     expect((await createMachine(api, TOKEN, ORDER, COMMUNITY, "Reels")).agentPubkey).toBe(AGENT);
     expect((await activateMachine(api, TOKEN, AGENT, auth)).state).toBe("starting");
-    expect(await getMachine(api, TOKEN, AGENT)).toMatchObject({ state: "running", lastStatus: "idle", lastSeenAt: 9, orderId: ORDER });
+    expect(await getMachine(api, TOKEN, AGENT)).toMatchObject({ state: "running", lastStatus: "idle", lastSeenAt: 9, orderId: ORDER, product: null });
     await removeMachine(api, TOKEN, AGENT);
     expect(await socialsLink(api, TOKEN, AGENT, "tiktok")).toBe("https://connect.example/x");
     expect(await uploadLink(api, TOKEN, AGENT, `machines/${AGENT}/raw/a.mp4`)).toEqual({ method: "PUT", url: LINK, expiresAt: 5 });

@@ -187,7 +187,8 @@ function machineOf(answer: Record<string, unknown>): Machine {
     updatedAt: num(machine.updatedAt) ?? 0,
     lastStatus: typeof machine.lastStatus === "string" ? machine.lastStatus : null,
     lastSeenAt: num(machine.lastSeenAt),
-    product: machine.product === "content" || machine.product === "ripper" || machine.product === "personal" ? machine.product : null,
+    // The service names the content machine `content-machine`, which is this plugin's `content`.
+    product: machine.product === "content-machine" ? "content" : machine.product === "ripper" || machine.product === "personal" ? machine.product : null,
   };
 }
 
