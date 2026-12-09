@@ -32,6 +32,7 @@
 # THE RECORD (the same in every repository of ours, so a pull request can be opened only from a commit that passed): on a green run with no job
 # named, ~/.gp/checks/<owner>/<repo>/<commit> and the log beside it, <commit>.log. key=value lines: repo, commit, tree, clean, result, started,
 # ended, ran, skipped (name:reason), toolchain, log_sha256. A worktree with changes is refused before anything runs: a record describes a commit.
+# Each job of a whole check runs in a fresh checkout of the commit (a git worktree, removed after it), as each CI job has its own checkout.
 # A red job writes no record, and neither does a worktree that changed while the check ran.
 set -uo pipefail
 
@@ -287,11 +288,16 @@ log="$dir/$commit.log"
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ran=() skipped=() rc=0 browsed=""
 : >"$log"
+# Each job in a fresh checkout of the commit, as each CI job has its own: what one job builds (a plugin.js git ignores, node_modules) never
+# reaches another, and nothing is left in this worktree.
+tree_dir="$WORK/tree"
 for j in "${jobs[@]}"; do
   s="$(skip_reason "$j")"
   if [ -n "$s" ]; then skipped+=("$j:$s"); echo "skipped: $j ($s)" | tee -a "$log"; continue; fi
   echo "== $j" | tee -a "$log"
-  if run_job "$j" >>"$log" 2>&1; then ran+=("$j"); echo "PASS $j"; else rc=1; echo "FAIL $j (log: $log)"; fi
+  git worktree add -q --detach "$tree_dir" "$commit" >>"$log" 2>&1 || die "could not check out $commit in $tree_dir"
+  if (cd "$tree_dir" && ./tools/check/check "$j") >>"$log" 2>&1; then ran+=("$j"); echo "PASS $j"; else rc=1; echo "FAIL $j (log: $log)"; fi
+  git worktree remove --force "$tree_dir" >/dev/null 2>&1 || { rm -rf "$tree_dir"; git worktree prune; }
   if is_browser "$j"; then browsed=1; fi
   if [ "$j" = ai-sorter/test ]; then tc="$tc bun=$(bun_version)"; fi
 done
