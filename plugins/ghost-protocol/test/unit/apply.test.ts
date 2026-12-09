@@ -35,13 +35,22 @@ describe("apply", () => {
     expect(Object.keys(ctx.agents.register.mock.calls[0]?.[0].remote).sort()).toEqual(["activate", "interrupt", "profile", "provision", "remove"]);
   });
 
-  it("adds a tab for the agents of its own type, and for no other agent's: GHOST Protocol's for a personal agent, Content machine's for a content machine", () => {
+  it("adds a tab for the agents of its own type, and for no other agent's: GHOST Protocol's for a personal agent, Content machine's for a content machine, Machine for a hosted personal agent", () => {
     const { ctx } = setup();
-    expect(ctx.agents.registerTab).toHaveBeenCalledTimes(2);
+    expect(ctx.agents.registerTab).toHaveBeenCalledTimes(3);
     const tab = ctx.agents.registerTab.mock.calls[0]?.[0];
     const content = ctx.agents.registerTab.mock.calls[1]?.[0];
+    const hosted = ctx.agents.registerTab.mock.calls[2]?.[0];
     expect(tab).toMatchObject({ id: "ghost-protocol", title: "GHOST Protocol" });
     expect(content).toMatchObject({ id: "content-machine", title: "Content machine" });
+    expect(hosted).toMatchObject({ id: "personal-machine", title: "Machine" });
+    // One machine tab each: a hosted personal agent's is Machine, never Content machine; Ripper's is Content machine.
+    const ownerOf = { pubkey: "b".repeat(64), name: "Pal", type: `${manifest.id}/ghost-protocol` };
+    expect(hosted.when({ ...ownerOf, config: { machine: "content", product: "personal" } })).toBe(true);
+    expect(content.when({ ...ownerOf, config: { machine: "content", product: "personal" } })).toBe(false);
+    expect(hosted.when({ ...ownerOf, config: { machine: "content", product: "ripper" } })).toBe(false);
+    expect(content.when({ ...ownerOf, config: { machine: "content", product: "ripper" } })).toBe(true);
+    expect(hosted.when({ ...ownerOf, config: { machine: "content" } })).toBe(false);
     // Buzz keys a type `<plugin id>/<type id>`, and the plugin id is the manifest's.
     const ours = { pubkey: "a".repeat(64), name: "Maple", type: `${manifest.id}/ghost-protocol` };
     expect(tab.when(ours)).toBe(true);

@@ -13,7 +13,7 @@ const folder = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tab = readFileSync(join(folder, "src/ui/ContentTab.tsx"), "utf8");
 const count = (text: string, part: string): number => text.split(part).length - 1;
 
-const machine = (state: MachineState, orderId = ORDER): Machine => ({ agentPubkey: "a".repeat(64), orderId, state, relayUrl: "wss://relay.example.org", createdAt: 1, updatedAt: 2, lastStatus: null, lastSeenAt: null });
+const machine = (state: MachineState, orderId = ORDER): Machine => ({ agentPubkey: "a".repeat(64), orderId, state, relayUrl: "wss://relay.example.org", createdAt: 1, updatedAt: 2, lastStatus: null, lastSeenAt: null, product: null });
 
 describe("the words", () => {
   it("say what a cancel ends, that it is at once, and that the period paid for is not refunded", () => {

@@ -27,7 +27,8 @@ export function claimCodeOf(text: string): string | undefined {
   return /^[0-9A-HJKMNP-TV-Z]{26}$/.test(code) ? code : undefined;
 }
 
-export type MachineEntry = Readonly<{ community: string; orderId: string }>;
+/** `product` is the hosted machine it is, when this computer made it (absent on the ones made before it was kept): the agent's tab shows a personal agent only what is its own. */
+export type MachineEntry = Readonly<{ community: string; orderId: string; product?: "ripper" | "personal" }>;
 
 type Data = {
   sessions: Record<string, Session>;
@@ -83,7 +84,7 @@ function parse(text: string | null): Data {
   const machines: Record<string, MachineEntry> = {};
   for (const [pubkey, value] of Object.entries(record(raw.machines))) {
     const v = record(value);
-    if (HEX64.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = { community: v.community, orderId: v.orderId };
+    if (HEX64.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = { community: v.community, orderId: v.orderId, ...(v.product === "ripper" || v.product === "personal" ? { product: v.product } : {}) };
   }
   return { sessions, purchases, machines };
 }

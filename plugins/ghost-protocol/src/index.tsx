@@ -7,7 +7,7 @@ import { createProgress, createSecrets } from "./gp/progress";
 import { provideReact } from "./react";
 import { createAgentTab } from "./ui/AgentTab";
 import { createContentForm } from "./ui/ContentForm";
-import { createContentTab } from "./ui/ContentTab";
+import { createContentTab, machineProduct } from "./ui/ContentTab";
 import { createParts } from "./ui/CreateForm";
 import { createFolderHost } from "./gp/folders";
 import { CREATE_CSS } from "./ui/create-styles";
@@ -97,10 +97,19 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
     }, folders),
     when: (agent) => ours(agent) && !machine(agent),
   });
+  // A hosted personal agent's tab is the same one, named for what it holds (its machine and Claude): it is no content machine.
+  const personal = (agent: { pubkey: string; config?: unknown }) => machineProduct(agent, content) === "personal";
+  const machineTab = createContentTab({ host: ctx.host, relay: ctx.relay, store: content });
   ctx.agents.registerTab({
     id: "content-machine",
     title: "Content machine",
-    component: createContentTab({ host: ctx.host, relay: ctx.relay, store: content }),
-    when: (agent) => ours(agent) && machine(agent),
+    component: machineTab,
+    when: (agent) => ours(agent) && machine(agent) && !personal(agent),
+  });
+  ctx.agents.registerTab({
+    id: "personal-machine",
+    title: "Machine",
+    component: machineTab,
+    when: (agent) => ours(agent) && machine(agent) && personal(agent),
   });
 }

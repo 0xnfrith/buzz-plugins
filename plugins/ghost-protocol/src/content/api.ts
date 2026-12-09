@@ -3,6 +3,7 @@
 // becomes a ContentError with the service's code and one line for the person. The shapes are the service's published contract
 // (openapi.yaml of the content machine's order service, version 0.6.0).
 import type { Host, HostRequest, HostResponse, OwnerAuthorization } from "../buzz";
+import type { Product } from "../gp/config";
 
 /** The service's error codes, and what the person reads for each. */
 const MESSAGES: Readonly<Record<string, string>> = {
@@ -123,6 +124,8 @@ export type Machine = Readonly<{
   lastSeenAt: number | null;
   /** Who may give it work: the owner first, then the keys the owner allowed. Empty for a service that does not say. */
   senders: readonly string[];
+  /** The product of the machine's order, when the service says it (null from one that does not). */
+  product: Product | null;
 }>;
 export type Link = Readonly<{ method: "GET" | "PUT"; url: string; expiresAt: number }>;
 
@@ -187,6 +190,8 @@ function machineOf(answer: Record<string, unknown>): Machine {
     lastStatus: typeof machine.lastStatus === "string" ? machine.lastStatus : null,
     lastSeenAt: num(machine.lastSeenAt),
     senders: Array.isArray(machine.senders) ? machine.senders.filter((key): key is string => typeof key === "string" && HEX64.test(key)) : [],
+    // The service names the content machine `content-machine`, which is this plugin's `content`.
+    product: machine.product === "content-machine" ? "content" : machine.product === "ripper" || machine.product === "personal" ? machine.product : null,
   };
 }
 

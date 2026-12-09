@@ -1,7 +1,8 @@
 // The tab a content machine has in its agent panel: the machine's state from Megatech's order service, the Claude sign-in (the agent asks
 // for it in a direct message), its social accounts (each connected on Zernio's page, which the order service gives an address for) and its
-// videos (footage uploaded into the machine's `raw/` folder, reels read from `edited/`). Every call uses the owner's session with the
-// order service, made again without asking when it has ended (src/content/session.ts).
+// videos (footage uploaded into the machine's `raw/` folder, reels read from `edited/`). A hosted personal agent's tab has the machine and
+// Claude only (`hasMedia`). Every call uses the owner's session with the order service, made again without asking when it has ended
+// (src/content/session.ts).
 import type { Relay, TabAgent } from "../agents.d";
 import type { Host } from "../buzz";
 import { cancelOrder, getMachine, mediaLink, PLATFORMS, socialsLink, uploadLink, type Machine, type Platform } from "../content/api";
@@ -13,6 +14,7 @@ import { withSession } from "../content/session";
 import { communityOf } from "../content/stage";
 import type { ContentStore } from "../content/store";
 import { React } from "../react";
+import { isContent, productOf, type Product } from "../gp/config";
 import { CLAUDE_NOTE } from "./ContentForm";
 
 export type ContentTabDeps = Readonly<{ host: Host; relay: Relay; store: ContentStore; now?: () => number }>;
@@ -44,6 +46,21 @@ export function stateText(machine: Machine): string {
       return NOT_STARTED_AGAIN;
   }
 }
+
+/**
+ * Which hosted machine an agent is, as best this computer knows it: what the order service says, then the config Buzz handed the tab, then
+ * this computer's own record of the machines it made. Undefined when none of them says (a machine made elsewhere, before any of them did).
+ */
+export function machineProduct(agent: Pick<TabAgent, "pubkey" | "config">, store: Pick<ContentStore, "machine">, machine?: Machine): Product | undefined {
+  return machine?.product ?? (isContent(agent.config) ? productOf(agent.config) : undefined) ?? store.machine(agent.pubkey)?.product;
+}
+
+/**
+ * Whether the tab shows Social accounts and Videos: they are Ripper's (and the retired content machine's), and a personal agent has neither,
+ * so it keeps Machine and Claude only. A machine whose product nobody says shows them once the service has answered without one, as before.
+ */
+export const hasMedia = (product: Product | undefined, machine?: Machine): boolean =>
+  product === "ripper" || product === "content" || (product === undefined && machine !== undefined && machine.product === null);
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const when = (ms: number | null) => (ms === null || ms <= 0 ? "" : new Date(ms).toLocaleString());
@@ -110,6 +127,8 @@ export function createContentTab(deps: ContentTabDeps) {
         clearInterval(timer);
       };
     }, [ownerOk, community, pubkey, look]);
+
+    const media = hasMedia(machineProduct(agent, store, machine), machine);
 
     if (!ownerOk || community === undefined) {
       return (
@@ -184,8 +203,8 @@ export function createContentTab(deps: ContentTabDeps) {
           <p className="gp-hint">{CLAUDE_NOTE}</p>
         </section>
 
-        <Socials call={call} pubkey={pubkey} started={machine?.state === "starting" || machine?.state === "running"} />
-        <Videos call={call} pubkey={pubkey} mediaOrigin={() => mediaOrigin(machineDeps, community ?? "")} />
+        {media && <Socials call={call} pubkey={pubkey} started={machine?.state === "starting" || machine?.state === "running"} />}
+        {media && <Videos call={call} pubkey={pubkey} mediaOrigin={() => mediaOrigin(machineDeps, community ?? "")} />}
       </div>
     );
   };
