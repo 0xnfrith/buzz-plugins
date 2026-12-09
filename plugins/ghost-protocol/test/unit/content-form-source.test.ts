@@ -33,12 +33,12 @@ describe("ContentForm: what the product decides", () => {
 
   it("keeps the product of a pasted order, and takes the other product's off a new one", () => {
     expect(count(content, "const { product: _other, ...kept } = purchase ?? {};")).toBe(1);
-    expect(count(content, 'store.setPurchase(scope, { ...kept, orderId: id, ...(product === "ripper" ? { product } : {}) });')).toBe(1);
+    expect(count(content, 'store.setPurchase(scope, { ...kept, orderId: id, ...(product !== "content" ? { product } : {}) });')).toBe(1);
   });
 
   it("names what is being bought, in both steps of the form", () => {
     expect(count(content, "<legend>{BUY_LEGEND[product]}</legend>")).toBe(2);
-    expect(BUY_LEGEND).toEqual({ content: "Buy a content machine", ripper: "Buy Ripper" });
+    expect(BUY_LEGEND).toEqual({ content: "Buy a content machine", ripper: "Buy Ripper", personal: "Buy a hosted personal agent" });
   });
 });
 
@@ -55,7 +55,7 @@ describe("CreateForm: the one hosted machine that is sold", () => {
     expect(count(create, 'value="content"')).toBe(0);
     expect(count(create, 'product === "content"')).toBe(0);
     expect(count(create, "Content machine, hosted")).toBe(0);
-    // three choices of the one group: the personal agent, the hosted personal agent that is coming soon, and Ripper
+    // three choices of the one group: the personal agent, the hosted personal agent, and Ripper
     expect(count(create, 'name="gp-machine"')).toBe(3);
   });
 });

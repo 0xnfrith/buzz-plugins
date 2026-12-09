@@ -18,7 +18,6 @@ export const CREATE_CSS = /* css */ `
 .gp-create-fields { display: flex; flex-direction: column; gap: 6px; }
 .gp-choice { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .gp-choice[aria-disabled="true"] { opacity: 0.6; cursor: default; }
-.gp-soon { color: var(--gp-muted); font-size: 12px; }
 .gp-hint { margin: 0; color: var(--gp-muted); overflow-wrap: anywhere; }
 .gp-choice + .gp-detail { margin: -2px 0 4px 24px; font-size: 12px; }
 .gp-question { margin: 0; font-weight: 500; overflow-wrap: anywhere; }

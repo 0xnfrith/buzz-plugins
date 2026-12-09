@@ -51,9 +51,9 @@ describe("the type", () => {
     expect(type.summary?.({ config: { ...type.defaults().config, machine: "content", product: "ripper" } })).toBe("Ripper, hosted by Megatech");
   });
 
-  it("offers Ripper as its one hosted machine: the content machine is retired, and an agent already made as one is still named as one", () => {
+  it("offers Ripper and a hosted personal agent: the content machine is retired, and an agent already made as one is still named as one", () => {
     const { type } = setup();
-    expect(type.description).toBe("Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or Ripper, hosted by Megatech.");
+    expect(type.description).toBe("Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer or hosted by Megatech, or Ripper, hosted by Megatech.");
     expect(type.description).not.toMatch(/content machine/i);
   });
 

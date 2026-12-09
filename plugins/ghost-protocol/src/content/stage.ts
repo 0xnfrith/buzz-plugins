@@ -77,7 +77,7 @@ export function writeOverride(stage: Stage | null): boolean {
 }
 
 /** Each hosted machine's buy page on the website. */
-const BUY_PAGE: Readonly<Record<Product, string>> = { content: "/buy/content-machine/", ripper: "/buy/ripper/" };
+const BUY_PAGE: Readonly<Record<Product, string>> = { content: "/buy/content-machine/", ripper: "/buy/ripper/", personal: "/buy/personal/" };
 
 /** The website's buy page for a code the plugin has proven: Megatech's sign-in and the payment are there. The content machine's, unless `product` is Ripper. */
 export const buyUrl = (stage: Stage, code: string, product: Product = "content"): string => `${STAGES[stage].site}${BUY_PAGE[product]}?code=${encodeURIComponent(code)}`;
