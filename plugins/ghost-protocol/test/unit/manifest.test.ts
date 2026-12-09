@@ -2,10 +2,17 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { manifestProblems } from "../../../../.github/plugin-assets/check.mjs";
 import { MEDIA_PROCESS } from "../../src/content/media";
+import { FOLDER_PROCESS } from "../../src/gp/folders";
 import { COMMAND, PROCESS } from "../../src/docker";
 import { IMAGE } from "../../src/gp/constants";
 import { inject } from "../../src/index";
 import manifest from "../../manifest.json" with { type: "json" };
+
+// The two fixed PowerShell scripts, word for word: a change to either is a change to what the install review shows.
+const PICK_WINDOWS =
+  "Add-Type -AssemblyName System.Windows.Forms; $o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Choose a folder for your GHOST Protocol agent'; $d.ShowNewFolderButton = $false; if ($d.ShowDialog($o) -eq 'OK') { [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.SelectedPath))) } else { exit 1 }";
+const KNOWN_WINDOWS =
+  "$k = '{374DE290-123F-4565-9164-39C4925E467B}'; $r = Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders' -ErrorAction SilentlyContinue; $dl = if ($r -and $r.$k) { [Environment]::ExpandEnvironmentVariables($r.$k) } else { Join-Path $env:USERPROFILE 'Downloads' }; $j = @{ Desktop = [Environment]::GetFolderPath('Desktop'); Documents = [Environment]::GetFolderPath('MyDocuments'); Downloads = $dl } | ConvertTo-Json -Compress; [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j)))";
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 // Buzz's rules for a declared process (crates/plugin-manager/src/lib.rs valid_program in block/buzz-app): a bare program name of at most
@@ -47,9 +54,12 @@ describe("manifest.json", () => {
       { id: "volume-rm", program: "docker", args: ["volume", "rm"] },
       { id: "upload", program: "curl", args: ["--fail", "--silent", "--show-error", "--globoff", "--proto", "=https", "--config", "-"] },
       { id: "pick-video", program: "osascript", args: ["-e", 'POSIX path of (choose file with prompt "Choose a video for your content machine" of type {"public.movie"})'] },
+      { id: "pick-folder", program: "osascript", args: ["-e", 'POSIX path of (choose folder with prompt "Choose a folder for your GHOST Protocol agent")'] },
+      { id: "pick-folder-windows", program: "powershell", args: ["-NoProfile", "-NonInteractive", "-STA", "-Command", PICK_WINDOWS] },
+      { id: "known-folders-windows", program: "powershell", args: ["-NoProfile", "-NonInteractive", "-Command", KNOWN_WINDOWS] },
     ]);
     // The ids the code spawns are the ones declared, and the other way round.
-    expect(manifest.host.processes.map(({ id }) => id).sort()).toEqual([...Object.values(PROCESS), ...Object.values(MEDIA_PROCESS)].sort());
+    expect(manifest.host.processes.map(({ id }) => id).sort()).toEqual([...Object.values(PROCESS), ...Object.values(MEDIA_PROCESS), ...Object.values(FOLDER_PROCESS)].sort());
     expect(manifest.host.processes.map(({ id }) => id)).not.toContain(COMMAND.version);
     // The verbs that would give the plugin more than it needs are not among them: copying files, building, killing, creating or starting a
     // container by another way, or touching Docker's login, system, networks, images or compose.
@@ -83,25 +93,39 @@ describe("manifest.json", () => {
     expect(pulled).toEqual(["pull", IMAGE]);
   });
 
-  it("is not a shell: nothing runs through `sh`, `bash`, `cmd` or an interpreter, and no argument is a script, but for the one fixed file chooser", () => {
+  it("is not a shell: nothing runs through `sh`, `bash`, `cmd` or an interpreter, and no argument is a script, but for the fixed choosers and Windows' known folders", () => {
+    const scripted = new Set(["pick-folder-windows", "known-folders-windows"]);
     for (const process of [...manifest.host.commands, ...manifest.host.processes]) {
+      if (scripted.has(process.id)) continue;
       expect(["docker", "curl", "osascript"]).toContain(process.program);
       expect(process.program).not.toMatch(/^(sh|bash|zsh|cmd|powershell|pwsh|python3?|node|env)$/);
       for (const argument of process.args ?? []) expect(argument).not.toMatch(/[;&|`$\n]|-c$/);
     }
-    // osascript runs one script, fixed here, that only shows macOS's file chooser for a movie and prints the path chosen. Nothing in it
-    // runs a shell, reads or writes a file, or talks to another app.
+    // osascript runs one of two scripts, fixed here, that only show macOS's chooser (a movie, a folder) and print the path chosen. Nothing in
+    // them runs a shell, reads or writes a file, or talks to another app.
     const chooser = manifest.host.processes.filter(({ program }) => program === "osascript");
-    expect(chooser.map(({ id }) => id)).toEqual(["pick-video"]);
-    expect(chooser[0]?.args?.[1]).not.toMatch(/do shell script|tell |read |write |open |run script|load script/i);
+    expect(chooser.map(({ id }) => id)).toEqual(["pick-video", "pick-folder"]);
+    for (const c of chooser) expect(c.args?.[1]).not.toMatch(/do shell script|tell |read |write |open |run script|load script/i);
+    // Windows has no chooser a plugin can call but PowerShell's: two scripts, fixed here word for word (the caller adds nothing: the code
+    // spawns them with no arguments), one that shows the folder chooser and prints the folder chosen, one that prints where Windows keeps
+    // Desktop, Documents and Downloads (reading the user's shell-folder settings, never writing). Neither runs another program, fetches,
+    // writes, deletes, or evaluates text as code.
+    const ps = manifest.host.processes.filter(({ program }) => program === "powershell");
+    expect(ps.map(({ id }) => id)).toEqual([...scripted]);
+    for (const p of ps) {
+      expect(p.args.slice(0, 2)).toEqual(["-NoProfile", "-NonInteractive"]);
+      expect(p.args.at(-2)).toBe("-Command");
+      expect(p.args.at(-1)).not.toMatch(/Invoke-Expression|\biex\b|Start-Process|EncodedCommand|Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b|WebClient|DownloadString|Remove-Item|\bdel\b|Set-Item|New-Item|Set-ItemProperty|New-ItemProperty|Out-File|Set-Content|Add-Content|Copy-Item|Move-Item|\bcmd\b|& |\.\\|Invoke-Command|Add-Type -TypeDefinition|DllImport|\[Reflection/i);
+    }
     // curl takes the URL and the file only from its config on stdin; https alone; no globbing; failures as an exit code.
     const curl = manifest.host.processes.filter(({ program }) => program === "curl");
     expect(curl.map(({ id }) => id)).toEqual(["upload"]);
     expect(curl[0]?.args).toEqual(expect.arrayContaining(["--proto", "=https", "--globoff", "--fail", "--config", "-"]));
   });
 
-  it("asks Buzz for the one command, the processes and the content machine's four origins, and nothing else: no files, bundled program or other grants", () => {
-    expect(Object.keys(manifest.host)).toEqual(["commands", "processes", "networkOrigins"]);
+  it("asks Buzz for the one command, the processes, folders (`files`, for resolveDirectory alone) and the content machine's four origins, and nothing else: no bundled program or other grants", () => {
+    expect(Object.keys(manifest.host)).toEqual(["commands", "processes", "files", "networkOrigins"]);
+    expect(manifest.host.files).toBe(true);
     expect(manifest.host.networkOrigins).toEqual([
       "https://content-api.megatech.systems",
       "https://content-api.megatech-staging.systems",
@@ -141,7 +165,7 @@ const placeholderProblems = (reference: string | undefined) => {
 };
 
 describe("the pinned image is not a placeholder", () => {
-  const REAL = "ghcr.io/0xnfrith/ghost-protocol:0.16.0@sha256:23a7a2e7869c5b631468f089e08bece33f5e40e2b3bcbd42a7fa622891a35c28";
+  const REAL = "ghcr.io/0xnfrith/ghost-protocol:0.22.0@sha256:7c97541c3a0f8f02b8ca682e2df7748837fafb937255c658e8f5e713a1119067";
   const REAL_DIGEST = REAL.slice(REAL.indexOf("@sha256:") + "@sha256:".length);
 
   it("is what the `pull` process in the manifest names: a real registry, a real version and a real digest", () => {
@@ -153,7 +177,7 @@ describe("the pinned image is not a placeholder", () => {
     expect(placeholderProblems(REAL)).toEqual([]);
     expect(placeholderProblems(REAL.replace("ghcr.io", "registry.invalid"))).toEqual(["a registry under .invalid"]);
     expect(placeholderProblems(REAL.replace("ghcr.io", "registry.invalid:5000"))).toEqual(["a registry under .invalid"]);
-    expect(placeholderProblems(REAL.replace(":0.16.0@", ":0.0.0@"))).toEqual(["version 0.0.0"]);
+    expect(placeholderProblems(REAL.replace(":0.22.0@", ":0.0.0@"))).toEqual(["version 0.0.0"]);
     expect(placeholderProblems(REAL.replace(REAL_DIGEST, "0".repeat(64)))).toEqual(["a digest of zeros"]);
   });
 

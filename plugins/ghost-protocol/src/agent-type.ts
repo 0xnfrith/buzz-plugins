@@ -8,11 +8,12 @@
 import type { AgentType, Relay } from "./agents.d";
 import type { Host } from "./buzz";
 import type { Book } from "./gp/book";
-import { activateContent, interruptContent, provisionContent, removeContent, STOP_NOT_HERE } from "./content/machine";
+import { activateContent, interruptContent, provisionClaim, provisionContent, removeContent, STOP_NOT_HERE } from "./content/machine";
 import { agentNameOf, NAME_PROBLEM } from "./content/name";
 import type { ContentStore } from "./content/store";
 import { chosenFrom, contentFrom, isContent, productOf, startingConfig, type Config } from "./gp/config";
 import { activate, CreateError, provision, remove, type Deps } from "./gp/flow";
+import { chosenOf, createFolderHost } from "./gp/folders";
 import { checkDocker, startOn } from "./docker";
 import { sleep } from "./gp/host";
 import { slugFromName } from "./gp/names";
@@ -32,6 +33,9 @@ export type TypeDeps = Readonly<{
   Create: AgentType<Config>["Create"];
 }>;
 
+/** What Buzz's agent list says of a hosted machine, by its product. */
+const SUMMARY = { content: "Content machine, hosted by Megatech", ripper: "Ripper, hosted by Megatech", personal: "Personal agent, hosted by Megatech" } as const;
+
 export function agentType(deps: TypeDeps): AgentType<Config> {
   const { host, relay, progress, secrets, book, content } = deps;
 
@@ -48,6 +52,7 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
     clearToken: secrets.clear,
     sleep,
     now: () => Date.now(),
+    ...(typeof host.resolveDirectory === "function" ? { folders: createFolderHost(host) } : {}),
   });
   /** The signed-in person, who becomes the agent's owner and only allowed sender. */
   const ownerOf = (): string => {
@@ -57,10 +62,11 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
     return viewer;
   };
   const machineDeps = { host, store: content, owner: ownerOf, now: () => Date.now() };
-  const orderOf = (config: unknown) => {
+  // A hosted machine's paid order, or its claim (a hosted personal agent someone else bought): one of the two, or Create says why there is neither.
+  const hostedOf = (config: unknown) => {
     const result = contentFrom(config);
     if ("problem" in result) throw new CreateError(result.problem);
-    return result.orderId;
+    return result;
   };
   const chosen = (config: unknown) => {
     const result = chosenFrom(config);
@@ -71,19 +77,19 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
   return {
     id: TYPE_ID,
     title: "Megatech",
-    description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or Ripper, hosted by Megatech.",
+    description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer or hosted by Megatech, or Ripper, hosted by Megatech.",
     defaults: () => ({ config: startingConfig() }),
-    summary: (agent) => (isContent(agent.config) ? (productOf(agent.config) === "ripper" ? "Ripper, hosted by Megatech" : "Content machine, hosted by Megatech") : "On this computer"),
+    summary: (agent) => (isContent(agent.config) ? SUMMARY[productOf(agent.config)] : "On this computer"),
     ...(deps.CreateConfiguration ? { CreateConfiguration: deps.CreateConfiguration } : {}),
     ...(deps.Create ? { Create: deps.Create } : {}),
     remote: {
       async provision({ name, community, config, signal }) {
         if (isContent(config)) {
-          const orderId = orderOf(config);
-          // The name typed here is the agent's for good: a name the order service would refuse is refused now, before anything is sent, and the order is kept.
+          const hosted = hostedOf(config);
+          // The name typed here is the agent's for good: a name the order service would refuse is refused now, before anything is sent, and the order (or the claim code) is kept.
           const named = agentNameOf(name);
           if (named === null) throw new CreateError(NAME_PROBLEM);
-          const machine = await provisionContent(machineDeps, { community, orderId, name: named, signal });
+          const machine = "claim" in hosted ? await provisionClaim(machineDeps, { community, name: named, signal }) : await provisionContent(machineDeps, { community, orderId: hosted.orderId, name: named, signal });
           return { pubkey: machine.agentPubkey };
         }
         const { selfUpdate } = chosen(config);
@@ -93,13 +99,13 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
       },
       async activate({ pubkey, name, community, auth, config, signal }) {
         if (isContent(config)) {
-          orderOf(config);
+          hostedOf(config);
           await activateContent(machineDeps, { pubkey, community, auth, signal });
           return;
         }
         const { selfUpdate, claudeWay } = chosen(config);
         const slug = slugFromName(name.trim());
-        await activate(flowDeps(), { name: name.trim(), pubkey, auth, selfUpdate, claudeWay, signal });
+        await activate(flowDeps(), { name: name.trim(), pubkey, auth, selfUpdate, claudeWay, folders: chosenOf(config), signal });
         // Written again: an agent whose first steps ran before this was installed, or before the storage was cleared, has no pair yet.
         if (slug !== undefined) book.set(pubkey, slug);
       },

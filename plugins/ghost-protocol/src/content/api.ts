@@ -195,6 +195,12 @@ export async function createMachine(api: Api, token: string, orderId: string, re
   return machineOf(await api.call({ method: "POST", path: "/v1/machines", token, body: { orderId, relayUrl, name }, timeoutMs: SLOW_MS }));
 }
 
+/** `POST /v1/claims/redeem`: a claim code someone bought for this key, redeemed for a machine whose owner is this key, under the name typed in New agent. The same key redeeming again answers the same machine (or a new one, when the first
+ * failed to start); a code that is not good, or is another key's, is `invalid_code`. */
+export async function redeemClaim(api: Api, token: string, code: string, relayUrl: string, name: string): Promise<Machine> {
+  return machineOf(await api.call({ method: "POST", path: "/v1/claims/redeem", token, body: { code, relayUrl, name }, timeoutMs: SLOW_MS }));
+}
+
 /** `POST /v1/machines/{pubkey}/activate`: the owner's NIP-OA tag over the agent's key; starts the machine. A second call starts nothing. */
 export async function activateMachine(api: Api, token: string, pubkey: string, attestation: OwnerAuthorization): Promise<Machine> {
   return machineOf(await api.call({ method: "POST", path: `/v1/machines/${pubkey}/activate`, token, body: { attestation: [...attestation] }, timeoutMs: SLOW_MS }));

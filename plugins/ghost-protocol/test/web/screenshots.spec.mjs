@@ -213,20 +213,23 @@ test.describe("the installer", () => {
     await expect(review.getByRole("button", { name: "Install plugin", exact: true })).toBeVisible();
     // The entries the README says the review must show, and no other: Buzz draws one row for each command, each process and each HTTPS
     // origin of the manifest ("Run docker", "Start <program>" and "Connect to <origin>"), beside the Computer access row every plugin gets.
-    // The command is docker; the processes are docker, and the content machine's curl and osascript.
+    // The command is docker; the processes are docker, the content machine's curl, osascript (the content machine's and the Mac folder
+    // chooser) and powershell (the Windows folder chooser and known folders). `files` (resolveDirectory, for the folders) is one row more.
     const { host } = JSON.parse(readFileSync(join(PLUGIN_DIR, "manifest.json"), "utf8"));
     const origins = host.networkOrigins ?? [];
     expect(host.commands.map((entry) => entry.program)).toEqual(Array(host.commands.length).fill("docker"));
     const programs = host.processes.map((entry) => entry.program);
-    expect([...new Set(programs)].sort()).toEqual(["curl", "docker", "osascript"]);
+    expect([...new Set(programs)].sort()).toEqual(["curl", "docker", "osascript", "powershell"]);
+    expect(host.files).toBe(true);
     await expect(review.getByRole("button", { name: /^Run docker/ })).toHaveCount(host.commands.length);
     for (const program of new Set(programs)) {
       await expect(review.getByRole("button", { name: new RegExp(`^Start ${program}`) }), program).toHaveCount(programs.filter((p) => p === program).length);
     }
     for (const origin of origins) await expect(review.getByRole("button", { name: new RegExp(`^Connect to ${origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) }), origin).toHaveCount(1);
     await expect(review.getByRole("button", { name: /^Computer access/ })).toHaveCount(1);
+    await expect(review.getByRole("button", { name: /^Read your files/ })).toHaveCount(1);
     // Each row is a level 3 heading holding its button: these and no other.
-    await expect(review.getByRole("heading", { level: 3 })).toHaveCount(1 + host.commands.length + host.processes.length + origins.length);
+    await expect(review.getByRole("heading", { level: 3 })).toHaveCount(1 + host.commands.length + host.processes.length + 1 + origins.length);
     await animationsSettled(review);
     await toTop(review.getByRole("button", { name: /^Computer access/ }));
     await expect(review.getByRole("button", { name: /^Computer access/ })).toBeInViewport({ ratio: 1 });

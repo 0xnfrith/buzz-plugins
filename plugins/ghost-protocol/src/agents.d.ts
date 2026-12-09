@@ -51,8 +51,62 @@ export type AgentType<Config> = {
    */
   CreateConfiguration?: ReactNamespace.ComponentType<AgentCreateProps<Config> & { harnessControl: ReactNamespace.ReactNode; onReadyChange?: (ready: boolean) => void }>;
   /** Makes the type hosted: its provider runs each agent. */
-  remote: RemoteAgentType;
+  remote?: RemoteAgentType;
+  /**
+   * A type without `remote` is one whose key Buzz holds: Buzz makes it, attests it and signs for it, and calls `run` with each message
+   * that wakes the agent (one at a time, within `timeoutMs`). Without `run`, nothing is dispatched.
+   */
+  run?(delivery: Delivery): void | Promise<void>;
+  timeoutMs?: number;
 };
+
+// From block/buzz-app at 90598dc (src/features/agents/service.ts: `Agent`, `AgentsSnapshot`, `AgentHandle`, `Delivery`, `Trigger`;
+// src/features/agent-harness/kit.ts: `HarnessKit`, `HarnessConversation`; src/features/host/service.ts: `McpHandler`), trimmed to what
+// the Desktop-key type (src/bridge/) uses.
+
+/** A signed event as Buzz hands it over. */
+export type RelayEvent = Readonly<{ id: string; pubkey: string; created_at: number; kind: number; tags: readonly (readonly string[])[]; content: string; sig: string }>;
+
+/** One of the owner's agents. `key` is Buzz's own id for the agent in its community. */
+export type Agent = Readonly<{ key: string; pubkey: string; name: string; type: string; owner: string; relay: string; config?: unknown; deleting?: true; unfinished?: true }>;
+
+export type AgentsSnapshot = Readonly<{ status: string; agents: readonly Agent[]; running: readonly Agent[] }>;
+
+/** An agent Buzz runs here, as its own type's plugin acts through it. */
+export type AgentHandle = Readonly<{
+  key: string;
+  pubkey: string;
+  /** Its community, `wss://`. */
+  relay: string;
+  owner: string;
+  /** Reads the community as the agent. */
+  query(filters: readonly object[]): Promise<RelayEvent[]>;
+}>;
+
+export type Trigger = Readonly<{ type: string; event?: RelayEvent }>;
+
+export type Delivery = Readonly<{
+  trigger: Trigger;
+  agent: AgentHandle;
+  signal: AbortSignal;
+  /** Keeps the run counted as working until `done` settles. */
+  workingUntil(done: PromiseLike<unknown>): void;
+  /** The plugin declined this request. */
+  ignored?(): void;
+}>;
+
+/** Where a delivery's turn goes. `where` is `#name`, `DM` or a short channel id. */
+export type HarnessConversation = Readonly<{ key: string; channel: string; root?: string; topLevel: boolean; where: string }>;
+
+/** One JSON-RPC message in, its answer out. */
+export type McpHandler = (message: unknown) => Promise<unknown>;
+
+export type HarnessKit = Readonly<{
+  /** The conversation a delivery goes to; undefined when the harness must not act on it (not the owner's, nor attested by them). */
+  conversation(delivery: Delivery, scope: "thread" | "channel"): Promise<HarnessConversation | undefined>;
+  /** The agent's Buzz tools over MCP, acting nowhere by default. */
+  tools(agent: AgentHandle): McpHandler;
+}>;
 
 /**
  * What a tab is given of an agent: its public key, its name and its type's key (`<plugin id>/<type id>`), and, in the Buzz versions this
@@ -72,6 +126,12 @@ export type AgentTab = Readonly<{
 export type Agents = {
   register<Config>(type: AgentType<Config>): void;
   registerTab(tab: AgentTab): void;
+  /** Present in the Buzz versions the Desktop-key type needs (block/buzz-app 90598dc and later). */
+  snapshot?(): AgentsSnapshot;
+  subscribe?(listener: () => void): () => void;
+  /** An agent of this plugin's own types, while this copy of Buzz runs it. */
+  handle?(key: string): AgentHandle | undefined;
+  readonly harness?: HarnessKit;
 };
 
 /** `ctx.relay.snapshot()`: the session for the community the person is in, once it is ready, and that community's origin. */

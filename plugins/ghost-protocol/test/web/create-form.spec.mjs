@@ -26,9 +26,9 @@ test("the type is in the Harness list as Megatech, and its form asks the three t
   await expect(dialog.getByRole("combobox", { name: "Harness" })).toContainText("Megatech");
   // One entry in the list, called Megatech: no entry still named GHOST Protocol, and none for each of the agent types.
   await dialog.getByRole("combobox", { name: "Harness" }).click();
-  await expect(page.getByRole("option", { name: "Megatech" })).toHaveCount(1);
+  await expect(page.getByRole("option", { name: "Megatech", exact: true })).toHaveCount(1);
   await expect(page.getByRole("option", { name: /GHOST Protocol|Personal agent|Content machine|Ripper/ })).toHaveCount(0);
-  await page.getByRole("option", { name: "Megatech" }).click(); // the same entry again: closes the list, changes nothing
+  await page.getByRole("option", { name: "Megatech", exact: true }).click(); // the same entry again: closes the list, changes nothing
   await expect(form(page).getByText("Agent type", { exact: true })).toBeVisible();
   await expect(form(page).getByRole("radio", { name: "Personal agent, this computer" })).toBeChecked();
   await expect(form(page).getByText(QUESTION, { exact: true })).toBeVisible();
@@ -57,17 +57,46 @@ test("the type is in the Harness list as Megatech, and its form asks the three t
   expect(fake.calls()).toEqual([]);
 });
 
-test("Personal agent, hosted is shown, disabled, and says coming soon; it makes no call and cannot be chosen", async ({ page, app }) => {
+test("Personal agent, hosted is bought, or redeemed from a claim code: the code holds Create back until it is entered, is kept on this computer and never in the settings, and nothing is called", async ({ page, app }) => {
   const fake = await arrange(page, app);
   const dialog = await openForm(page);
   const hosted = form(page).getByRole("radio", { name: /^Personal agent, hosted/ });
-  await expect(hosted).toBeDisabled();
-  await expect(form(page).getByText("coming soon", { exact: true })).toBeVisible();
-  await hosted.click({ force: true });
-  await expect(form(page).getByRole("radio", { name: "Personal agent, this computer" })).toBeChecked();
-  await fill(dialog);
-  await expect(dialog.getByRole("button", { name: "Create agent" })).toBeEnabled();
+  await expect(hosted).toBeEnabled();
+  await expect(form(page).getByText("coming soon", { exact: true })).toHaveCount(0);
+  await dialog.getByPlaceholder("Name").fill("Pal");
+  await hosted.check();
+  await expect(hosted).toBeChecked();
+  const ways = form(page).locator('[data-gp="personal-way"]');
+  await expect(ways.getByRole("radio", { name: "Buy it for yourself" })).toBeChecked();
+  // Bought by its owner: its own buy step, on its own page, as Ripper's is.
+  await expect(form(page).locator('[data-gp="content-machine"]')).toContainText("Buy a hosted personal agent");
+  await expect(form(page).getByRole("button", { name: "Get a buy link" })).toBeVisible();
+  const submit = dialog.getByRole("button", { name: "Create agent" });
+  await expect(submit).toBeDisabled();
+  // Redeemed from a claim code: whose it is and who pays, then the code.
+  await ways.getByRole("radio", { name: "I have a claim code" }).check();
+  const claim = form(page).locator('[data-gp="claim"]');
+  await expect(claim).toContainText("The person who paid keeps the subscription");
+  await expect(form(page).locator('[data-gp="content-machine"]')).toHaveCount(0);
+  await expect(submit).toBeDisabled();
+  await claim.getByLabel("Claim code").fill("not a code");
+  await claim.getByRole("button", { name: "Use this code" }).click();
+  await expect(claim.getByRole("alert")).toContainText("That is not a claim code");
+  await expect(submit).toBeDisabled();
+  await claim.getByLabel("Claim code").fill("01234-56789-abcde-fghjk-mnpqr-s");
+  await claim.getByRole("button", { name: "Use this code" }).click();
+  await expect(claim.locator('[data-gp="claim-ready"]')).toContainText("Claim code entered");
+  await expect(submit).toBeEnabled();
+  // Kept on this computer, read as Megatech reads it; the settings Buzz may sync say only that it is a claim.
+  const stored = await page.evaluate(() => localStorage.getItem("megatech.ghost-protocol.content"));
+  expect(stored).toContain("0123456789ABCDEFGHJKMNPQRS");
+  // Entering it asked nothing of Megatech and ran no program.
   expect(await gp(page)).toEqual({ calls: [], kills: 0 });
+  expect(fake.calls()).toEqual([]);
+  // Another code starts over.
+  await claim.getByRole("button", { name: "Use another code" }).click();
+  await expect(claim.getByLabel("Claim code")).toHaveValue("");
+  await expect(submit).toBeDisabled();
 });
 
 test("each choice says where it runs, the content machine is not offered, and Ripper, hosted shows its buy step, hides the personal agent's questions, and holds Create back until paid", async ({ page, app }) => {
@@ -76,11 +105,11 @@ test("each choice says where it runs, the content machine is not offered, and Ri
   const personal = form(page).getByRole("radio", { name: "Personal agent, this computer" });
   const content = form(page).getByRole("radio", { name: "Ripper, hosted" });
   await expect(form(page).getByText("Runs in Docker, on your own computer.", { exact: true })).toBeVisible();
-  await expect(form(page).getByText("Would run on a megatech machine, not on your computer.", { exact: true })).toBeVisible();
+  await expect(form(page).getByText("Runs on a megatech machine, not on your computer. Buy it, or use a claim code someone bought for you.", { exact: true })).toBeVisible();
   // Ripper says it, under its own choice, and the content machine, which is retired, has no choice to say it under.
   await expect(form(page).getByText("Runs on a megatech machine, not on your computer.", { exact: true })).toHaveCount(1);
   await expect(form(page).getByRole("radio", { name: "Content machine, hosted" })).toHaveCount(0);
-  // The machine choice is the group named gp-machine: three choices (the personal agent, the hosted personal agent that is coming soon, and Ripper). The form has other radios, so they are counted by the group.
+  // The machine choice is the group named gp-machine: three choices (the personal agent, the hosted personal agent, and Ripper). The form has other radios, so they are counted by the group.
   await expect(form(page).locator('input[name="gp-machine"]')).toHaveCount(3);
   // None of the lines contains "on this computer": that is a listed agent's summary, and the specs wait for it by its text.
   await expect(page.getByText("On this computer")).toHaveCount(0);
@@ -517,7 +546,7 @@ test("the form follows the light and the dark theme, with text that reads in bot
         const element = document.querySelector(selector);
         return ratio(rgb(getComputedStyle(element).color), ground(element));
       };
-      return { hint: read('[data-gp="configuration"] .gp-hint'), question: read('[data-gp="configuration"] .gp-question'), soon: read(".gp-soon") };
+      return { hint: read('[data-gp="configuration"] .gp-hint'), question: read('[data-gp="configuration"] .gp-question') };
     });
   for (const mode of ["Light", "Dark"]) {
     await openSettings(page);
@@ -528,7 +557,6 @@ test("the form follows the light and the dark theme, with text that reads in bot
     const seen = await contrast();
     expect(seen.hint, `${mode}: hint text contrast`).toBeGreaterThanOrEqual(4.5);
     expect(seen.question, `${mode}: question text contrast`).toBeGreaterThanOrEqual(4.5);
-    expect(seen.soon, `${mode}: "coming soon" contrast`).toBeGreaterThanOrEqual(4.5);
     await shot(page, `theme-${mode.toLowerCase()}`);
     await dialogOf(page).getByRole("button", { name: "Close", exact: true }).click();
     await expect(dialogOf(page)).toHaveCount(0);

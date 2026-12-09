@@ -29,6 +29,7 @@ export const RELAY_WORDS: Readonly<Record<Relay, string>> = {
  * shown when there is one.
  */
 export function relayWords(status: Readonly<{ relay: Relay; error: Readonly<{ code: string; message: string }> | null }>): string {
+  if (status.relay !== "connected" && status.error?.code === "desktop-not-connected") return BRIDGE_WORDS.notRunning;
   if (status.relay === "refused-at-handshake" && status.error?.code === "relay-refused-at-handshake" && status.error.message.startsWith(RELAY_WORDS["refused-at-handshake"])) {
     return status.error.message;
   }
@@ -96,4 +97,31 @@ export const WORDS = {
   dockerFailed: "Docker could not run it.",
   errorCode: "Error code",
   errorMessage: "Message",
+} as const;
+
+/** What the panel says of an agent whose key Buzz holds (the "Megatech, key in Buzz" type, src/bridge/). */
+export const BRIDGE_WORDS = {
+  notRunning: "Buzz is not running this agent now",
+  limits:
+    "Buzz holds this agent's key, for a community that requires your organization's sign-in. So the agent works only while Buzz is open on this computer, and it answers only mentions and direct messages: it does not see a channel's other messages.",
+  signIn:
+    "If your organization's sign-in in Buzz lapses, or the key you use in Buzz is not the one your organization account is bound to (binding-mismatch), Buzz refuses to act for the agent. Sign in again in Buzz with that account and key.",
+  tools: "It has GHOST Protocol's own Buzz tools, and none of the others Buzz offers.",
+  said: "Buzz said",
+  starting: "Making this agent's container…",
+  /** The tab's Remove (src/bridge/remove.ts). */
+  remove: {
+    lead: "Buzz is not running this agent. If Buzz could not finish deleting it, its container is still on this computer, with the agent's memory and its Claude sign-in. Buzz's card is Buzz's to delete; this removes only what GHOST Protocol keeps here.",
+    button: "Remove container and data…",
+    ask: (container: string) =>
+      `Remove ${container} and its data volume? The agent's memory and its Claude sign-in on this computer go with them, for good. Buzz's card stays: delete it in Buzz.`,
+    confirm: "Remove for good",
+    cancel: "Cancel",
+    removing: "Removing…",
+    removed: "Removed: this computer no longer keeps this agent's container, its data or its Claude sign-in. Buzz's card is Buzz's to delete.",
+    anotherAgent: "Nothing was removed: the container answers for another agent.",
+    running: "Nothing was removed: Buzz runs this agent now. Stop or delete it in Buzz first.",
+    unknown: "Nothing was removed: this computer has no record of which container is this agent's.",
+    failed: "Docker could not remove the container. Nothing more was removed; try again.",
+  },
 } as const;

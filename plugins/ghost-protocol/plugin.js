@@ -81,7 +81,7 @@ function createApi(host, base) {
 	};
 }
 var HEX32$1 = /^[0-9a-f]{32}$/;
-var HEX64$3 = /^[0-9a-f]{64}$/;
+var HEX64$4 = /^[0-9a-f]{64}$/;
 var UUID$3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var unread = (what) => new ContentError("unexpected", 200, `Megatech's answer had no ${what}. Update this plugin, or try again.`);
 /** The platforms the service can connect, in its order. */
@@ -142,7 +142,7 @@ async function verify(api, code, attestation) {
 		}
 	});
 	if (typeof answer.sessionToken !== "string" || !HEX32$1.test(answer.sessionToken)) throw unread("session");
-	if (typeof answer.pubkey !== "string" || !HEX64$3.test(answer.pubkey)) throw unread("key");
+	if (typeof answer.pubkey !== "string" || !HEX64$4.test(answer.pubkey)) throw unread("key");
 	return {
 		token: answer.sessionToken,
 		pubkey: answer.pubkey,
@@ -186,7 +186,7 @@ async function cancelOrder(api, token, id) {
 }
 function machineOf(answer) {
 	const machine = answer.machine;
-	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$3.test(machine.agentPubkey)) throw unread("machine");
+	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$4.test(machine.agentPubkey)) throw unread("machine");
 	if (typeof machine.state !== "string" || !MACHINE_STATES.includes(machine.state)) throw unread("machine state");
 	const num = (value) => typeof value === "number" ? value : null;
 	return {
@@ -198,7 +198,7 @@ function machineOf(answer) {
 		updatedAt: num(machine.updatedAt) ?? 0,
 		lastStatus: typeof machine.lastStatus === "string" ? machine.lastStatus : null,
 		lastSeenAt: num(machine.lastSeenAt),
-		senders: Array.isArray(machine.senders) ? machine.senders.filter((key) => typeof key === "string" && HEX64$3.test(key)) : []
+		senders: Array.isArray(machine.senders) ? machine.senders.filter((key) => typeof key === "string" && HEX64$4.test(key)) : []
 	};
 }
 /** `POST /v1/machines`: the machine a paid order of this key bought, under the name typed in New agent. The same order again answers the same machine, and keeps its first name. */
@@ -209,6 +209,21 @@ async function createMachine(api, token, orderId, relayUrl, name) {
 		token,
 		body: {
 			orderId,
+			relayUrl,
+			name
+		},
+		timeoutMs: SLOW_MS
+	}));
+}
+/** `POST /v1/claims/redeem`: a claim code someone bought for this key, redeemed for a machine whose owner is this key, under the name typed in New agent. The same key redeeming again answers the same machine (or a new one, when the first
+* failed to start); a code that is not good, or is another key's, is `invalid_code`. */
+async function redeemClaim(api, token, code, relayUrl, name) {
+	return machineOf(await api.call({
+		method: "POST",
+		path: "/v1/claims/redeem",
+		token,
+		body: {
+			code,
 			relayUrl,
 			name
 		},
@@ -314,10 +329,16 @@ async function mediaLink(api, token, pubkey, op, key) {
 }
 // src/content/store.ts
 var KEY$1 = "megatech.ghost-protocol.content";
+/** A claim code as the person typed it, read the way Megatech reads it: groups and spaces out, any case, I and L as 1, O as 0, and 26 characters of Crockford's base32. Undefined for anything else. */
+function claimCodeOf(text) {
+	if (text.length > 64) return void 0;
+	const code = text.replace(/[\s-]/g, "").toUpperCase().replace(/[IL]/g, "1").replace(/O/g, "0");
+	return /^[0-9A-HJKMNP-TV-Z]{26}$/.test(code) ? code : void 0;
+}
 /** The key a session and a purchase are kept under: one per community and owner. */
 var scopeOf = (community, owner) => `${community}|${owner}`;
 var HEX32 = /^[0-9a-f]{32}$/;
-var HEX64$2 = /^[0-9a-f]{64}$/;
+var HEX64$3 = /^[0-9a-f]{64}$/;
 var UUID$2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var record = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 /** Reads what is stored, dropping anything not of the right shape. */
@@ -331,7 +352,7 @@ function parse(text) {
 	const sessions = {};
 	for (const [scope, value] of Object.entries(record(raw.sessions))) {
 		const v = record(value);
-		if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64$2.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = {
+		if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64$3.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = {
 			token: v.token,
 			pubkey: v.pubkey,
 			expiresAt: v.expiresAt
@@ -346,17 +367,19 @@ function parse(text) {
 		} : {};
 		const order = typeof v.orderId === "string" && UUID$2.test(v.orderId) ? {
 			orderId: v.orderId,
-			...v.product === "ripper" ? { product: "ripper" } : {}
+			...v.product === "ripper" || v.product === "personal" ? { product: v.product } : {}
 		} : {};
-		if ("code" in code || "orderId" in order) purchases[scope] = {
+		const claim = typeof v.claimCode === "string" && claimCodeOf(v.claimCode) === v.claimCode ? { claimCode: v.claimCode } : {};
+		if ("code" in code || "orderId" in order || "claimCode" in claim) purchases[scope] = {
 			...code,
-			...order
+			...order,
+			...claim
 		};
 	}
 	const machines = {};
 	for (const [pubkey, value] of Object.entries(record(raw.machines))) {
 		const v = record(value);
-		if (HEX64$2.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
+		if (HEX64$3.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
 			community: v.community,
 			orderId: v.orderId
 		};
@@ -521,7 +544,8 @@ function writeOverride(stage) {
 /** Each hosted machine's buy page on the website. */
 var BUY_PAGE = {
 	content: "/buy/content-machine/",
-	ripper: "/buy/ripper/"
+	ripper: "/buy/ripper/",
+	personal: "/buy/personal/"
 };
 /** The website's buy page for a code the plugin has proven: Megatech's sign-in and the payment are there. The content machine's, unless `product` is Ripper. */
 var buyUrl = (stage, code, product = "content") => `${STAGES[stage].site}${BUY_PAGE[product]}?code=${encodeURIComponent(code)}`;
@@ -548,6 +572,35 @@ async function provisionContent(deps, input) {
 	deps.store.setMachine(machine.agentPubkey, {
 		community: input.community,
 		orderId: machine.orderId || input.orderId
+	});
+	return machine;
+}
+/** What Create says when this computer holds no claim code for the signed-in owner. */
+var NO_CLAIM_CODE = "Enter the claim code you were given first, in this dialog, on this computer.";
+/** What Create says of a claim code Megatech does not take: one unknown, expired, replaced by a newer one, or redeemed by another Buzz key. Megatech gives one answer for all of them. */
+var CLAIM_REFUSED = "Megatech did not take that claim code: it may be mistyped, expired, replaced by a newer one, or used by another Buzz account. Check it, or ask the person who bought it for a new code.";
+/** `POST /v1/claims/redeem` for the claim code this computer holds for the owner: resolves with the agent's public key. The code's order goes into the purchase, so `activate` clears it once the machine starts, and a failed start may
+* redeem the same code again (the order service lets the same key resume). */
+async function provisionClaim(deps, input) {
+	const session = sessionDeps(deps, input.community, input.signal);
+	const scope = scopeOf(input.community, session.owner);
+	const code = deps.store.purchase(scope)?.claimCode;
+	if (code === void 0) throw new ContentError("invalid_code", 400, NO_CLAIM_CODE);
+	let machine;
+	try {
+		machine = await withSession(session, (token) => redeemClaim(session.api, token, code, input.community, input.name));
+	} catch (error) {
+		if (error instanceof ContentError && error.code === "invalid_code") throw new ContentError(error.code, error.status, CLAIM_REFUSED);
+		throw error;
+	}
+	deps.store.setMachine(machine.agentPubkey, {
+		community: input.community,
+		orderId: machine.orderId
+	});
+	deps.store.setPurchase(scope, {
+		claimCode: code,
+		orderId: machine.orderId,
+		product: "personal"
 	});
 	return machine;
 }
@@ -632,7 +685,7 @@ var manifest_default = {
 			{
 				"id": "pull",
 				"program": "docker",
-				"args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.16.0@sha256:23a7a2e7869c5b631468f089e08bece33f5e40e2b3bcbd42a7fa622891a35c28"]
+				"args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.22.0@sha256:7c97541c3a0f8f02b8ca682e2df7748837fafb937255c658e8f5e713a1119067"]
 			},
 			{
 				"id": "run-init",
@@ -728,8 +781,35 @@ var manifest_default = {
 				"id": "pick-video",
 				"program": "osascript",
 				"args": ["-e", "POSIX path of (choose file with prompt \"Choose a video for your content machine\" of type {\"public.movie\"})"]
+			},
+			{
+				"id": "pick-folder",
+				"program": "osascript",
+				"args": ["-e", "POSIX path of (choose folder with prompt \"Choose a folder for your GHOST Protocol agent\")"]
+			},
+			{
+				"id": "pick-folder-windows",
+				"program": "powershell",
+				"args": [
+					"-NoProfile",
+					"-NonInteractive",
+					"-STA",
+					"-Command",
+					"Add-Type -AssemblyName System.Windows.Forms; $o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Choose a folder for your GHOST Protocol agent'; $d.ShowNewFolderButton = $false; if ($d.ShowDialog($o) -eq 'OK') { [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.SelectedPath))) } else { exit 1 }"
+				]
+			},
+			{
+				"id": "known-folders-windows",
+				"program": "powershell",
+				"args": [
+					"-NoProfile",
+					"-NonInteractive",
+					"-Command",
+					"$k = '{374DE290-123F-4565-9164-39C4925E467B}'; $r = Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders' -ErrorAction SilentlyContinue; $dl = if ($r -and $r.$k) { [Environment]::ExpandEnvironmentVariables($r.$k) } else { Join-Path $env:USERPROFILE 'Downloads' }; $j = @{ Desktop = [Environment]::GetFolderPath('Desktop'); Documents = [Environment]::GetFolderPath('MyDocuments'); Downloads = $dl } | ConvertTo-Json -Compress; [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j)))"
+				]
 			}
 		],
+		"files": true,
 		"networkOrigins": [
 			"https://content-api.megatech.systems",
 			"https://content-api.megatech-staging.systems",
@@ -894,6 +974,7 @@ var RELAY_WORDS = {
 * shown when there is one.
 */
 function relayWords(status) {
+	if (status.relay !== "connected" && status.error?.code === "desktop-not-connected") return BRIDGE_WORDS.notRunning;
 	if (status.relay === "refused-at-handshake" && status.error?.code === "relay-refused-at-handshake" && status.error.message.startsWith(RELAY_WORDS["refused-at-handshake"])) return status.error.message;
 	return RELAY_WORDS[status.relay];
 }
@@ -960,6 +1041,29 @@ var WORDS$1 = {
 	errorCode: "Error code",
 	errorMessage: "Message"
 };
+/** What the panel says of an agent whose key Buzz holds (the "Megatech, key in Buzz" type, src/bridge/). */
+var BRIDGE_WORDS = {
+	notRunning: "Buzz is not running this agent now",
+	limits: "Buzz holds this agent's key, for a community that requires your organization's sign-in. So the agent works only while Buzz is open on this computer, and it answers only mentions and direct messages: it does not see a channel's other messages.",
+	signIn: "If your organization's sign-in in Buzz lapses, or the key you use in Buzz is not the one your organization account is bound to (binding-mismatch), Buzz refuses to act for the agent. Sign in again in Buzz with that account and key.",
+	tools: "It has GHOST Protocol's own Buzz tools, and none of the others Buzz offers.",
+	said: "Buzz said",
+	starting: "Making this agent's container…",
+	/** The tab's Remove (src/bridge/remove.ts). */
+	remove: {
+		lead: "Buzz is not running this agent. If Buzz could not finish deleting it, its container is still on this computer, with the agent's memory and its Claude sign-in. Buzz's card is Buzz's to delete; this removes only what GHOST Protocol keeps here.",
+		button: "Remove container and data…",
+		ask: (container) => `Remove ${container} and its data volume? The agent's memory and its Claude sign-in on this computer go with them, for good. Buzz's card stays: delete it in Buzz.`,
+		confirm: "Remove for good",
+		cancel: "Cancel",
+		removing: "Removing…",
+		removed: "Removed: this computer no longer keeps this agent's container, its data or its Claude sign-in. Buzz's card is Buzz's to delete.",
+		anotherAgent: "Nothing was removed: the container answers for another agent.",
+		running: "Nothing was removed: Buzz runs this agent now. Stop or delete it in Buzz first.",
+		unknown: "Nothing was removed: this computer has no record of which container is this agent's.",
+		failed: "Docker could not remove the container. Nothing more was removed; try again."
+	}
+};
 // src/gp/constants.ts
 /**
 * The image's form: a registry (with a port, if it has one) and a path ending in `ghost-protocol`, a tag that is not `latest`, and a sha256
@@ -972,7 +1076,7 @@ var PINNED_IMAGE = /^(?!.*\/ghost-protocol:latest@)[a-z0-9]+(?:[.-][a-z0-9]+)*(?
 * tag tells a person which version it is; the digest is what Docker checks, and a tag can be moved after it was tested where a digest
 * cannot. A bare tag and a bare digest are refused: the image is then an empty name, so the pull does not begin with the words the manifest
 * declares and Create stops before it runs anything. The manifest names the public image `ghcr.io/0xnfrith/ghost-protocol` at version
-* 0.16.0 by the digest that release pins. The pin is made after the release is promoted from a pre-release, so the plain `0.16.0` tag
+* 0.22.0 by the digest that release pins. The pin is made after the release is promoted from a pre-release, so the plain `0.22.0` tag
 * exists too, and Docker finds the image by its digest. A new release is a new tag and digest in that one entry.
 */
 var IMAGE = pinnedOrNothing((manifest_default.host.processes.find((process) => process.id === "pull")?.args ?? [])[1]);
@@ -1017,27 +1121,40 @@ var startingConfig = (leads = CLAUDE_LEADS) => ({
 /** What Create says of a content machine whose order is not paid yet. */
 var CONTENT_NOT_PAID = "Buy the content machine first: Create agent waits until the order is paid.";
 /** Which hosted machine a config chose: Ripper when it says so, the content machine otherwise. */
-var productOf = (config) => typeof config === "object" && config !== null && config.product === "ripper" ? "ripper" : "content";
+function productOf(config) {
+	const product = typeof config === "object" && config !== null ? config.product : void 0;
+	return product === "ripper" || product === "personal" ? product : "content";
+}
 /**
 * The config for a hosted machine of `product`. Choosing the other one drops the paid order: an order is bought on one product's page, and
 * the machine Create makes is the order's, whatever the form says.
 */
 function withProduct(config, product) {
-	const { product: _was, orderId, ...rest } = config;
+	const { product: _was, orderId, claim, ...rest } = config;
 	const same = productOf(config) === product && config.machine === "content";
 	return {
 		...rest,
 		machine: "content",
-		...product === "ripper" ? { product } : {},
-		...same && orderId !== void 0 ? { orderId } : {}
+		...product !== "content" ? { product } : {},
+		...same && orderId !== void 0 ? { orderId } : {},
+		...same && claim === true ? { claim } : {}
 	};
+}
+/** The config of a hosted personal agent made from a claim code (`on`), or bought by its owner (`!on`): a change of way drops the order. */
+function withClaim(config, on) {
+	const { orderId: _order, claim: _claim, ...rest } = withProduct(config, "personal");
+	return on ? {
+		...rest,
+		claim: true
+	} : rest;
 }
 /** Whether a saved config is a content machine's. */
 var isContent = (config) => typeof config === "object" && config !== null && config.machine === "content";
-/** A content machine's paid order, or why there is none. */
+/** A content machine's paid order, a hosted personal agent's claim, or why there is neither. */
 function contentFrom(config) {
 	const value = typeof config === "object" && config !== null ? config : {};
 	if (value.machine !== "content") return { problem: "Choose which agent to make." };
+	if (value.claim === true && value.product === "personal") return { claim: true };
 	if (typeof value.orderId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value.orderId)) return { problem: CONTENT_NOT_PAID };
 	return { orderId: value.orderId };
 }
@@ -1142,6 +1259,23 @@ var DECLARED = Object.fromEntries(manifest_default.host.processes.map((process) 
 // src/gp/commands.ts
 /** The Docker socket, as Docker Desktop on macOS and Windows and Docker on Linux all take it. */
 var SOCKET = "/var/run/docker.sock";
+/**
+* The folder words, checked once more: only pairs of `-v <path>:/host/...` and one `-e GP_FOLDERS=...`, so that no other docker option (a
+* port, a privilege, another mount) can come in through them.
+*/
+function mountWords(mounts) {
+	for (let at = 0; at < mounts.length; at += 2) {
+		const flag = mounts[at];
+		const value = mounts[at + 1] ?? "";
+		if (!(flag === "-v" && /^[^\0]+:\/host(\/[^:]*)?$/.test(value) && value.split(":/host").length === 2 || flag === "-e" && at === mounts.length - 2 && value.startsWith("GP_FOLDERS={"))) throw new Error(`"${flag} ${value}" is not a folder's mount`);
+	}
+	return mounts;
+}
+/** An image's name as docker takes it: no option, no space. */
+function imageWord(image) {
+	if (image === "" || image.startsWith("-") || /[\s\0]/.test(image)) throw new Error(`"${image}" is not an image`);
+	return true;
+}
 function make(process, ...line) {
 	const fixed = DECLARED[process] ?? [];
 	if (fixed.some((word, at) => line[at] !== word)) throw new Error(`"${line.join(" ")}" does not begin with the words of ${process}`);
@@ -1163,10 +1297,25 @@ var commands$1 = {
 	pull: () => make(PROCESS.pull, "pull", pinned()),
 	/** Makes the agent's key in its data volume and prints its public key. The same volume gives the same key. */
 	init: (slug, name, relay, owner) => make(PROCESS.runInit, "run", "--rm", "-v", `${volumeOf(slug)}:/data`, pinned(), "init", "--name", name, "--relay", relay, "--owner", owner),
+	/**
+	* Sets up the volume of an agent whose key Buzz Desktop holds (the Desktop-key type, src/bridge/): no key is made in it, and its
+	* public key is the one given. A volume that holds a key already is refused by GHOST Protocol.
+	*/
+	initBridged: (slug, name, relay, owner, agent) => make(PROCESS.runInit, "run", "--rm", "-v", `${volumeOf(slug)}:/data`, pinned(), "init", "--name", name, "--relay", relay, "--owner", owner, "--agent", agent),
+	/** The container's end of the Desktop bridge: its stdin and stdout are the bridge's lines (src/bridge/link.ts). */
+	bridge: (slug) => make(PROCESS.exec, "exec", "-i", containerOf(slug), "gp", "bridge"),
 	/** The container's state, or docker's "no such object" when it is not there. The helper's too: it is a container. */
 	state: (container) => make(PROCESS.inspectState, "inspect", "--format", "{{.State.Status}}", container),
-	/** The agent. */
-	start: (slug) => make(PROCESS.runAgent, "run", "-d", "--restart", "unless-stopped", "--name", containerOf(slug), "-v", `${volumeOf(slug)}:/data`, pinned()),
+	/**
+	* The agent, with its data volume and the folders chosen for it: `mounts` is folders.ts `mountArgs`, the only maker of those words
+	* (each `-v <folder>:<its mirror>`, and `-e GP_FOLDERS=...`). Empty for none. The image is given when the container is made again
+	* with other folders (Edit folders): the one it ran, so an edit is never an update.
+	*/
+	start: (slug, mounts = [], image = pinned()) => imageWord(image) && make(PROCESS.runAgent, "run", "-d", "--restart", "unless-stopped", "--name", containerOf(slug), "-v", `${volumeOf(slug)}:/data`, ...mountWords(mounts), image),
+	/** The agent's container alone, its helper and data volume left as they are: Edit folders makes it again at once. */
+	removeAgent: (slug) => make(PROCESS.rm, "rm", "-f", containerOf(slug)),
+	/** The folders the agent has now, as its own check of them found them (`gp folders --json`). */
+	folders: (slug) => make(PROCESS.exec, "exec", containerOf(slug), "gp", "folders", "--json"),
 	/** The update helper: the agent's own image and tag with another command, and the Docker socket. Only after a yes. */
 	startUpdater: (slug) => make(PROCESS.runUpdater, "run", "-d", "--restart", "unless-stopped", "-v", `${SOCKET}:${SOCKET}`, "--name", updaterOf(slug), pinned(), ...UPDATER_COMMAND, "--target", containerOf(slug)),
 	/** A container that exists and is not running. */
@@ -1487,11 +1636,299 @@ async function signInByAddress(claude, slug, askCode, signal) {
 	if (outcome.code !== 0 || outcome.gp.error || outcome.gp.values.get("CLAUDE") !== "active") return fail("Claude did not accept the sign-in. Try again.", saidBy(outcome.gp, [given]));
 	return { ok: true };
 }
+// src/gp/folders.ts
+var CREDENTIALS = Object.freeze([
+	".ssh",
+	".gnupg",
+	".aws",
+	".azure",
+	".kube",
+	".docker",
+	".config",
+	".oci",
+	".terraform.d",
+	".pki",
+	".npmrc",
+	".git-credentials",
+	".mozilla",
+	".thunderbird",
+	".password-store",
+	".claude",
+	".gp",
+	"keychains",
+	"library",
+	"appdata"
+]);
+var SYSTEM = Object.freeze(["library", "appdata"]);
+var REASONS = Object.freeze({
+	"not-absolute": "not a full path to a folder",
+	"not-canonical": "the path was not resolved (it holds . or ..)",
+	characters: "its path holds a character Docker cannot mount safely (: , quotes or a control character such as a line break)",
+	name: "a name ends with a dot or a space, which Windows reads as another name",
+	"short-name": "a short (8.3) name; pick the folder itself",
+	network: "network drives and shares are not supported in this release: copy the files to this computer first"
+});
+var WARNINGS = Object.freeze({
+	home: "this is your whole user folder, with your apps' settings, keys and passwords",
+	"contains-home": "this holds your whole user folder, with your apps' settings, keys and passwords",
+	"drive-root": "this is a whole drive",
+	hidden: "a hidden folder in your user folder, where apps keep settings and keys",
+	system: "Library and AppData hold your apps' settings, keys and passwords",
+	credentials: "this is, or is inside, a folder that holds keys or passwords",
+	"no-home": "we couldn't find your user folder, so we can't tell what this folder holds"
+});
+var BAD_CHARS = /[\x00-\x1f\x7f"',]/;
+/** The rule, on a resolved path. */
+function folderRule(os, home, path) {
+	const win = os === "win";
+	const norm = (value) => {
+		let s = String(value ?? "");
+		if (!win) return s;
+		s = s.replaceAll("/", "\\");
+		if (s.startsWith("\\\\?\\UNC\\")) s = `\\\\${s.slice(8)}`;
+		else if (s.startsWith("\\\\?\\")) s = s.slice(4);
+		return s;
+	};
+	const p = norm(path);
+	if (!p) return {
+		ok: false,
+		reason: "not-absolute"
+	};
+	if (BAD_CHARS.test(p)) return {
+		ok: false,
+		reason: "characters"
+	};
+	if ([...p].some((c, i) => c === ":" && !(win && i === 1 && /^[A-Za-z]$/.test(p[0] ?? "")))) return {
+		ok: false,
+		reason: "characters"
+	};
+	if (win && p.startsWith("\\\\")) return {
+		ok: false,
+		reason: "network"
+	};
+	if (!(win ? /^[A-Za-z]:\\/.test(p) : p.startsWith("/"))) return {
+		ok: false,
+		reason: "not-absolute"
+	};
+	const split = (s) => s.split(win ? "\\" : "/").filter((x) => x !== "");
+	const segs = split(p);
+	if (segs.some((s) => s === "." || s === "..")) return {
+		ok: false,
+		reason: "not-canonical"
+	};
+	if (win && segs.some((s, i) => i > 0 && /[. ]$/.test(s))) return {
+		ok: false,
+		reason: "name"
+	};
+	if (win && segs.some((s) => /~\d/.test(s))) return {
+		ok: false,
+		reason: "short-name"
+	};
+	const first = segs[0] ?? "";
+	const host = win ? segs.length === 1 ? `${first}\\` : segs.join("\\") : `/${segs.join("/")}`;
+	const mirror = win ? `/host/${first.charAt(0).toLowerCase()}${segs.length > 1 ? `/${segs.slice(1).join("/")}` : ""}` : `/host${segs.length ? `/${segs.join("/")}` : ""}`;
+	const warn = warning(win, segs, split(norm(home)));
+	return warn ? {
+		ok: true,
+		host,
+		mirror,
+		warn
+	} : {
+		ok: true,
+		host,
+		mirror
+	};
+}
+function warning(win, segs, homeSegs) {
+	const fold = (s) => s.normalize("NFC").toLowerCase();
+	const P = segs.map(fold);
+	const H = homeSegs.map(fold);
+	const prefix = (a, b) => a.length <= b.length && a.every((x, i) => x === b[i]);
+	if (!H.length) return "no-home";
+	if (H.length && prefix(P, H)) return P.length === H.length ? "home" : "contains-home";
+	if (P.length <= (win ? 1 : 0)) return "drive-root";
+	if (H.length && prefix(H, P)) {
+		const rel = P.slice(H.length);
+		if ((rel[0] ?? "").startsWith(".")) return "hidden";
+		if (SYSTEM.includes(rel[0] ?? "")) return "system";
+	}
+	if (P.some((s) => CREDENTIALS.includes(s))) return "credentials";
+}
+/** The rule for one resolved path, and the yes it needs. With no user folder known (`home` empty), every path needs the yes (no-home). */
+function checkFolder(os, home, resolved, yes) {
+	const r = folderRule(os, home, resolved);
+	if (!r.ok) return {
+		state: "refused",
+		path: resolved,
+		why: REASONS[r.reason]
+	};
+	if (r.warn && !yes) return {
+		state: "needs-yes",
+		path: r.host,
+		why: WARNINGS[r.warn],
+		warn: r.warn
+	};
+	const folder = {
+		host: r.host,
+		mirror: r.mirror
+	};
+	return r.warn ? {
+		state: "ok",
+		folder,
+		warn: r.warn
+	} : {
+		state: "ok",
+		folder
+	};
+}
+/**
+* docker's words for the folders: `-v <host>:<mirror>` for each, and `-e GP_FOLDERS=<json>` with the home and the pairs. A mount that is
+* not one the rule makes now (an edited value) is refused here too, and the same mirror is mounted once. Nothing for no folders.
+*/
+function mountArgs(os, home, folders) {
+	const args = [];
+	const pairs = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const f of folders) {
+		const r = folderRule(os, home, f.host);
+		if (!r.ok || r.mirror !== f.mirror || r.host !== f.host) throw new Error(`${f.host} is not a folder that can be mounted`);
+		if (seen.has(r.mirror)) continue;
+		seen.add(r.mirror);
+		args.push("-v", `${r.host}:${r.mirror}`);
+		pairs.push({
+			host: r.host,
+			path: r.mirror
+		});
+	}
+	if (pairs.length) args.push("-e", `GP_FOLDERS=${JSON.stringify({
+		home,
+		folders: pairs
+	})}`);
+	return args;
+}
+/** The ids of the pickers and the known-folder reader in manifest.json's `host.processes`. */
+var FOLDER_PROCESS = {
+	pickMac: "pick-folder",
+	pickWindows: "pick-folder-windows",
+	knownWindows: "known-folders-windows"
+};
+async function runProcess$1(host, id) {
+	if (typeof host.spawn !== "function") return { started: false };
+	let stdout = "";
+	try {
+		const proc = await host.spawn(id, { onStdout: (data) => void (stdout.length < 65536 && (stdout += data)) });
+		await proc.end().catch(() => void 0);
+		return {
+			started: true,
+			code: await proc.exited,
+			stdout
+		};
+	} catch {
+		return { started: false };
+	}
+}
+/** Text that a Windows process printed as base64 of UTF-8 (the console's own encoding is not UTF-8). */
+function fromBase64(text) {
+	const t = text.trim();
+	if (!/^[A-Za-z0-9+/]*={0,2}$/.test(t) || t === "") return void 0;
+	try {
+		const bytes = Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+		return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+	} catch {
+		return;
+	}
+}
+function createFolderHost(host, platform = () => typeof navigator === "undefined" ? "" : navigator.platform) {
+	const resolve = async (path) => {
+		if (typeof host.resolveDirectory !== "function") return void 0;
+		try {
+			return await host.resolveDirectory(path, { create: false });
+		} catch {
+			return;
+		}
+	};
+	const home = async () => await resolve("~") ?? "";
+	const os = async () => {
+		if (/^[A-Za-z]:\\/.test(await home())) return "win";
+		return /mac/i.test(platform()) ? "mac" : /win/i.test(platform()) ? "win" : "linux";
+	};
+	return {
+		os,
+		home,
+		resolve,
+		async known() {
+			if (await os() === "win") {
+				const ended = await runProcess$1(host, FOLDER_PROCESS.knownWindows);
+				if (!ended.started || ended.code !== 0) return {};
+				try {
+					const parsed = JSON.parse(fromBase64(ended.stdout) ?? "{}");
+					const pick = (k) => typeof parsed === "object" && parsed !== null && typeof parsed[k] === "string" ? parsed[k] : void 0;
+					const out = {};
+					for (const k of [
+						"Desktop",
+						"Documents",
+						"Downloads"
+					]) {
+						const v = pick(k);
+						if (v) out[k] = v;
+					}
+					return out;
+				} catch {
+					return {};
+				}
+			}
+			const h = await home();
+			return h ? {
+				Desktop: `${h}/Desktop`,
+				Documents: `${h}/Documents`,
+				Downloads: `${h}/Downloads`
+			} : {};
+		},
+		async pick() {
+			const win = await os() === "win";
+			const ended = await runProcess$1(host, win ? FOLDER_PROCESS.pickWindows : FOLDER_PROCESS.pickMac);
+			if (!ended.started || ended.code !== 0) return void 0;
+			const path = win ? fromBase64(ended.stdout) : ended.stdout.replace(/\r?\n$/, "");
+			return path && !/[\r\n\0]/.test(path) ? path : void 0;
+		}
+	};
+}
+/** The chosen folders, checked now: resolved again, then the rule, then the yes. Each that cannot be shared is said, not mounted. */
+async function checkChosen(fh, chosen) {
+	const [os, home] = await Promise.all([fh.os(), fh.home()]);
+	const folders = [];
+	const left = [];
+	for (const c of chosen) {
+		const resolved = await fh.resolve(c.path);
+		if (resolved === void 0) {
+			left.push(`${c.path}: not a folder on this computer`);
+			continue;
+		}
+		const r = checkFolder(os, home, resolved, c.yes === true);
+		if (r.state === "ok") folders.push(r.folder);
+		else left.push(`${r.path}: ${r.why}${r.state === "needs-yes" ? " (it was not confirmed)" : ""}`);
+	}
+	return {
+		os,
+		home,
+		folders,
+		left
+	};
+}
+/** The config's folders, or none: only well-formed entries are read. */
+function chosenOf(config) {
+	const list = typeof config === "object" && config !== null ? config.folders : void 0;
+	if (!Array.isArray(list)) return [];
+	return list.filter((c) => typeof c === "object" && c !== null && typeof c.path === "string").map((c) => c.yes === true ? {
+		path: c.path,
+		yes: true
+	} : { path: c.path });
+}
 // src/gp/flow.ts
 var CreateError = class extends Error {
 	name = "CreateError";
 };
-var HEX64$1 = /^[0-9a-f]{64}$/;
+var HEX64$2 = /^[0-9a-f]{64}$/;
 function stop(d, step, message) {
 	d.progress.set(step, "failed", message);
 	d.progress.fail(message);
@@ -1543,7 +1980,7 @@ async function provision(d, input) {
 	const { name, community, owner, selfUpdate, signal } = input;
 	const slug = slugFromName(name);
 	if (slug === void 0) throw new CreateError("Give the agent a name with at least one letter or number, as docker names are made of them.");
-	if (!HEX64$1.test(owner)) throw new CreateError("Sign in to Buzz before you make the agent.");
+	if (!HEX64$2.test(owner)) throw new CreateError("Sign in to Buzz before you make the agent.");
 	d.progress.begin({ skipUpdater: !selfUpdate });
 	d.progress.set("docker", "running");
 	const checked = await d.checkDocker(signal);
@@ -1569,11 +2006,29 @@ async function provision(d, input) {
 		const why = made.gp.error?.message || lastLine$1(made.stderr);
 		stop(d, "init", `GHOST Protocol could not set up the agent${why === "" ? "." : `: ${why}`}`);
 	}
-	if (pubkey === void 0 || !HEX64$1.test(pubkey)) stop(d, "init", "GHOST Protocol did not return the agent's public key.");
+	if (pubkey === void 0 || !HEX64$2.test(pubkey)) stop(d, "init", "GHOST Protocol did not return the agent's public key.");
 	d.progress.set("init", "done");
 	return {
 		slug,
 		pubkey
+	};
+}
+/** The mount words for the chosen folders, checked now. A folder that cannot be shared is said in the step's note and left out. */
+async function mountsFor(d, chosen) {
+	if (chosen.length === 0) return {
+		mounts: [],
+		note: ""
+	};
+	if (!d.folders) return {
+		mounts: [],
+		note: "This Buzz cannot share folders: none is shared."
+	};
+	const r = await checkChosen(d.folders, chosen);
+	const mounts = mountArgs(r.os, r.home, r.folders);
+	const shared = r.folders.length === 1 ? "1 folder shared" : `${r.folders.length} folders shared`;
+	return {
+		mounts,
+		note: r.left.length ? `${shared}; not shared: ${r.left.join("; ")}` : shared
 	};
 }
 /** Steps 4 to 8. Resolves with the agent's status once it runs. */
@@ -1583,7 +2038,9 @@ async function activate(d, input) {
 	if (slug === void 0) throw new CreateError("Give the agent a name with at least one letter or number, as docker names are made of them.");
 	d.progress.resume({ skipUpdater: !selfUpdate });
 	d.progress.set("start", "running");
-	await ensureRunning(d, "start", containerOf(slug), commands$1.start(slug), "the agent", signal);
+	const { mounts, note } = await mountsFor(d, input.folders ?? []);
+	await ensureRunning(d, "start", containerOf(slug), commands$1.start(slug, mounts), "the agent", signal);
+	if (note !== "") d.progress.set("start", "done", note);
 	if (selfUpdate) {
 		d.progress.set("updater", "running");
 		await ensureRunning(d, "updater", updaterOf(slug), commands$1.startUpdater(slug), "the update helper", signal);
@@ -1685,6 +2142,61 @@ async function remove(start, slug, signal) {
 	if (data.kind === "exit" && /no such volume/i.test(`${data.stderr}\n${data.stdout}`)) return;
 	throw new CreateError(data.kind === "cannot-start" ? WORDS.docker : `Docker could not remove the agent's data${data.kind === "exit" && lastLine$1(data.stderr) ? `: ${lastLine$1(data.stderr)}` : "."}`);
 }
+/**
+* Removes the container and data volume of an agent whose key Buzz Desktop held, once Buzz has deleted it (src/bridge/keeper.ts). The
+* volume holds its memory and its Claude sign-in. Only a container that is this agent's goes: one whose GHOST Protocol names another
+* agent's key is left alone (and the answer says so). One that does not answer (stopped, or already gone) is the one the plugin made
+* for this agent under this name (the book), and goes. Then `remove`: the container first, the volume last, and a failed container
+* removal keeps the volume.
+*/
+async function removeBridged(start, slug, pubkey, signal) {
+	const asked = await run(start, commands$1.status(slug), {
+		timeoutMs: LIMITS.quick,
+		signal
+	});
+	if (asked.kind === "aborted") throw new CreateError("Stopped.");
+	if (asked.kind === "cannot-start") throw new CreateError(WORDS.docker);
+	const status = asked.kind === "exit" && asked.code === 0 ? parseStatus(asked.stdout)?.status : void 0;
+	if (status && status.agentPubkey !== pubkey) return "another-agent";
+	await remove(start, slug, signal);
+	return "removed";
+}
+/**
+* Makes and starts the container of an agent whose key Buzz Desktop holds (src/bridge/keeper.ts): Docker, the image, the volume set up
+* with the agent's public key and no key of its own, and the agent. Safe to repeat: a container that runs is left alone. There is no
+* attestation step, since Desktop attaches the owner's to everything it signs for the agent, and the Claude sign-in is the agent tab's.
+*/
+async function provisionBridged(d, input) {
+	const { slug, name, community, owner, pubkey, signal } = input;
+	if (!HEX64$2.test(owner) || !HEX64$2.test(pubkey)) throw new CreateError("Buzz did not give the agent's keys.");
+	d.progress.begin({ skipUpdater: true });
+	d.progress.set("docker", "running");
+	const checked = await d.checkDocker(signal);
+	if (checked === void 0) throw new CreateError("Stopped.");
+	if (checked.state !== "ready") stop(d, "docker", checked.state === "unsupported" ? WORDS$2.unsupported : WORDS.docker);
+	d.progress.set("docker", "done", `Docker ${checked.version}`);
+	if (await whereIs(d, "start", containerOf(slug), signal) === "running") {
+		d.progress.set("start", "done", "Already running");
+		return;
+	}
+	d.progress.set("pull", "running");
+	const pulled = await docker(d, "pull", commands$1.pull(), signal, { timeoutMs: LIMITS.pull });
+	if (pulled.code !== 0) {
+		const why = lastLine$1(pulled.stderr);
+		stop(d, "pull", `Docker could not download GHOST Protocol${why === "" ? "." : `: ${why}`}`);
+	}
+	d.progress.set("pull", "done");
+	d.progress.set("init", "running");
+	const made = await docker(d, "init", commands$1.initBridged(slug, nameForInit(name, slug), community, owner, pubkey), signal, { timeoutMs: LIMITS.init });
+	checkInterface(d, "init", made);
+	if (made.code !== 0 || made.gp.error || made.gp.values.get("AGENT_PUBKEY") !== pubkey) {
+		const why = made.gp.error?.message || lastLine$1(made.stderr);
+		stop(d, "init", `GHOST Protocol could not set up the agent${why === "" ? "." : `: ${why}`}`);
+	}
+	d.progress.set("init", "done");
+	d.progress.set("start", "running");
+	await ensureRunning(d, "start", containerOf(slug), commands$1.start(slug), "the agent", signal);
+}
 // src/gp/host.ts
 /** Waits `ms`, or less when `signal` aborts. */
 var sleep = (ms, signal) => new Promise((resolve) => {
@@ -1699,6 +2211,12 @@ var sleep = (ms, signal) => new Promise((resolve) => {
 });
 // src/agent-type.ts
 var TYPE_ID = "ghost-protocol";
+/** What Buzz's agent list says of a hosted machine, by its product. */
+var SUMMARY = {
+	content: "Content machine, hosted by Megatech",
+	ripper: "Ripper, hosted by Megatech",
+	personal: "Personal agent, hosted by Megatech"
+};
 function agentType(deps) {
 	const { host, relay, progress, secrets, book, content } = deps;
 	const startOrThrow = () => {
@@ -1713,7 +2231,8 @@ function agentType(deps) {
 		token: secrets.token,
 		clearToken: secrets.clear,
 		sleep,
-		now: () => Date.now()
+		now: () => Date.now(),
+		...typeof host.resolveDirectory === "function" ? { folders: createFolderHost(host) } : {}
 	});
 	/** The signed-in person, who becomes the agent's owner and only allowed sender. */
 	const ownerOf = () => {
@@ -1728,10 +2247,10 @@ function agentType(deps) {
 		owner: ownerOf,
 		now: () => Date.now()
 	};
-	const orderOf = (config) => {
+	const hostedOf = (config) => {
 		const result = contentFrom(config);
 		if ("problem" in result) throw new CreateError(result.problem);
-		return result.orderId;
+		return result;
 	};
 	const chosen = (config) => {
 		const result = chosenFrom(config);
@@ -1741,20 +2260,24 @@ function agentType(deps) {
 	return {
 		id: TYPE_ID,
 		title: "Megatech",
-		description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer, or Ripper, hosted by Megatech.",
+		description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer or hosted by Megatech, or Ripper, hosted by Megatech.",
 		defaults: () => ({ config: startingConfig() }),
-		summary: (agent) => isContent(agent.config) ? productOf(agent.config) === "ripper" ? "Ripper, hosted by Megatech" : "Content machine, hosted by Megatech" : "On this computer",
+		summary: (agent) => isContent(agent.config) ? SUMMARY[productOf(agent.config)] : "On this computer",
 		...deps.CreateConfiguration ? { CreateConfiguration: deps.CreateConfiguration } : {},
 		...deps.Create ? { Create: deps.Create } : {},
 		remote: {
 			async provision({ name, community, config, signal }) {
 				if (isContent(config)) {
-					const orderId = orderOf(config);
+					const hosted = hostedOf(config);
 					const named = agentNameOf(name);
 					if (named === null) throw new CreateError(NAME_PROBLEM);
-					return { pubkey: (await provisionContent(machineDeps, {
+					return { pubkey: ("claim" in hosted ? await provisionClaim(machineDeps, {
 						community,
-						orderId,
+						name: named,
+						signal
+					}) : await provisionContent(machineDeps, {
+						community,
+						orderId: hosted.orderId,
 						name: named,
 						signal
 					})).agentPubkey };
@@ -1772,7 +2295,7 @@ function agentType(deps) {
 			},
 			async activate({ pubkey, name, community, auth, config, signal }) {
 				if (isContent(config)) {
-					orderOf(config);
+					hostedOf(config);
 					await activateContent(machineDeps, {
 						pubkey,
 						community,
@@ -1789,6 +2312,7 @@ function agentType(deps) {
 					auth,
 					selfUpdate,
 					claudeWay,
+					folders: chosenOf(config),
 					signal
 				});
 				if (slug !== void 0) book.set(pubkey, slug);
@@ -2118,7 +2642,7 @@ var CLAUDES = ["active", "not-active"];
 var NO_UPDATE_IMAGE = { kind: "none" };
 var PUBKEY = /^[0-9a-fA-F]{64}$/;
 var GP_LINE = /^GP_[A-Z][A-Z0-9_]*=/;
-var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isObject$1 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var isOneOf = (list, value) => typeof value === "string" && list.includes(value);
 var isText = (value) => typeof value === "string" && value !== "";
 var isTextOrNull = (value) => value === null || typeof value === "string";
@@ -2148,14 +2672,14 @@ function readStatus(stdout) {
 	} catch {
 		return { kind: "unreadable" };
 	}
-	if (!isObject(json)) return { kind: "unreadable" };
+	if (!isObject$1(json)) return { kind: "unreadable" };
 	if (json.interface !== 1) return { kind: "other-interface" };
 	const { state, version, agent_pubkey: agentPubkey, relay_url: relayUrl, relay, claude, update, previous_version: previousVersion, error } = json;
 	if (!isOneOf(STATES, state) || !isOneOf(RELAYS, relay) || !isOneOf(CLAUDES, claude)) return { kind: "unreadable" };
 	if (!isText(version) || typeof agentPubkey !== "string" || !PUBKEY.test(agentPubkey) || typeof relayUrl !== "string") return { kind: "unreadable" };
 	if (!isTextOrNull(previousVersion)) return { kind: "unreadable" };
-	if (!isObject(update) || typeof update.available !== "boolean" || !isTextOrNull(update.version)) return { kind: "unreadable" };
-	if (error !== null && !(isObject(error) && typeof error.code === "string" && typeof error.message === "string")) return { kind: "unreadable" };
+	if (!isObject$1(update) || typeof update.available !== "boolean" || !isTextOrNull(update.version)) return { kind: "unreadable" };
+	if (error !== null && !(isObject$1(error) && typeof error.code === "string" && typeof error.message === "string")) return { kind: "unreadable" };
 	return {
 		kind: "status",
 		status: {
@@ -2398,6 +2922,136 @@ function Refused({ pubkey }) {
 		}
 	}, copied ? "Copied" : "Copy public key")));
 }
+// src/ui/FoldersField.tsx
+var FOLDERS_HELP = "Nothing is shared unless you choose it. The agent can read and change everything inside a folder you share, folders inside it too.";
+function FoldersField({ fh, value, onChange, disabled = false }) {
+	const [where, setWhere] = React.useState(void 0);
+	const [pending, setPending] = React.useState(void 0);
+	const [problem, setProblem] = React.useState("");
+	const [busy, setBusy] = React.useState(false);
+	React.useEffect(() => {
+		let live = true;
+		Promise.all([
+			fh.os(),
+			fh.home(),
+			fh.known()
+		]).then(async ([os, home, known]) => {
+			const resolved = {};
+			for (const [k, v] of Object.entries(known)) {
+				const r = v ? await fh.resolve(v) : void 0;
+				if (r) resolved[k] = r;
+			}
+			if (live) setWhere({
+				os,
+				home,
+				known: resolved
+			});
+		});
+		return () => {
+			live = false;
+		};
+	}, [fh]);
+	const has = (path) => value.some((c) => c.path === path);
+	const without = (path) => value.filter((c) => c.path !== path);
+	/** Checks one path the person chose, and adds it, asks for the yes, or says why not. */
+	const offer = async (raw) => {
+		setProblem("");
+		setPending(void 0);
+		if (!where) return;
+		const resolved = await fh.resolve(raw);
+		if (resolved === void 0) {
+			setProblem(`${raw} is not a folder on this computer.`);
+			return;
+		}
+		const r = checkFolder(where.os, where.home, resolved, false);
+		if (r.state === "refused") setProblem(`${r.path} can't be shared: ${r.why}.`);
+		else if (r.state === "needs-yes") setPending({
+			path: r.path,
+			why: r.why
+		});
+		else if (!has(r.folder.host)) onChange([...value, { path: r.folder.host }]);
+	};
+	const pick = async () => {
+		setBusy(true);
+		try {
+			const chosen = await fh.pick();
+			if (chosen !== void 0) await offer(chosen);
+		} finally {
+			setBusy(false);
+		}
+	};
+	const mirrorOf = (path) => {
+		if (!where) return "";
+		const r = checkFolder(where.os, where.home, path, true);
+		return r.state === "ok" ? r.folder.mirror : "";
+	};
+	return /* @__PURE__ */ React.createElement("fieldset", {
+		className: "gp-create-group",
+		disabled: disabled || busy,
+		"data-gp": "folders"
+	}, /* @__PURE__ */ React.createElement("legend", null, "Folders the agent can use"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, FOLDERS_HELP), where === void 0 ? /* @__PURE__ */ React.createElement("p", {
+		className: "gp-hint",
+		role: "status"
+	}, "Looking at this computer's folders…") : /* @__PURE__ */ React.createElement(React.Fragment, null, [
+		"Desktop",
+		"Documents",
+		"Downloads"
+	].map((k) => {
+		const path = where.known[k];
+		if (path === void 0) return null;
+		return /* @__PURE__ */ React.createElement("label", {
+			className: "gp-choice",
+			key: k
+		}, /* @__PURE__ */ React.createElement("input", {
+			type: "checkbox",
+			"data-gp": `folder-${k}`,
+			checked: has(path),
+			onChange: (event) => event.target.checked ? void offer(path) : onChange(without(path))
+		}), /* @__PURE__ */ React.createElement("span", null, k));
+	}), /* @__PURE__ */ React.createElement("ul", {
+		className: "gp-folders",
+		"aria-label": "Shared folders"
+	}, value.filter((c) => !Object.values(where.known).includes(c.path)).map((c) => /* @__PURE__ */ React.createElement("li", {
+		key: c.path,
+		"data-gp": "folder"
+	}, /* @__PURE__ */ React.createElement("span", null, c.path), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "folder-remove",
+		onClick: () => onChange(without(c.path))
+	}, "Remove")))), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "folder-add",
+		onClick: () => void pick()
+	}, "Add folder…"), value.length > 0 && /* @__PURE__ */ React.createElement("p", {
+		className: "gp-hint gp-detail",
+		"data-gp": "folder-mirrors"
+	}, value.map((c) => `${c.path} → ${mirrorOf(c.path)}`).join("; ")), pending && /* @__PURE__ */ React.createElement("div", {
+		role: "alert",
+		"data-gp": "folder-warning"
+	}, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Share ", pending.path, "? Careful: ", pending.why, "."), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "folder-yes",
+		onClick: () => {
+			if (!has(pending.path)) onChange([...value, {
+				path: pending.path,
+				yes: true
+			}]);
+			setPending(void 0);
+		}
+	}, "Share anyway"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "folder-no",
+		onClick: () => setPending(void 0)
+	}, "Don't share")), problem !== "" && /* @__PURE__ */ React.createElement("p", {
+		className: "gp-hint",
+		role: "alert",
+		"data-gp": "folder-problem"
+	}, problem)));
+}
 // src/ui/CreateForm.tsx
 /** A token is one word: it is whatever `claude setup-token` printed, with no space in it. */
 var tokenFit = (token) => token.trim() !== "" && !/\s/.test(token.trim());
@@ -2408,7 +3062,7 @@ var WAYS = {
 /** The two ways to sign in to Claude, the leading one first. */
 var waysFor = (leads) => leads === "token" ? ["token", "login"] : ["login", "token"];
 var ORDER = waysFor(CLAUDE_LEADS);
-function createParts(progress, secrets, ContentForm) {
+function createParts(progress, secrets, ContentForm, folders) {
 	function Configuration({ config, onChange, disabled, harnessControl, onReadyChange }) {
 		const token = React.useSyncExternalStore(secrets.subscribe, secrets.token);
 		const claude = React.useSyncExternalStore(progress.subscribe, progress.view).steps.find((step) => step.id === "claude");
@@ -2441,19 +3095,16 @@ function createParts(progress, secrets, ContentForm) {
 			onChange: () => onChange({
 				place: config.place,
 				selfUpdate: config.selfUpdate,
-				claudeWay: config.claudeWay
+				claudeWay: config.claudeWay,
+				...config.folders ? { folders: config.folders } : {}
 			})
-		}), /* @__PURE__ */ React.createElement("span", null, "Personal agent, this computer")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Runs in Docker, on your own computer."), /* @__PURE__ */ React.createElement("label", {
-			className: "gp-choice",
-			"aria-disabled": "true"
-		}, /* @__PURE__ */ React.createElement("input", {
+		}), /* @__PURE__ */ React.createElement("span", null, "Personal agent, this computer")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Runs in Docker, on your own computer."), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
 			type: "radio",
 			name: "gp-machine",
 			value: "personal-hosted",
-			checked: false,
-			disabled: true,
-			readOnly: true
-		}), /* @__PURE__ */ React.createElement("span", null, "Personal agent, hosted"), /* @__PURE__ */ React.createElement("span", { className: "gp-soon" }, "coming soon")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Would run on a megatech machine, not on your computer."), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
+			checked: content && product === "personal",
+			onChange: () => onChange(withProduct(config, "personal"))
+		}), /* @__PURE__ */ React.createElement("span", null, "Personal agent, hosted")), /* @__PURE__ */ React.createElement("p", { className: "gp-hint gp-detail" }, "Runs on a megatech machine, not on your computer. Buy it, or use a claim code someone bought for you."), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
 			type: "radio",
 			name: "gp-machine",
 			value: "ripper",
@@ -2468,7 +3119,7 @@ function createParts(progress, secrets, ContentForm) {
 			className: "gp-hint",
 			role: "status",
 			"data-gp": "content-machine"
-		}, "This Buzz cannot make ", product === "ripper" ? "Ripper" : "a content machine", ".") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("fieldset", { className: "gp-create-group" }, /* @__PURE__ */ React.createElement("legend", null, "Your Claude account"), /* @__PURE__ */ React.createElement("p", {
+		}, "This Buzz cannot make ", product === "ripper" ? "Ripper" : product === "personal" ? "a hosted personal agent" : "a content machine", ".") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("fieldset", { className: "gp-create-group" }, /* @__PURE__ */ React.createElement("legend", null, "Your Claude account"), /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
 			role: "status",
 			"data-gp": "claude-status"
@@ -2494,7 +3145,15 @@ function createParts(progress, secrets, ContentForm) {
 			value: token,
 			disabled,
 			onChange: (event) => secrets.setToken(event.target.value)
-		})) : /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Once the agent is made, open it and sign in at an address from its GHOST Protocol tab.")), /* @__PURE__ */ React.createElement("fieldset", {
+		})) : /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Once the agent is made, open it and sign in at an address from its GHOST Protocol tab.")), folders ? /* @__PURE__ */ React.createElement(FoldersField, {
+			fh: folders,
+			value: config.folders ?? [],
+			onChange: (next) => onChange({
+				...config,
+				folders: next
+			}),
+			disabled
+		}) : null, /* @__PURE__ */ React.createElement("fieldset", {
 			className: "gp-create-group",
 			disabled,
 			"aria-labelledby": "gp-self-update-question"
@@ -3048,13 +3707,274 @@ function createStatusScreen(host) {
 		}, WORDS$1.noUpdaterChanged)));
 	};
 }
+// src/gp/editfolders.ts
+/**
+* Whether the agent's tab offers Edit folders: only where Buzz resolves folders, and never for a key-in-Buzz agent (src/bridge/). Edit
+* folders starts the container again with Create's words, and Buzz's keeper starts a key-in-Buzz agent's container with its own, so an edit
+* there would leave the agent with a container its bridge does not expect.
+*/
+function offerEditFolders(input) {
+	return input.folders && !input.bridged;
+}
+/** The pairs `gp folders --json` prints, as its `GP_FOLDERS=` line: the folders the agent has now. Undefined for anything else. */
+function parseFolders(stdout) {
+	const line = parseGp(stdout).values.get("FOLDERS");
+	if (line === void 0) return void 0;
+	try {
+		const list = JSON.parse(line);
+		if (!Array.isArray(list)) return void 0;
+		return list.filter((f) => typeof f?.host === "string" && typeof f?.path === "string");
+	} catch {
+		return;
+	}
+}
+/** What the agent has now: the folders' host paths, for the form, or undefined when the container did not say. */
+async function currentFolders(start, slug, signal) {
+	const ran = await run(start, commands$1.folders(slug), {
+		timeoutMs: LIMITS.quick,
+		signal
+	});
+	return ran.kind === "exit" && ran.code === 0 ? parseFolders(ran.stdout)?.map((f) => f.host) : void 0;
+}
+async function editFolders(start, fh, input) {
+	const { slug, pubkey, chosen, signal } = input;
+	const quick = {
+		timeoutMs: LIMITS.quick,
+		signal
+	};
+	const status = await run(start, commands$1.status(slug), quick);
+	const read = status.kind === "exit" && status.code === 0 ? parseStatus(status.stdout) : void 0;
+	if (read?.status?.agentPubkey !== pubkey) return {
+		kind: "refused",
+		why: read?.status ? `${containerOf(slug)} belongs to another agent: nothing was changed.` : `${containerOf(slug)} did not answer with this agent's key (is it running?): nothing was changed.`
+	};
+	const next = await checkChosen(fh, chosen);
+	const newMounts = mountArgs(next.os, next.home, next.folders);
+	const listed = await run(start, commands$1.folders(slug), quick);
+	const old = listed.kind === "exit" && listed.code === 0 ? parseFolders(listed.stdout) : void 0;
+	if (old === void 0) return {
+		kind: "refused",
+		why: "The agent did not say which folders it has now, so nothing was changed. Update GHOST Protocol first."
+	};
+	const oldFolders = [];
+	for (const f of old) {
+		const r = checkFolder(next.os, next.home, f.host, true);
+		if (r.state === "ok" && r.folder.mirror === f.path) oldFolders.push(r.folder);
+	}
+	const oldMounts = mountArgs(next.os, next.home, oldFolders);
+	const image = await run(start, imageCall(slug), quick);
+	const ref = image.kind === "exit" && image.code === 0 ? image.stdout.trim() : "";
+	if (ref === "" || ref.startsWith("-") || /\s/.test(ref)) return {
+		kind: "refused",
+		why: "Docker did not say which image the agent runs, so nothing was changed."
+	};
+	const gone = await run(start, commands$1.removeAgent(slug), {
+		timeoutMs: LIMITS.start,
+		signal
+	});
+	if (gone.kind !== "exit" || gone.code !== 0) return {
+		kind: "failed",
+		why: `Docker could not stop the agent's container${gone.kind === "exit" && lastLine$1(gone.stderr) ? `: ${lastLine$1(gone.stderr)}` : "."} Nothing else was changed.`
+	};
+	const made = await run(start, commands$1.start(slug, newMounts, ref), {
+		timeoutMs: LIMITS.start,
+		signal
+	});
+	if (made.kind === "exit" && made.code === 0) return {
+		kind: "done",
+		shared: next.folders.length,
+		left: next.left
+	};
+	const why = made.kind === "exit" ? lastLine$1(made.stderr) : made.kind;
+	await run(start, commands$1.removeAgent(slug), {
+		timeoutMs: LIMITS.start,
+		signal
+	});
+	const back = await run(start, commands$1.start(slug, oldMounts, ref), {
+		timeoutMs: LIMITS.start,
+		signal
+	});
+	if (back.kind === "exit" && back.code === 0) return {
+		kind: "rolled-back",
+		why: `Docker could not start the agent with those folders${why ? ` (${why})` : ""}. On a Mac, Docker Desktop may need the folder under Settings → Resources → File sharing. The agent runs again with the folders it had.`
+	};
+	return {
+		kind: "failed",
+		why: `Docker could not start the agent again${why ? ` (${why})` : ""}. Its data is safe in the volume ${volumeOf(slug)}: restart Docker Desktop and press Save again.`
+	};
+}
+// src/ui/FoldersPanel.tsx
+function createFoldersPanel(host, fh) {
+	return function FoldersPanel({ slug, pubkey, onSaved }) {
+		const [now, setNow] = React.useState(void 0);
+		const [draft, setDraft] = React.useState([]);
+		const [open, setOpen] = React.useState(false);
+		const [saving, setSaving] = React.useState(false);
+		const [result, setResult] = React.useState(void 0);
+		const [round, setRound] = React.useState(0);
+		React.useEffect(() => {
+			const start = startOn(host);
+			if (!start) return;
+			const abort = new AbortController();
+			currentFolders(start, slug, abort.signal).then((list) => {
+				if (abort.signal.aborted) return;
+				const chosen = list?.map((path) => ({
+					path,
+					yes: true
+				}));
+				setNow(chosen ?? "unknown");
+				setDraft(chosen ?? []);
+			});
+			return () => abort.abort();
+		}, [slug, round]);
+		const save = async () => {
+			const start = startOn(host);
+			if (!start) return;
+			setSaving(true);
+			setResult(void 0);
+			try {
+				const r = await editFolders(start, fh, {
+					slug,
+					pubkey,
+					chosen: draft,
+					signal: new AbortController().signal
+				});
+				setResult(r);
+				if (r.kind === "done") {
+					setOpen(false);
+					onSaved();
+				}
+			} finally {
+				setSaving(false);
+				setRound((n) => n + 1);
+			}
+		};
+		const list = now === void 0 ? "…" : now === "unknown" ? "this version of the agent does not say" : now.length === 0 ? "none" : now.map((c) => c.path).join(", ");
+		return /* @__PURE__ */ React.createElement("section", {
+			className: "gp-create",
+			"data-gp": "folders-panel"
+		}, /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			"data-gp": "folders-now"
+		}, "Folders the agent can use: ", list), !open ? /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "folders-edit",
+			disabled: now === void 0 || now === "unknown",
+			onClick: () => setOpen(true)
+		}, "Edit folders") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(FoldersField, {
+			fh,
+			value: draft,
+			onChange: setDraft,
+			disabled: saving
+		}), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Save makes the agent's container again with these folders. Its memory, sign-ins and settings stay: they are in its data volume. It restarts, so a turn under way ends."), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "folders-save",
+			disabled: saving,
+			onClick: () => void save()
+		}, saving ? "Saving…" : "Save"), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "folders-cancel",
+			disabled: saving,
+			onClick: () => {
+				setOpen(false);
+				setDraft(now === void 0 || now === "unknown" ? [] : now);
+			}
+		}, "Cancel")), result && result.kind !== "done" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "alert",
+			"data-gp": `folders-${result.kind}`
+		}, result.why), result?.kind === "done" && result.left.length > 0 && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "status",
+			"data-gp": "folders-left"
+		}, "Not shared: ", result.left.join("; ")));
+	};
+}
+// src/bridge/remove.ts
+var IDLE = { kind: "idle" };
+/** Whether the tab offers Remove: a bridged agent's, whose container the tab found to be its own, that Buzz does not run now. */
+function offerRemove(input) {
+	return input.bridged && input.guard === "ok" && !input.running;
+}
+/** The next step of the dialog: Remove asks, Cancel goes back, and only a yes while it asks starts the removal. */
+function nextStep(step, action) {
+	if (action === "ask" && (step.kind === "idle" || step.kind === "failed" || step.kind === "kept")) return { kind: "confirming" };
+	if (action === "cancel" && step.kind === "confirming") return IDLE;
+	if (action === "confirm" && step.kind === "confirming") return { kind: "removing" };
+	return step;
+}
+/** Runs the removal for a step that is `removing`, and only then; any other step comes back as it was, and nothing is asked of Docker. */
+async function runRemove(step, remove, words) {
+	if (step.kind !== "removing") return step;
+	try {
+		const outcome = await remove();
+		if (outcome === "removed") return { kind: "removed" };
+		return {
+			kind: "kept",
+			why: outcome === "another-agent" ? words.anotherAgent : outcome === "running" ? words.running : words.unknown
+		};
+	} catch (error) {
+		return {
+			kind: "failed",
+			why: error instanceof Error && error.message ? error.message : words.failed
+		};
+	}
+}
 // src/ui/AgentTab.tsx
-function createAgentTab(host, book) {
+var W = BRIDGE_WORDS.remove;
+/** The bridged agent's Remove: it asks first, and the removal asks the container whose it is again. Buzz's card is left alone. */
+function RemovePanel({ slug, remove }) {
+	const [step, setStep] = React.useState(IDLE);
+	const go = (action) => {
+		const next = nextStep(step, action);
+		setStep(next);
+		if (next.kind === "removing") runRemove(next, remove, W).then(setStep);
+	};
+	return /* @__PURE__ */ React.createElement("div", {
+		className: "gp-create gp-hint",
+		"data-gp": "bridged-remove"
+	}, /* @__PURE__ */ React.createElement("p", null, W.lead), step.kind === "confirming" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", {
+		role: "alert",
+		"data-gp": "bridged-remove-ask"
+	}, W.ask(`gp-${slug}`)), /* @__PURE__ */ React.createElement("div", { className: "gp-buttons" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "bridged-remove-confirm",
+		onClick: () => go("confirm")
+	}, W.confirm), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		onClick: () => go("cancel")
+	}, W.cancel))) : step.kind === "removing" ? /* @__PURE__ */ React.createElement("p", { role: "status" }, W.removing) : step.kind === "removed" ? /* @__PURE__ */ React.createElement("p", {
+		role: "status",
+		"data-gp": "bridged-removed"
+	}, W.removed) : /* @__PURE__ */ React.createElement(React.Fragment, null, (step.kind === "kept" || step.kind === "failed") && /* @__PURE__ */ React.createElement("p", { role: "alert" }, step.why), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		"data-gp": "bridged-remove-ask-button",
+		onClick: () => go("ask")
+	}, W.button)));
+}
+/** The agent's tab. `folders`: this computer's folders, for Edit folders (src/gp/folders.ts), which a key-in-Buzz agent is not offered (offerEditFolders). */
+function createAgentTab(host, book, bridged, folders) {
 	const ClaudePanel = createClaudePanel(host);
+	const FoldersPanel = folders ? createFoldersPanel(host, folders) : void 0;
 	const StatusScreen = createStatusScreen(host);
 	return function GhostProtocolTab({ agent }) {
+		const isBridged = bridged?.is(agent) === true;
 		const written = book.get(agent.pubkey);
-		const slug = written ?? slugFromName(agent.name);
+		const slug = written ?? (isBridged ? bridged?.slug(agent) : slugFromName(agent.name));
+		const problem = isBridged ? bridged?.problem(agent.pubkey) : void 0;
+		const limits = isBridged ? /* @__PURE__ */ React.createElement("div", {
+			className: "gp-create gp-hint",
+			"data-gp": "bridged-limits"
+		}, /* @__PURE__ */ React.createElement("p", null, BRIDGE_WORDS.limits), /* @__PURE__ */ React.createElement("p", null, BRIDGE_WORDS.tools), /* @__PURE__ */ React.createElement("p", null, BRIDGE_WORDS.signIn), problem !== void 0 && /* @__PURE__ */ React.createElement("p", {
+			role: "alert",
+			"data-gp": "bridged-problem"
+		}, BRIDGE_WORDS.said, ": ", problem)) : null;
 		const [guard, setGuard] = React.useState("checking");
 		const [signedIn, setSignedIn] = React.useState(0);
 		React.useEffect(() => {
@@ -3074,15 +3994,15 @@ function createAgentTab(host, book) {
 			className: "gp-create gp-hint",
 			"data-gp": "no-container"
 		}, "This computer has no GHOST Protocol container for this agent.");
-		if (guard !== "ok") return /* @__PURE__ */ React.createElement("p", {
+		if (guard !== "ok") return /* @__PURE__ */ React.createElement(React.Fragment, null, limits, /* @__PURE__ */ React.createElement("p", {
 			className: "gp-create gp-hint",
 			role: guard === "checking" ? "status" : "alert",
 			"data-gp": guard === "checking" ? "checking" : `container-${guard}`
-		}, guard === "checking" ? "Looking at this agent's container…" : guard === "other" ? `This container belongs to another agent: gp-${slug} on this computer is not this agent's, so nothing here acts on it.` : `Nothing here acts on gp-${slug}: this computer has no record of which container is this agent's, and Docker did not say whose it is.`);
+		}, guard === "checking" ? "Looking at this agent's container…" : guard === "other" ? `This container belongs to another agent: gp-${slug} on this computer is not this agent's, so nothing here acts on it.` : `Nothing here acts on gp-${slug}: this computer has no record of which container is this agent's, and Docker did not say whose it is.`));
 		return /* @__PURE__ */ React.createElement("div", {
 			className: "gp-root gp-in-tab",
 			"data-gp": "agent-tab"
-		}, /* @__PURE__ */ React.createElement(StatusScreen, {
+		}, limits, /* @__PURE__ */ React.createElement(StatusScreen, {
 			key: slug,
 			slug,
 			again: signedIn
@@ -3090,6 +4010,22 @@ function createAgentTab(host, book) {
 			key: `claude-${slug}`,
 			slug,
 			onSignedIn: () => setSignedIn((n) => n + 1)
+		}), FoldersPanel && offerEditFolders({
+			bridged: isBridged,
+			folders: true
+		}) ? /* @__PURE__ */ React.createElement(FoldersPanel, {
+			key: `folders-${slug}`,
+			slug,
+			pubkey: agent.pubkey,
+			onSaved: () => setSignedIn((n) => n + 1)
+		}) : null, bridged !== void 0 && offerRemove({
+			bridged: isBridged,
+			guard,
+			running: bridged.running(agent.pubkey)
+		}) && /* @__PURE__ */ React.createElement(RemovePanel, {
+			key: `remove-${slug}`,
+			slug,
+			remove: () => bridged.remove(agent.pubkey)
 		}));
 	};
 }
@@ -3148,8 +4084,11 @@ var CLAUDE_NOTE = "Once it runs, the agent sends you a direct message with a “
 /** The legend of the buy step: what is being bought. */
 var BUY_LEGEND = {
 	content: "Buy a content machine",
-	ripper: "Buy Ripper"
+	ripper: "Buy Ripper",
+	personal: "Buy a hosted personal agent"
 };
+/** What the person reads about a hosted personal agent someone else bought for them: whose it is, and who pays. */
+var CLAIM_NOTE = "Someone bought this agent for you and gave you a claim code. The agent is yours: only your Buzz account can start it and give it work. The person who paid keeps the subscription, and if they end it, your agent is stopped (it is kept, not deleted).";
 var messageOf$1 = (error) => error instanceof Error ? error.message : String(error);
 var timeOf = (ms) => new Date(ms).toLocaleTimeString([], {
 	hour: "2-digit",
@@ -3191,7 +4130,9 @@ function createContentForm(deps) {
 		};
 		const orderId = activeOrderId(orderFor(purchase, product), config.orderId);
 		const paid = isPaid(order, orderId);
-		const ready = readyFor(config.orderId, order);
+		const claiming = product === "personal" && config.claim === true;
+		const claimCode = purchase?.claimCode;
+		const ready = claiming ? claimCode !== void 0 : readyFor(config.orderId, order);
 		React.useEffect(() => {
 			onReadyChange?.(ready);
 		}, [ready, onReadyChange]);
@@ -3207,7 +4148,7 @@ function createContentForm(deps) {
 			config.orderId
 		]);
 		React.useEffect(() => {
-			if (who === void 0 || orderId === void 0) return;
+			if (who === void 0 || orderId === void 0 || claiming) return;
 			const abort = new AbortController();
 			const session = sessionDeps(machineDeps, who.community, abort.signal, who.owner);
 			setProblem("");
@@ -3262,7 +4203,7 @@ function createContentForm(deps) {
 			store.setPurchase(scope, {
 				...kept,
 				orderId: id,
-				...product === "ripper" ? { product } : {}
+				...product !== "content" ? { product } : {}
 			});
 			setAgain((n) => n + 1);
 		};
@@ -3283,11 +4224,85 @@ function createContentForm(deps) {
 				machine: "content"
 			});
 		};
+		const [typed, setTyped] = React.useState("");
+		const useClaim = () => {
+			const read = claimCodeOf(typed);
+			if (read === void 0) {
+				setProblem("That is not a claim code. It is 26 letters and digits, often written in groups with dashes.");
+				return;
+			}
+			setTyped("");
+			setProblem("");
+			store.setPurchase(scope, { claimCode: read });
+		};
+		const chooseWay = (claim) => {
+			store.clearPurchase(scope);
+			setOrder(void 0);
+			setProblem("");
+			onChange(withClaim(config, claim));
+		};
+		const ways = product === "personal" ? /* @__PURE__ */ React.createElement("fieldset", {
+			className: "gp-create-group",
+			"data-gp": "personal-way",
+			disabled: busy || disabled
+		}, /* @__PURE__ */ React.createElement("legend", null, "How you get it"), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
+			type: "radio",
+			name: "gp-personal-way",
+			value: "buy",
+			checked: !claiming,
+			onChange: () => chooseWay(false)
+		}), /* @__PURE__ */ React.createElement("span", null, "Buy it for yourself")), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
+			type: "radio",
+			name: "gp-personal-way",
+			value: "claim",
+			checked: claiming,
+			onChange: () => chooseWay(true)
+		}), /* @__PURE__ */ React.createElement("span", null, "I have a claim code"))) : null;
+		if (claiming) return /* @__PURE__ */ React.createElement(React.Fragment, null, ways, /* @__PURE__ */ React.createElement("fieldset", {
+			className: "gp-create-group",
+			"data-gp": "claim"
+		}, /* @__PURE__ */ React.createElement("legend", null, "Your claim code"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAIM_NOTE), claimCode !== void 0 ? /* @__PURE__ */ React.createElement("div", {
+			className: "gp-create-fields",
+			"data-gp": "claim-ready"
+		}, /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "status"
+		}, "Claim code entered. Press Create agent: Megatech makes your agent and starts it."), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			disabled: busy || disabled,
+			onClick: () => store.clearPurchase(scope)
+		}, "Use another code"))) : /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("input", {
+			className: "gp-input gp-grow",
+			type: "text",
+			autoComplete: "off",
+			spellCheck: false,
+			"aria-label": "Claim code",
+			placeholder: "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-X",
+			value: typed,
+			disabled: busy || disabled,
+			onChange: (event) => setTyped(event.target.value),
+			onKeyDown: (event) => {
+				if (event.key === "Enter") {
+					event.preventDefault();
+					useClaim();
+				}
+			}
+		}), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			disabled: busy || disabled || typed.trim() === "",
+			onClick: useClaim
+		}, "Use this code")), problem !== "" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint gp-problem",
+			role: "alert",
+			"data-gp": "content-problem"
+		}, problem)), /* @__PURE__ */ React.createElement("fieldset", { className: "gp-create-group" }, /* @__PURE__ */ React.createElement("legend", null, "Your Claude account"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAUDE_NOTE)));
 		const code = purchase?.code;
 		const live = code !== void 0 && (purchase?.codeExpiresAt ?? 0) > now();
 		const closed = order !== void 0 && order.id === orderId && stageOf(order.state) === "closed";
 		const off = busy || disabled;
-		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("fieldset", {
+		return /* @__PURE__ */ React.createElement(React.Fragment, null, ways, /* @__PURE__ */ React.createElement("fieldset", {
 			className: "gp-create-group",
 			"data-gp": "content-machine"
 		}, /* @__PURE__ */ React.createElement("legend", null, BUY_LEGEND[product]), orderId === void 0 || closed ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech’s website; this form waits for the payment."), /* @__PURE__ */ React.createElement("label", {
@@ -3551,7 +4566,7 @@ async function pickVideo(host) {
 	const path = ended.stdout.replace(/\r?\n$/, "");
 	return path.startsWith("/") && !/[\r\n\0]/.test(path) ? path : void 0;
 }
-var HEX64 = /^[0-9a-f]{64}$/i;
+var HEX64$1 = /^[0-9a-f]{64}$/i;
 var CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 var GENERATOR = [
 	996825010,
@@ -3608,7 +4623,7 @@ function bytesOf(words) {
 /** A key as the owner pasted it: 64 hex characters in either case, or an `npub1…` (NIP-19), as 64 lower-case hex; null for anything else. */
 function keyOf(text) {
 	const t = text.trim();
-	if (HEX64.test(t)) return t.toLowerCase();
+	if (HEX64$1.test(t)) return t.toLowerCase();
 	const decoded = bech32Decode(t);
 	if (decoded === null || decoded.hrp !== "npub") return null;
 	const bytes = bytesOf(decoded.words);
@@ -4128,7 +5143,6 @@ var CREATE_CSS = `
 .gp-create-fields { display: flex; flex-direction: column; gap: 6px; }
 .gp-choice { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .gp-choice[aria-disabled="true"] { opacity: 0.6; cursor: default; }
-.gp-soon { color: var(--gp-muted); font-size: 12px; }
 .gp-hint { margin: 0; color: var(--gp-muted); overflow-wrap: anywhere; }
 .gp-choice + .gp-detail { margin: -2px 0 4px 24px; font-size: 12px; }
 .gp-question { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
@@ -4301,6 +5315,612 @@ function createPage(host) {
 		}), /* @__PURE__ */ React.createElement("p", { className: "gp-note" }, "GHOST Protocol runs as a container in Docker on this computer. This page checks Docker and shows an agent's status.")));
 	};
 }
+// src/bridge/type.ts
+var BRIDGE_TYPE_ID = "desktop-key";
+var HEX64 = /^[0-9a-f]{64}$/;
+/** The thread root an event replies to, read from its NIP-10 `e` tags as GHOST Protocol's channel reads it; undefined at the top level. */
+function threadOf(event) {
+	let root;
+	let reply;
+	for (const t of event.tags) {
+		if (t[0] !== "e" || typeof t[1] !== "string" || !HEX64.test(t[1])) continue;
+		if (t[3] === "root") root = t[1];
+		else if (t[3] === "reply") reply = t[1];
+	}
+	return reply ? root ?? reply : void 0;
+}
+/** The messages of a thread the agent may read, for the delivery's thread context; undefined when they could not be read. */
+async function threadEvents(delivery, root) {
+	try {
+		return await delivery.agent.query([{ ids: [root] }, {
+			kinds: [9],
+			"#e": [root],
+			limit: 200
+		}]);
+	} catch {
+		return;
+	}
+}
+/** One delivery for the agent: a mention or DM Desktop admits, with its thread; anything else is declined. */
+async function handle(deps, delivery) {
+	const event = delivery.trigger.event;
+	if (delivery.trigger.type !== "mention" || event === void 0 || !deps.harness) return delivery.ignored?.();
+	const conversation = await deps.harness.conversation(delivery, "thread");
+	if (conversation === void 0) return delivery.ignored?.();
+	const root = threadOf(event);
+	const context = root === void 0 ? void 0 : await threadEvents(delivery, root);
+	if (!deps.deliver(delivery.agent.pubkey, {
+		id: event.id,
+		event,
+		...context === void 0 ? {} : { context },
+		...conversation.where === "DM" ? { dm: true } : {}
+	})) delivery.ignored?.();
+}
+function bridgeAgentType(deps) {
+	return {
+		id: BRIDGE_TYPE_ID,
+		title: "Megatech, key in Buzz",
+		description: "Your GHOST Protocol agent in Docker on this computer, for a community that requires your organization's sign-in. Buzz holds its key, so it works only while Buzz is open, and it answers mentions and direct messages only.",
+		defaults: () => ({ config: {} }),
+		summary: () => "On this computer, key in Buzz",
+		run: (delivery) => handle(deps, delivery),
+		timeoutMs: 6e4
+	};
+}
+/** The JSON-RPC methods carried to Desktop: MCP's handshake, the tools, and the notifications. */
+var MCP_METHODS = Object.freeze([
+	"initialize",
+	"notifications/initialized",
+	"ping",
+	"tools/list",
+	"tools/call",
+	"notifications/cancelled"
+]);
+Object.freeze([
+	"agent_create",
+	"agent_update",
+	"self_handoff",
+	"solo_worker_archive",
+	"solo_worker_connections",
+	"solo_worker_create",
+	"solo_worker_list",
+	"solo_worker_read",
+	"solo_worker_readiness",
+	"solo_worker_send",
+	"solo_worker_stop",
+	"team_update"
+]);
+/**
+* GHOST Protocol's Buzz tools, the only ones an agent reaches through the bridge: those of the buzz-mcp its image builds (block/buzz-app
+* v1.0.9: src/buzz-mcp/tools.ts `TOOLS` and src/buzz-mcp/solo-worker.ts `SOLO_WORKER_TOOLS`), less BRIDGE_EXCLUDED. The image keeps the
+* same lists (adapters/buzz/src/bridge-tools.mjs, held to its pinned buzz-mcp.tools by a test); this one decides.
+*/
+var GP_TOOLS = Object.freeze([
+	"agent_read",
+	"agent_types",
+	"buzz_help",
+	"canvas_get",
+	"canvas_history",
+	"canvas_restore",
+	"canvas_set",
+	"channel_archive",
+	"channel_create",
+	"channel_delete",
+	"channel_get",
+	"channel_join",
+	"channel_leave",
+	"channel_list",
+	"channel_move",
+	"channel_unarchive",
+	"channel_update",
+	"delete",
+	"dm",
+	"edit",
+	"media_get",
+	"member_add",
+	"member_list",
+	"member_remove",
+	"mem_get",
+	"mem_rm",
+	"mem_set",
+	"notes_get",
+	"notes_rm",
+	"notes_set",
+	"pin",
+	"react",
+	"read",
+	"reply_in_subthread",
+	"repo",
+	"search",
+	"send",
+	"tabs",
+	"team_read",
+	"users",
+	"workspace_list"
+]);
+var TOOLS = new Set(GP_TOOLS);
+var toolAllowed = (name) => typeof name === "string" && TOOLS.has(name);
+var ID = /^[A-Za-z0-9._:-]{1,64}$/;
+var isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+var rpcId = (m) => {
+	const id = m.id;
+	return typeof id === "string" || typeof id === "number" || id === null ? id : void 0;
+};
+/** The answer to a refused message: a tool error for a tool call, which the agent reads, a JSON-RPC error otherwise. */
+function refused(m, why) {
+	const id = rpcId(m);
+	if (id === void 0 || id === null) return void 0;
+	if (m.method === "tools/call") return {
+		jsonrpc: "2.0",
+		id,
+		result: {
+			content: [{
+				type: "text",
+				text: why
+			}],
+			isError: true
+		}
+	};
+	return {
+		jsonrpc: "2.0",
+		id,
+		error: {
+			code: -32601,
+			message: why
+		}
+	};
+}
+/** Judges one line from the container. */
+function judgeLine(text) {
+	let v;
+	try {
+		v = JSON.parse(text);
+	} catch {
+		return {
+			kind: "drop",
+			why: "not JSON"
+		};
+	}
+	if (!isObject(v)) return {
+		kind: "drop",
+		why: "not an object"
+	};
+	if (v.t === "hello") return v.v === 1 ? { kind: "hello" } : {
+		kind: "drop",
+		why: "another bridge version"
+	};
+	if (v.t !== "mcp") return {
+		kind: "drop",
+		why: "unknown type"
+	};
+	if (typeof v.id !== "string" || !ID.test(v.id)) return {
+		kind: "drop",
+		why: "no id"
+	};
+	const m = v.message;
+	if (!isObject(m) || m.jsonrpc !== "2.0" || typeof m.method !== "string") return {
+		kind: "drop",
+		why: "not JSON-RPC"
+	};
+	if (m.id !== void 0 && rpcId(m) === void 0) return {
+		kind: "drop",
+		why: "a JSON-RPC id that is neither a string nor a number"
+	};
+	if (!MCP_METHODS.includes(m.method)) {
+		const why = `the method ${m.method.slice(0, 60)} is not carried to Buzz Desktop`;
+		return {
+			kind: "refuse",
+			id: v.id,
+			answer: refused(m, why),
+			why
+		};
+	}
+	if (m.method === "tools/call") {
+		const name = isObject(m.params) ? m.params.name : void 0;
+		if (!toolAllowed(name)) {
+			const why = `no Buzz tool named ${String(name).slice(0, 60)} here: a GHOST Protocol agent has only its own Buzz tools`;
+			return {
+				kind: "refuse",
+				id: v.id,
+				answer: refused(m, why),
+				why
+			};
+		}
+	}
+	return {
+		kind: "ask",
+		id: v.id,
+		message: m
+	};
+}
+/** Desktop's answer, as it goes back: with the request's own JSON-RPC id, and for `tools/list`, only GP_TOOLS. */
+function answerFor(message, reply) {
+	const out = isObject(reply) ? { ...reply } : { error: {
+		code: -32603,
+		message: "Buzz Desktop gave no answer"
+	} };
+	out.jsonrpc = "2.0";
+	out.id = message.id ?? null;
+	if (message.method === "tools/list" && isObject(out.result) && Array.isArray(out.result.tools)) out.result = {
+		...out.result,
+		tools: out.result.tools.filter((t) => isObject(t) && toolAllowed(t.name))
+	};
+	return out;
+}
+/** A failed answer from Desktop's handler (it threw): the agent reads the error's words. */
+function failureFor(message, error) {
+	if (message.id === void 0 || message.id === null) return void 0;
+	const text = error instanceof Error ? error.message : "Buzz Desktop could not do that";
+	if (message.method === "tools/call") return {
+		jsonrpc: "2.0",
+		id: message.id,
+		result: {
+			content: [{
+				type: "text",
+				text: text.slice(0, 2e3)
+			}],
+			isError: true
+		}
+	};
+	return {
+		jsonrpc: "2.0",
+		id: message.id,
+		error: {
+			code: -32603,
+			message: text.slice(0, 2e3)
+		}
+	};
+}
+/** One line to write. */
+var line = (value) => `${JSON.stringify(value)}\n`;
+// src/bridge/link.ts
+/** Deliveries kept while the bridge is not up, oldest dropped first: the hub in the container keeps more. */
+var HELD_MAX = 20;
+var BACKOFF = [
+	1e3,
+	2e3,
+	5e3,
+	1e4,
+	3e4
+];
+var encoder = new TextEncoder();
+function startLink(d) {
+	const setTimer = d.setTimer ?? ((f, ms) => setTimeout(f, ms));
+	const clearTimer = d.clearTimer ?? ((t) => clearTimeout(t));
+	const backoff = d.backoffMs ?? BACKOFF;
+	const note = d.note ?? (() => {});
+	let proc;
+	let wanted = true;
+	let tries = 0;
+	let timer;
+	let inFlight = 0;
+	const held = [];
+	let refusal;
+	const write = (p, text) => {
+		p.write(text).catch(() => note("a write to the bridge failed"));
+	};
+	const answer = async (p, id, message) => {
+		const notification = message.id === void 0 || message.id === null;
+		if (!notification && inFlight >= 8) {
+			note("refused: too many requests at once");
+			write(p, line({
+				t: "mcp-reply",
+				id,
+				message: {
+					jsonrpc: "2.0",
+					id: message.id,
+					error: {
+						code: -32e3,
+						message: "too many Buzz requests at once; try again"
+					}
+				}
+			}));
+			return;
+		}
+		const tools = d.tools();
+		if (!tools) {
+			if (!notification) write(p, line({
+				t: "mcp-reply",
+				id,
+				message: {
+					jsonrpc: "2.0",
+					id: message.id,
+					error: {
+						code: -32e3,
+						message: "Buzz Desktop does not run this agent now"
+					}
+				}
+			}));
+			return;
+		}
+		if (!notification) inFlight++;
+		try {
+			const reply = await tools(message);
+			refusal = void 0;
+			if (!notification) write(p, line({
+				t: "mcp-reply",
+				id,
+				message: answerFor(message, reply)
+			}));
+		} catch (error) {
+			refusal = error instanceof Error ? error.message.slice(0, 300) : "Buzz Desktop could not act for the agent";
+			const failed = failureFor(message, error);
+			if (failed) write(p, line({
+				t: "mcp-reply",
+				id,
+				message: failed
+			}));
+		} finally {
+			if (!notification) inFlight--;
+		}
+	};
+	const take = (p, text) => {
+		const judged = judgeLine(text);
+		switch (judged.kind) {
+			case "hello": return;
+			case "drop": return note(`dropped: ${judged.why}`);
+			case "refuse":
+				note("refused: a method or tool off the list");
+				if (judged.answer) write(p, line({
+					t: "mcp-reply",
+					id: judged.id,
+					message: judged.answer
+				}));
+				return;
+			case "ask":
+				answer(p, judged.id, judged.message);
+				return;
+		}
+	};
+	const again = () => {
+		if (!wanted || timer !== void 0) return;
+		const wait = backoff[Math.min(tries++, backoff.length - 1)] ?? 3e4;
+		timer = setTimer(() => {
+			timer = void 0;
+			open();
+		}, wait);
+	};
+	const open = async () => {
+		if (!wanted || proc) return;
+		let pending = "";
+		let size = 0;
+		let p;
+		try {
+			p = await d.start(d.call, {
+				onStdout: (data) => {
+					let rest = data;
+					for (;;) {
+						const nl = rest.indexOf("\n");
+						if (nl < 0) {
+							pending += rest;
+							size += encoder.encode(rest).length;
+							if (size > 1048576) {
+								note("dropped: a line over the size cap; the bridge starts again");
+								pending = "";
+								size = 0;
+								p.kill();
+							}
+							return;
+						}
+						const text = pending + rest.slice(0, nl);
+						rest = rest.slice(nl + 1);
+						pending = "";
+						size = 0;
+						if (encoder.encode(text).length > 1048576) note("dropped: a line over the size cap");
+						else if (text.trim() !== "") take(p, text);
+					}
+				},
+				onStderr: () => {}
+			});
+		} catch {
+			again();
+			return;
+		}
+		if (!wanted) {
+			p.kill();
+			return;
+		}
+		proc = p;
+		tries = 0;
+		write(p, line({
+			t: "hello",
+			v: 1,
+			agent: d.agent,
+			relay: d.relay
+		}));
+		for (const text of held.splice(0)) write(p, text);
+		p.exited.then(() => {
+			if (proc === p) proc = void 0;
+			again();
+		});
+	};
+	open();
+	return {
+		deliver(delivery) {
+			const text = line({
+				...delivery,
+				t: "delivery"
+			});
+			if (proc) return write(proc, text);
+			held.push(text);
+			if (held.length > HELD_MAX) {
+				held.shift();
+				note("dropped: a delivery while the bridge was down");
+			}
+		},
+		up: () => proc !== void 0,
+		refusal: () => refusal,
+		async stop() {
+			wanted = false;
+			if (timer !== void 0) clearTimer(timer);
+			timer = void 0;
+			const p = proc;
+			proc = void 0;
+			if (p) {
+				await p.end().catch(() => {});
+				await p.kill().catch(() => {});
+			}
+		}
+	};
+}
+// src/bridge/keeper.ts
+/** The slug of an agent of this type: its name's, and the start of its key, so two agents of one name never share a container. */
+function bridgedSlug(agent) {
+	const base = slugFromName(agent.name);
+	return base === void 0 ? void 0 : `${base}-${agent.pubkey.slice(0, 8)}`;
+}
+function startKeeper(d) {
+	const type = `${d.pluginId}/${BRIDGE_TYPE_ID}`;
+	const links = /* @__PURE__ */ new Map();
+	const making = /* @__PURE__ */ new Map();
+	const problems = /* @__PURE__ */ new Map();
+	const RETRY_MS = 6e4;
+	const failed = (pubkey, text) => problems.set(pubkey, {
+		text,
+		at: Date.now()
+	});
+	const tools = /* @__PURE__ */ new Map();
+	const retiring = /* @__PURE__ */ new Map();
+	const removing = /* @__PURE__ */ new Set();
+	const timers = /* @__PURE__ */ new Set();
+	const setTimer = d.setTimer ?? ((f, ms) => setTimeout(f, ms));
+	const clearTimer = d.clearTimer ?? ((t) => clearTimeout(t));
+	let stopped = false;
+	const toolsOf = (agent) => {
+		const handle = d.agents.handle?.(agent.key);
+		if (!handle || !d.agents.harness) return void 0;
+		const kept = tools.get(agent.pubkey);
+		if (kept?.handle === handle) return kept.mcp;
+		const mcp = d.agents.harness.tools(handle);
+		tools.set(agent.pubkey, {
+			handle,
+			mcp
+		});
+		return mcp;
+	};
+	const make = async (agent) => {
+		const slug = d.book.get(agent.pubkey) ?? bridgedSlug(agent);
+		if (slug === void 0) return void failed(agent.pubkey, "Give the agent a name with at least one letter or number, as docker names are made of them.");
+		const controller = new AbortController();
+		making.set(agent.pubkey, controller);
+		try {
+			const flow = d.flow();
+			await provisionBridged(flow, {
+				slug,
+				name: agent.name,
+				community: agent.relay,
+				owner: agent.owner,
+				pubkey: agent.pubkey,
+				signal: controller.signal
+			});
+			d.book.set(agent.pubkey, slug);
+			problems.delete(agent.pubkey);
+			if (controller.signal.aborted) return;
+			links.set(agent.pubkey, startLink({
+				start: flow.start,
+				call: commands$1.bridge(slug),
+				agent: agent.pubkey,
+				relay: agent.relay,
+				tools: () => toolsOf(agent),
+				note: d.note
+			}));
+		} catch (error) {
+			failed(agent.pubkey, error instanceof CreateError ? error.message : "GHOST Protocol could not start the agent.");
+		} finally {
+			making.delete(agent.pubkey);
+		}
+	};
+	const isRunning = (pubkey) => {
+		const snapshot = d.agents.snapshot?.();
+		return snapshot === void 0 || snapshot.status !== "ready" || snapshot.running.some((a) => a.pubkey === pubkey && !a.deleting);
+	};
+	const removeNow = async (pubkey) => {
+		if (isRunning(pubkey)) return "running";
+		const slug = d.book.get(pubkey);
+		if (slug === void 0) return "unknown";
+		const link = links.get(pubkey);
+		links.delete(pubkey);
+		tools.delete(pubkey);
+		making.get(pubkey)?.abort();
+		await link?.stop();
+		const done = await removeBridged(d.flow().start, slug, pubkey, new AbortController().signal);
+		if (done === "another-agent") return done;
+		retiring.delete(pubkey);
+		if (d.book.get(pubkey) === slug) d.book.delete(pubkey);
+		problems.delete(pubkey);
+		return "removed";
+	};
+	const retire = async (pubkey, slug) => {
+		removing.add(pubkey);
+		const controller = new AbortController();
+		const link = links.get(pubkey);
+		links.delete(pubkey);
+		tools.delete(pubkey);
+		making.get(pubkey)?.abort();
+		try {
+			await link?.stop();
+			if (await removeBridged(d.flow().start, slug, pubkey, controller.signal) === "another-agent") d.note?.("not removed: the container answers for another agent");
+			retiring.delete(pubkey);
+			if (d.book.get(pubkey) === slug) d.book.delete(pubkey);
+			problems.delete(pubkey);
+		} catch {
+			d.note?.("a deleted agent's container could not be removed yet; trying again in a minute");
+			if (!stopped) {
+				const t = setTimer(() => {
+					timers.delete(t);
+					sync();
+				}, RETRY_MS);
+				timers.add(t);
+			}
+		} finally {
+			removing.delete(pubkey);
+		}
+	};
+	const sync = () => {
+		if (stopped) return;
+		const snapshot = d.agents.snapshot?.();
+		if (!snapshot || snapshot.status !== "ready") return;
+		for (const agent of snapshot.agents) {
+			if (agent.type !== type || !agent.deleting) continue;
+			const slug = d.book.get(agent.pubkey);
+			if (slug !== void 0) retiring.set(agent.pubkey, slug);
+		}
+		const listed = new Set(snapshot.agents.map((a) => a.pubkey));
+		for (const [pubkey, slug] of retiring) if (!listed.has(pubkey) && !removing.has(pubkey)) retire(pubkey, slug);
+		const here = new Map(snapshot.running.filter((a) => a.type === type && !a.deleting && !a.unfinished).map((a) => [a.pubkey, a]));
+		for (const [pubkey, agent] of here) if (!links.has(pubkey) && !making.has(pubkey) && Date.now() - (problems.get(pubkey)?.at ?? -Infinity) >= RETRY_MS) make(agent);
+		for (const [pubkey, link] of links) {
+			if (here.has(pubkey)) continue;
+			links.delete(pubkey);
+			tools.delete(pubkey);
+			link.stop();
+		}
+		for (const [pubkey, controller] of making) if (!here.has(pubkey)) controller.abort();
+	};
+	const unsubscribe = d.agents.subscribe?.(sync);
+	sync();
+	return {
+		deliver(agent, delivery) {
+			const link = links.get(agent);
+			if (!link) return false;
+			link.deliver(delivery);
+			return true;
+		},
+		problem: (agent) => problems.get(agent)?.text ?? links.get(agent)?.refusal(),
+		up: (agent) => links.get(agent)?.up() === true,
+		running: (agent) => isRunning(agent),
+		remove: (agent) => removeNow(agent),
+		stop() {
+			stopped = true;
+			for (const t of timers) clearTimer(t);
+			timers.clear();
+			unsubscribe?.();
+			for (const controller of making.values()) controller.abort();
+			for (const link of links.values()) link.stop();
+			links.clear();
+		}
+	};
+}
 // src/index.tsx
 var inject = [
 	"react",
@@ -4337,6 +5957,7 @@ function apply(ctx) {
 		relay: ctx.relay,
 		store: content
 	});
+	const folders = typeof ctx.host.resolveDirectory === "function" ? createFolderHost(ctx.host) : void 0;
 	ctx.agents.register(agentType({
 		host: ctx.host,
 		relay: ctx.relay,
@@ -4344,14 +5965,46 @@ function apply(ctx) {
 		secrets,
 		book,
 		content,
-		...createParts(progress, secrets, ContentForm)
+		...createParts(progress, secrets, ContentForm, folders)
 	}));
-	const ours = (agent) => agent.type === `${PLUGIN_ID}/${TYPE_ID}`;
+	const agents = ctx.agents;
+	const keeper = agents.harness && agents.snapshot && agents.subscribe && agents.handle ? startKeeper({
+		agents,
+		pluginId: PLUGIN_ID,
+		book,
+		flow: () => {
+			const start = startOn(ctx.host);
+			if (!start) throw new CreateError("This Buzz cannot start programs. Use the Buzz desktop app.");
+			return {
+				start,
+				checkDocker: (signal) => checkDocker(ctx.host, signal),
+				progress: createProgress(),
+				token: () => "",
+				clearToken: () => {},
+				sleep,
+				now: () => Date.now()
+			};
+		}
+	}) : void 0;
+	if (keeper) {
+		ctx.effect(() => () => keeper.stop());
+		ctx.agents.register(bridgeAgentType({
+			harness: agents.harness,
+			deliver: keeper.deliver
+		}));
+	}
+	const ours = (agent) => agent.type === `megatech.ghost-protocol/ghost-protocol` || agent.type === `megatech.ghost-protocol/desktop-key`;
 	const machine = (agent) => isContent(agent.config) || typeof agent.pubkey === "string" && content.machine(agent.pubkey) !== void 0;
 	ctx.agents.registerTab({
 		id: "ghost-protocol",
 		title: "GHOST Protocol",
-		component: createAgentTab(ctx.host, book),
+		component: createAgentTab(ctx.host, book, {
+			is: (agent) => agent.type === `${PLUGIN_ID}/${BRIDGE_TYPE_ID}`,
+			slug: (agent) => bridgedSlug(agent),
+			problem: (pubkey) => keeper?.problem(pubkey),
+			running: (pubkey) => keeper?.running(pubkey) ?? true,
+			remove: async (pubkey) => keeper ? keeper.remove(pubkey) : "unknown"
+		}, folders),
 		when: (agent) => ours(agent) && !machine(agent)
 	});
 	ctx.agents.registerTab({

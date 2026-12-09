@@ -15,8 +15,17 @@ export type Purchase = Readonly<{
   /** The order the person pasted back, once they have. */
   orderId?: string;
   /** The product the form was on when they pasted it. Absent is the content machine, as every order pasted before this field was. */
-  product?: "ripper";
+  product?: "ripper" | "personal";
+  /** A claim code someone bought for this owner (a hosted personal agent), as typed and read by `claimCodeOf`. It is a one-time code, kept on this computer until `provision` redeems it, and never in the config. */
+  claimCode?: string;
 }>;
+
+/** A claim code as the person typed it, read the way Megatech reads it: groups and spaces out, any case, I and L as 1, O as 0, and 26 characters of Crockford's base32. Undefined for anything else. */
+export function claimCodeOf(text: string): string | undefined {
+  if (text.length > 64) return undefined;
+  const code = text.replace(/[\s-]/g, "").toUpperCase().replace(/[IL]/g, "1").replace(/O/g, "0");
+  return /^[0-9A-HJKMNP-TV-Z]{26}$/.test(code) ? code : undefined;
+}
 
 export type MachineEntry = Readonly<{ community: string; orderId: string }>;
 
@@ -67,8 +76,9 @@ function parse(text: string | null): Data {
   for (const [scope, value] of Object.entries(record(raw.purchases))) {
     const v = record(value);
     const code = typeof v.code === "string" && HEX32.test(v.code) && typeof v.codeExpiresAt === "number" ? { code: v.code, codeExpiresAt: v.codeExpiresAt } : {};
-    const order = typeof v.orderId === "string" && UUID.test(v.orderId) ? { orderId: v.orderId, ...(v.product === "ripper" ? { product: "ripper" as const } : {}) } : {};
-    if ("code" in code || "orderId" in order) purchases[scope] = { ...code, ...order };
+    const order = typeof v.orderId === "string" && UUID.test(v.orderId) ? { orderId: v.orderId, ...(v.product === "ripper" || v.product === "personal" ? { product: v.product } : {}) } : {};
+    const claim = typeof v.claimCode === "string" && claimCodeOf(v.claimCode) === v.claimCode ? { claimCode: v.claimCode } : {};
+    if ("code" in code || "orderId" in order || "claimCode" in claim) purchases[scope] = { ...code, ...order, ...claim };
   }
   const machines: Record<string, MachineEntry> = {};
   for (const [pubkey, value] of Object.entries(record(raw.machines))) {

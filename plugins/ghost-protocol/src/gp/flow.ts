@@ -13,6 +13,7 @@ import { unknownInterface, parseStatus, type Status } from "./protocol";
 import { lastLine, run, type Outcome, type StartDocker } from "./run";
 import { isSignedIn, signInWithToken } from "./claude";
 import { WORDS as DOCKER_WORDS, type Check } from "../docker";
+import { checkChosen, mountArgs, type Chosen, type FolderHost } from "./folders";
 
 export class CreateError extends Error {
   override readonly name = "CreateError";
@@ -29,6 +30,8 @@ export type Deps = Readonly<{
   clearToken(): void;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   now(): number;
+  /** This computer's folders (folders.ts): absent where Buzz cannot resolve a folder, and then none is shared. */
+  folders?: FolderHost;
 }>;
 
 type Exit = Extract<Outcome, { kind: "exit" }>;
@@ -158,8 +161,20 @@ export type ActivateInput = Readonly<{
   selfUpdate: boolean;
   /** "token": Create sends the pasted token. "login": the sign-in by address comes after, from the agent's panel (src/gp/claude.ts). */
   claudeWay: ClaudeWay;
+  /** The folders the person chose for the agent; each is checked again here before it is mounted. */
+  folders?: readonly Chosen[];
   signal: AbortSignal;
 }>;
+
+/** The mount words for the chosen folders, checked now. A folder that cannot be shared is said in the step's note and left out. */
+async function mountsFor(d: Deps, chosen: readonly Chosen[]): Promise<{ mounts: string[]; note: string }> {
+  if (chosen.length === 0) return { mounts: [], note: "" };
+  if (!d.folders) return { mounts: [], note: "This Buzz cannot share folders: none is shared." };
+  const r = await checkChosen(d.folders, chosen);
+  const mounts = mountArgs(r.os, r.home, r.folders);
+  const shared = r.folders.length === 1 ? "1 folder shared" : `${r.folders.length} folders shared`;
+  return { mounts, note: r.left.length ? `${shared}; not shared: ${r.left.join("; ")}` : shared };
+}
 
 /** Steps 4 to 8. Resolves with the agent's status once it runs. */
 export async function activate(d: Deps, input: ActivateInput): Promise<Status> {
@@ -170,7 +185,9 @@ export async function activate(d: Deps, input: ActivateInput): Promise<Status> {
 
   // 4. The agent.
   d.progress.set("start", "running");
-  await ensureRunning(d, "start", containerOf(slug), commands.start(slug), "the agent", signal);
+  const { mounts, note } = await mountsFor(d, input.folders ?? []);
+  await ensureRunning(d, "start", containerOf(slug), commands.start(slug, mounts), "the agent", signal);
+  if (note !== "") d.progress.set("start", "done", note);
 
   // 5. The update helper, only after a yes.
   if (selfUpdate) {
@@ -286,4 +303,71 @@ export async function remove(start: StartDocker, slug: string, signal: AbortSign
   if (data.kind === "exit" && data.code === 0) return;
   if (data.kind === "exit" && /no such volume/i.test(`${data.stderr}\n${data.stdout}`)) return;
   throw new CreateError(data.kind === "cannot-start" ? WORDS.docker : `Docker could not remove the agent's data${data.kind === "exit" && lastLine(data.stderr) ? `: ${lastLine(data.stderr)}` : "."}`);
+}
+
+/**
+ * Removes the container and data volume of an agent whose key Buzz Desktop held, once Buzz has deleted it (src/bridge/keeper.ts). The
+ * volume holds its memory and its Claude sign-in. Only a container that is this agent's goes: one whose GHOST Protocol names another
+ * agent's key is left alone (and the answer says so). One that does not answer (stopped, or already gone) is the one the plugin made
+ * for this agent under this name (the book), and goes. Then `remove`: the container first, the volume last, and a failed container
+ * removal keeps the volume.
+ */
+export async function removeBridged(start: StartDocker, slug: string, pubkey: string, signal: AbortSignal): Promise<"removed" | "another-agent"> {
+  const asked = await run(start, commands.status(slug), { timeoutMs: LIMITS.quick, signal });
+  if (asked.kind === "aborted") throw new CreateError("Stopped.");
+  if (asked.kind === "cannot-start") throw new CreateError(WORDS.docker);
+  const status = asked.kind === "exit" && asked.code === 0 ? parseStatus(asked.stdout)?.status : undefined;
+  if (status && status.agentPubkey !== pubkey) return "another-agent";
+  await remove(start, slug, signal);
+  return "removed";
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+export type BridgedInput = Readonly<{
+  slug: string;
+  name: string;
+  /** The agent's `wss://` community. */
+  community: string;
+  owner: string;
+  /** The agent's public key: Buzz Desktop holds its key. */
+  pubkey: string;
+  signal: AbortSignal;
+}>;
+
+/**
+ * Makes and starts the container of an agent whose key Buzz Desktop holds (src/bridge/keeper.ts): Docker, the image, the volume set up
+ * with the agent's public key and no key of its own, and the agent. Safe to repeat: a container that runs is left alone. There is no
+ * attestation step, since Desktop attaches the owner's to everything it signs for the agent, and the Claude sign-in is the agent tab's.
+ */
+export async function provisionBridged(d: Deps, input: BridgedInput): Promise<void> {
+  const { slug, name, community, owner, pubkey, signal } = input;
+  if (!HEX64.test(owner) || !HEX64.test(pubkey)) throw new CreateError("Buzz did not give the agent's keys.");
+  d.progress.begin({ skipUpdater: true });
+  d.progress.set("docker", "running");
+  const checked = await d.checkDocker(signal);
+  if (checked === undefined) throw new CreateError("Stopped.");
+  if (checked.state !== "ready") stop(d, "docker", checked.state === "unsupported" ? DOCKER_WORDS.unsupported : WORDS.docker);
+  d.progress.set("docker", "done", `Docker ${checked.version}`);
+  if ((await whereIs(d, "start", containerOf(slug), signal)) === "running") {
+    d.progress.set("start", "done", "Already running");
+    return;
+  }
+  d.progress.set("pull", "running");
+  const pulled = await docker(d, "pull", commands.pull(), signal, { timeoutMs: LIMITS.pull });
+  if (pulled.code !== 0) {
+    const why = lastLine(pulled.stderr);
+    stop(d, "pull", `Docker could not download GHOST Protocol${why === "" ? "." : `: ${why}`}`);
+  }
+  d.progress.set("pull", "done");
+  d.progress.set("init", "running");
+  const made = await docker(d, "init", commands.initBridged(slug, nameForInit(name, slug), community, owner, pubkey), signal, { timeoutMs: LIMITS.init });
+  checkInterface(d, "init", made);
+  if (made.code !== 0 || made.gp.error || made.gp.values.get("AGENT_PUBKEY") !== pubkey) {
+    const why = made.gp.error?.message || lastLine(made.stderr);
+    stop(d, "init", `GHOST Protocol could not set up the agent${why === "" ? "." : `: ${why}`}`);
+  }
+  d.progress.set("init", "done");
+  d.progress.set("start", "running");
+  await ensureRunning(d, "start", containerOf(slug), commands.start(slug), "the agent", signal);
 }

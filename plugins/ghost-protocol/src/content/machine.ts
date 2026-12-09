@@ -3,7 +3,7 @@
 // so each is safe to repeat. `remove` retires the machine. Megatech holds the agent's key: the plugin never sees it.
 import type { OwnerAuthorization } from "../buzz";
 import type { Host } from "../buzz";
-import { activateMachine, ContentError, createApi, createMachine, interruptMachine, removeMachine, type Machine } from "./api";
+import { activateMachine, ContentError, createApi, createMachine, interruptMachine, redeemClaim, removeMachine, type Machine } from "./api";
 import { withSession, type SessionDeps } from "./session";
 import { readOverride, STAGES, stageFor } from "./stage";
 import { scopeOf, type ContentStore } from "./store";
@@ -34,6 +34,31 @@ export async function provisionContent(deps: MachineDeps, input: Readonly<{ comm
   const machine = await withSession(session, (token) => createMachine(session.api, token, input.orderId, input.community, input.name));
   deps.store.setMachine(machine.agentPubkey, { community: input.community, orderId: machine.orderId || input.orderId });
   // The purchase stays until the machine is started: if `activate` fails, Back still shows the paid order.
+  return machine;
+}
+
+/** What Create says when this computer holds no claim code for the signed-in owner. */
+export const NO_CLAIM_CODE = "Enter the claim code you were given first, in this dialog, on this computer.";
+
+/** What Create says of a claim code Megatech does not take: one unknown, expired, replaced by a newer one, or redeemed by another Buzz key. Megatech gives one answer for all of them. */
+export const CLAIM_REFUSED = "Megatech did not take that claim code: it may be mistyped, expired, replaced by a newer one, or used by another Buzz account. Check it, or ask the person who bought it for a new code.";
+
+/** `POST /v1/claims/redeem` for the claim code this computer holds for the owner: resolves with the agent's public key. The code's order goes into the purchase, so `activate` clears it once the machine starts, and a failed start may
+ * redeem the same code again (the order service lets the same key resume). */
+export async function provisionClaim(deps: MachineDeps, input: Readonly<{ community: string; name: string; signal: AbortSignal }>): Promise<Machine> {
+  const session = sessionDeps(deps, input.community, input.signal);
+  const scope = scopeOf(input.community, session.owner);
+  const code = deps.store.purchase(scope)?.claimCode;
+  if (code === undefined) throw new ContentError("invalid_code", 400, NO_CLAIM_CODE);
+  let machine: Machine;
+  try {
+    machine = await withSession(session, (token) => redeemClaim(session.api, token, code, input.community, input.name));
+  } catch (error) {
+    if (error instanceof ContentError && error.code === "invalid_code") throw new ContentError(error.code, error.status, CLAIM_REFUSED);
+    throw error;
+  }
+  deps.store.setMachine(machine.agentPubkey, { community: input.community, orderId: machine.orderId });
+  deps.store.setPurchase(scope, { claimCode: code, orderId: machine.orderId, product: "personal" });
   return machine;
 }
 

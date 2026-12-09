@@ -10,6 +10,26 @@ import { DECLARED } from "./processes";
 /** The Docker socket, as Docker Desktop on macOS and Windows and Docker on Linux all take it. */
 const SOCKET = "/var/run/docker.sock";
 
+/**
+ * The folder words, checked once more: only pairs of `-v <path>:/host/...` and one `-e GP_FOLDERS=...`, so that no other docker option (a
+ * port, a privilege, another mount) can come in through them.
+ */
+function mountWords(mounts: readonly string[]): readonly string[] {
+  for (let at = 0; at < mounts.length; at += 2) {
+    const flag = mounts[at];
+    const value = mounts[at + 1] ?? "";
+    const ok = (flag === "-v" && /^[^\0]+:\/host(\/[^:]*)?$/.test(value) && value.split(":/host").length === 2) || (flag === "-e" && at === mounts.length - 2 && value.startsWith("GP_FOLDERS={"));
+    if (!ok) throw new Error(`"${flag} ${value}" is not a folder's mount`);
+  }
+  return mounts;
+}
+
+/** An image's name as docker takes it: no option, no space. */
+function imageWord(image: string): true {
+  if (image === "" || image.startsWith("-") || /[\s\0]/.test(image)) throw new Error(`"${image}" is not an image`);
+  return true;
+}
+
 function make(process: Call["process"], ...line: string[]): Call {
   const fixed: readonly string[] = DECLARED[process] ?? [];
   if (fixed.some((word, at) => line[at] !== word)) throw new Error(`"${line.join(" ")}" does not begin with the words of ${process}`);
@@ -33,12 +53,33 @@ export const commands = {
   init: (slug: string, name: string, relay: string, owner: string): Call =>
     make(PROCESS.runInit, "run", "--rm", "-v", `${volumeOf(slug)}:/data`, pinned(), "init", "--name", name, "--relay", relay, "--owner", owner),
 
+  /**
+   * Sets up the volume of an agent whose key Buzz Desktop holds (the Desktop-key type, src/bridge/): no key is made in it, and its
+   * public key is the one given. A volume that holds a key already is refused by GHOST Protocol.
+   */
+  initBridged: (slug: string, name: string, relay: string, owner: string, agent: string): Call =>
+    make(PROCESS.runInit, "run", "--rm", "-v", `${volumeOf(slug)}:/data`, pinned(), "init", "--name", name, "--relay", relay, "--owner", owner, "--agent", agent),
+
+  /** The container's end of the Desktop bridge: its stdin and stdout are the bridge's lines (src/bridge/link.ts). */
+  bridge: (slug: string): Call => make(PROCESS.exec, "exec", "-i", containerOf(slug), "gp", "bridge"),
+
   /** The container's state, or docker's "no such object" when it is not there. The helper's too: it is a container. */
   state: (container: string): Call => make(PROCESS.inspectState, "inspect", "--format", "{{.State.Status}}", container),
 
-  /** The agent. */
-  start: (slug: string): Call =>
-    make(PROCESS.runAgent, "run", "-d", "--restart", "unless-stopped", "--name", containerOf(slug), "-v", `${volumeOf(slug)}:/data`, pinned()),
+  /**
+   * The agent, with its data volume and the folders chosen for it: `mounts` is folders.ts `mountArgs`, the only maker of those words
+   * (each `-v <folder>:<its mirror>`, and `-e GP_FOLDERS=...`). Empty for none. The image is given when the container is made again
+   * with other folders (Edit folders): the one it ran, so an edit is never an update.
+   */
+  start: (slug: string, mounts: readonly string[] = [], image: string = pinned()): Call =>
+    imageWord(image) &&
+    make(PROCESS.runAgent, "run", "-d", "--restart", "unless-stopped", "--name", containerOf(slug), "-v", `${volumeOf(slug)}:/data`, ...mountWords(mounts), image),
+
+  /** The agent's container alone, its helper and data volume left as they are: Edit folders makes it again at once. */
+  removeAgent: (slug: string): Call => make(PROCESS.rm, "rm", "-f", containerOf(slug)),
+
+  /** The folders the agent has now, as its own check of them found them (`gp folders --json`). */
+  folders: (slug: string): Call => make(PROCESS.exec, "exec", containerOf(slug), "gp", "folders", "--json"),
 
   /** The update helper: the agent's own image and tag with another command, and the Docker socket. Only after a yes. */
   startUpdater: (slug: string): Call =>
