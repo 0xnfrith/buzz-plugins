@@ -67,7 +67,7 @@ jobs:
           fetch-depth: 0 # the whole history and every tag: where each good/ tag is, and what differs from it
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: Pick the plugins
         id: pick
         env:
@@ -99,7 +99,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: pnpm, as the app pins it
         run: |
           corepack enable
@@ -157,7 +157,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: Move the tags
         env:
           AFTER: ${{ github.sha }}
@@ -180,7 +180,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: Red if a plugin did not load, a folder was refused or a job broke
         env:
           SELECT: ${{ needs.select.result }}

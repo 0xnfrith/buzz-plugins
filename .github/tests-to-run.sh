@@ -8,7 +8,8 @@
 #   merge_group    `git diff BASE HEAD`, the group's base and the group's commit
 #   anything else  (a run by hand) every test workflow
 # A change to any file under .github/ calls every test workflow: check-app-ref.sh reads every workflow file, and this script decides
-# what runs. So does a BASE or HEAD that is not in the history (a force push, say).
+# what runs. So does a change under tools/check/: the test workflows run their tests through tools/check/check. So does a BASE or HEAD
+# that is not in the history (a force push, say).
 #
 # Appends to $GITHUB_OUTPUT one line per row below, `<name>=true` or `<name>=false`, and `rows=<every name>`, which `all-tests`
 # compares with its jobs. Writes a table to $GITHUB_STEP_SUMMARY when that is set. Fails, and writes no output, when a file the change
@@ -81,8 +82,8 @@ if [ ${#range[@]} -gt 0 ]; then
 fi
 
 for file in "${files[@]}"; do
-  if [[ $file == .github/* ]]; then
-    everything="a file under .github/ changed ($(shown "$file"))"
+  if [[ $file == .github/* || $file == tools/check/* ]]; then
+    everything="a file under ${file%%/*}/ changed ($(shown "$file"))"
     break
   fi
 done

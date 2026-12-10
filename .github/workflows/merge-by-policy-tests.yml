@@ -20,4 +20,5 @@ jobs:
         with:
           persist-credentials: false
       - name: Tests
-        run: python3 -I .github/merge-by-policy/test_merge_by_policy.py
+        # The same command a builder runs (tools/check/check merge-by-policy/test).
+        run: tools/check/check merge-by-policy/test

@@ -112,6 +112,8 @@ Some plugins need one more step, such as pasting your own token or key: each plu
 
 Start from Block's own starter (`buzzodz plugin init`, see [Block's plugin docs](https://github.com/block/buzz-app/blob/main/docs/plugin-architecture.md)), then follow [`docs/building.md`](docs/building.md): the plugin API first, the page DOM only where the API stops; colours from the host's theme; everything cleaned up when the plugin is updated; no network, no keys and no eval, except a connector to one declared service with the user's own credential; measure before and after big changes; test against Buzz's own web build.
 
+**Tests.** `tools/check/check` runs, on your machine, the tests CI would run for your branch, each with the command its workflow runs (the workflows call it too: `tools/check/check <row>/<job>`), and on a green run of a committed, clean worktree writes a record of the commit to `~/.gp/checks/<owner>/<repo>/<commit>` (owner and repo read from `origin`). `tools/check/check rows` lists the jobs. Node is one exact version, in `.github/check/node-version`, which every workflow reads; pnpm is `pnpm@12.16.1` through corepack; the script refuses another Node or pnpm. What it cannot run on a builder's machine it skips by name, with the reason, and never counts as passed: the macOS job of the GHOST Protocol fake docker tests (`needs_macos`), the GHOST Protocol install check, which imports the pushed branch from GitHub (`needs_pushed_branch`), the Vim key latency gate, which is the CI runner's numbers (`ci_runner_timing`), the AI sorter's tests without its pinned Bun build (`bun_not_pinned_build`), Linear's real Secret Service tests without `dbus-run-session`, `gnome-keyring-daemon` and `secret-tool` (`needs_secret_service`), and the browser suites without a checkout of block/buzz-app at the workflows' `BUZZ_APP_REF` (`needs_buzz_app`, `app_not_at_BUZZ_APP_REF`): set `BUZZ_APP_DIR` to one, or make one with `plugins/ghost-protocol/test/local.sh browser`.
+
 To send a change, see [`CONTRIBUTING.md`](CONTRIBUTING.md). One rule worth knowing first: a change to a key of vim mode must add the key to the latency suite, which fails a pull request whose p99 key-to-paint time is over 50 ms.
 
 <details>
@@ -135,6 +137,7 @@ docs/
   known-good.md       the good/<plugin> tags: the last commit where each plugin loaded
 assets/               the banner, the gallery cards and the plugin headers of these READMEs, and the art of each plugin's icon (icons/)
 .github/workflows/    the checks every pull request runs
+tools/check/          check: the tests CI runs for a branch, run the same way on your machine, and the record of a green run
 CONTRIBUTING.md       how to send a change (and the key-latency rule for vim mode)
 ```
 

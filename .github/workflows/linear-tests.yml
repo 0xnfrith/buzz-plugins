@@ -33,34 +33,19 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: pnpm
         run: |
           corepack enable
           corepack prepare pnpm@12.16.1 --activate
-      - name: Install (frozen lockfile)
-        run: pnpm install --frozen-lockfile
-      - name: Linear's published schema (a pinned commit, hash checked)
-        run: test/fake-linear/fetch-schema.sh
-      - name: Type check
-        run: pnpm exec tsc
-      - name: Unit tests
-        run: pnpm test
-      - name: plugin.js is the build of the source
-        # Buzz loads the committed plugin.js and never runs a build: it has to be what this source builds to. The file is removed
-        # first, so a build that does not write it (a changed output name, a build script that does nothing) leaves it missing, and
-        # `git status` also catches a plugin.js that is missing from the commit, not tracked or ignored. The status is its own command,
-        # so a git error fails the step.
-        run: |
-          rm -f plugin.js
-          pnpm run build
-          status=$(git status --porcelain --ignored -- plugin.js)
-          if [ -n "$status" ]; then
-            echo "$status"
-            git diff -- plugin.js
-            echo "::error::plugin.js is not the build of src/: run 'pnpm run build' in plugins/linear and commit it"
-            exit 1
-          fi
+      - name: Install, Linear's published schema, type check, unit tests, and plugin.js is the build of the source
+        # The same command a builder runs (tools/check/check linear/test), in plugins/linear: pnpm install --frozen-lockfile;
+        # test/fake-linear/fetch-schema.sh (a pinned commit, hash checked); pnpm exec tsc; pnpm test; then plugin.js is the build of the
+        # source. Buzz loads the committed plugin.js and never runs a build: it has to be what this source builds to. The file is removed
+        # first, so a build that does not write it leaves it missing, and `git status --ignored` also catches a plugin.js that is missing
+        # from the commit, not tracked or ignored.
+        working-directory: .
+        run: tools/check/check linear/test
 
   secret-service:
     # The Linux key store (plugins/linear/test/unit/secret-service.real.test.ts) with the real `secret-tool` and a real Secret
@@ -78,31 +63,24 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: pnpm
         run: |
           corepack enable
           corepack prepare pnpm@12.16.1 --activate
-      - name: Install (frozen lockfile)
-        run: pnpm install --frozen-lockfile
       - name: A Secret Service and secret-tool
         # A stuck package mirror fails this step in 3 minutes, after apt's own retries, rather than holding the job for its 15.
         timeout-minutes: 3
         run: |
           sudo apt-get -o Acquire::Retries=3 update -qq
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends dbus gnome-keyring libsecret-tools
-      - name: The key store against the real secret-tool
-        env:
-          LINEAR_REAL_SECRET_TOOL: "1"
-        run: |
-          dbus-run-session -- bash -ec '
-            eval "$(printf "ci-keyring-password" | gnome-keyring-daemon --unlock --components=secrets)"
-            export GNOME_KEYRING_CONTROL
-            pnpm exec vitest run test/unit/secret-service.real.test.ts --reporter=json --outputFile="$RUNNER_TEMP/real.json"
-          '
-          # A skipped suite passes too, so the machine-readable result says it: some tests ran, every one passed, none was skipped.
-          jq -e '.numTotalTests > 0 and .numPassedTests == .numTotalTests and .numFailedTests == 0 and .numPendingTests == 0' "$RUNNER_TEMP/real.json"
-          jq '{tests: .numTotalTests, passed: .numPassedTests, failed: .numFailedTests, skipped: .numPendingTests}' "$RUNNER_TEMP/real.json"
+      - name: Install (frozen lockfile), and the key store against the real secret-tool
+        # The same command a builder runs (tools/check/check linear/secret-service), in plugins/linear: pnpm install --frozen-lockfile,
+        # then with LINEAR_REAL_SECRET_TOOL=1, in dbus-run-session, gnome-keyring-daemon unlocked with a throwaway password and
+        # test/unit/secret-service.real.test.ts run by vitest. A skipped suite passes too, so the machine-readable result says it: some
+        # tests ran, every one passed, none was skipped.
+        working-directory: .
+        run: tools/check/check linear/secret-service
 
   browser:
     # plugins/linear/test/web/linear.spec.mjs in headless Chromium against block/buzz-app's own production web build, at BUZZ_APP_REF.
@@ -126,7 +104,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: pnpm, as the app pins it
         run: |
           corepack enable
@@ -137,10 +115,10 @@ jobs:
       - name: Install Chromium
         working-directory: buzz-app
         run: pnpm exec playwright install --with-deps chromium
-      - name: "Install the plugin's own dependencies (frozen lockfile; the fake Linear runs graphql-js)"
-        run: corepack pnpm@12.16.1 --dir plugins/linear install --frozen-lockfile
-      - name: Browser tests
-        run: plugins/linear/test/run.sh buzz-app
+      - name: "The plugin's own dependencies (frozen lockfile; the fake Linear runs graphql-js), and the browser tests"
+        # The same command a builder runs: corepack pnpm@12.16.1 --dir plugins/linear install --frozen-lockfile, then
+        # plugins/linear/test/run.sh in buzz-app/ at BUZZ_APP_REF.
+        run: tools/check/check linear/browser
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:

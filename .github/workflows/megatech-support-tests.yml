@@ -26,33 +26,16 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: pnpm
         run: |
           corepack enable
           corepack prepare pnpm@12.16.1 --activate
-      - name: Install (frozen lockfile)
-        run: pnpm install --frozen-lockfile
-      - name: Type check
-        run: pnpm exec tsc
-      - name: Unit tests
-        # A run that finds no tests passes too, so the machine-readable result says it: some tests ran, every one passed, none was skipped.
-        run: |
-          pnpm exec vitest run --reporter=json --outputFile="$RUNNER_TEMP/unit.json"
-          jq -e '.numTotalTests > 0 and .numPassedTests == .numTotalTests and .numFailedTests == 0 and .numPendingTests == 0' "$RUNNER_TEMP/unit.json"
-          jq '{tests: .numTotalTests, passed: .numPassedTests, failed: .numFailedTests, skipped: .numPendingTests}' "$RUNNER_TEMP/unit.json"
-      - name: plugin.js is the build of the source
-        # Buzz loads the committed plugin.js and never runs a build: it has to be what this source builds to. The file is removed
-        # first, so a build that does not write it (a changed output name, a build script that does nothing) leaves it missing, and
-        # `git status` also catches a plugin.js that is missing from the commit, not tracked or ignored. The status is its own command,
-        # so a git error fails the step.
-        run: |
-          rm -f plugin.js
-          pnpm run build
-          status=$(git status --porcelain --ignored -- plugin.js)
-          if [ -n "$status" ]; then
-            echo "$status"
-            git diff -- plugin.js
-            echo "::error::plugin.js is not the build of src/: run 'pnpm run build' in plugins/megatech-support and commit it"
-            exit 1
-          fi
+      - name: Install, type check, unit tests, and plugin.js is the build of the source
+        # The same command a builder runs (tools/check/check megatech-support/test), in plugins/megatech-support: pnpm install
+        # --frozen-lockfile; pnpm exec tsc; the unit tests with vitest's JSON result read, because a run that finds no tests passes too (some
+        # tests ran, every one passed, none was skipped); then plugin.js is the build of the source. Buzz loads the committed plugin.js and
+        # never runs a build: it has to be what this source builds to. The file is removed first, so a build that does not write it leaves
+        # it missing, and `git status --ignored` also catches a plugin.js that is missing from the commit, not tracked or ignored.
+        working-directory: .
+        run: tools/check/check megatech-support/test

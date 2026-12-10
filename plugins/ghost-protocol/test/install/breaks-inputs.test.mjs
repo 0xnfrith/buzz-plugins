@@ -122,9 +122,13 @@ test("the workflow in INPUTS is the one that defines BUZZ_APP_REF and runs break
   assert.match(step("Install check on broken copies of the plugin"), /if: \$\{\{ !cancelled\(\) && steps\.breaks\.outputs\.run == 'true' \}\}/);
   const control = step("Install check, from GitHub");
   assert.doesNotMatch(control, /^\s+if:/m, "the real install has no condition: it runs on every change to the plugin");
+  // The test job runs its steps through tools/check/check ghost-protocol/test, the command a builder runs: the commands are there.
   const unit = text.slice(text.indexOf("\n  test:\n"), text.indexOf("\n  fake-docker-macos:\n"));
-  assert.match(unit, /node test\/install\/make-breaks\.mjs \. /, "the test job makes the broken copies on every change, so a break that no longer applies to plugin.js fails there");
-  assert.match(unit, /node --test test\/install\/breaks-inputs\.test\.mjs/);
+  assert.match(unit, /^ +run: tools\/check\/check ghost-protocol\/test$/m, "the test job runs tools/check/check ghost-protocol/test");
+  const check = readFileSync(join(repo, "tools/check/check"), "utf8");
+  const job = check.slice(check.indexOf("\n    ghost-protocol/test)"), check.indexOf("\n    ghostty-terminal/test)"));
+  assert.match(job, /node test\/install\/make-breaks\.mjs \. /, "the test job makes the broken copies on every change, so a break that no longer applies to plugin.js fails there");
+  assert.match(job, /node --test test\/install\/breaks-inputs\.test\.mjs/);
 });
 
 // ---- the choice, in made-up repositories ----

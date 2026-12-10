@@ -6,8 +6,8 @@
 # The `changes` job decides which, with .github/tests-to-run.sh, which holds the list (one row per test workflow, and the plugins that
 # have no tests on purpose). A change that touches none of their files (CONTRIBUTING.md, say) calls none of them, so `all-tests` passes as
 # soon as the list of changed files is made. The `plugin-assets` row is broad on purpose: it reads every plugin folder, so a change
-# to plugins/, assets/, docs/ or the top README.md calls it. A change to any file under .github/ calls every one, and so does running
-# this workflow by hand.
+# to plugins/, assets/, docs/ or the top README.md calls it. A change to any file under .github/ or tools/check/ calls every one, and so
+# does running this workflow by hand. Each test workflow runs its tests through tools/check/check <row>/<job>, the command a builder runs.
 # `all-tests` waits for all of them and fails unless the list was made and each test workflow did what the list said: passed when
 # it was called, was skipped when it was not.
 #
@@ -69,9 +69,11 @@ jobs:
           fetch-depth: 0 # the whole history, so the base of the change is there to diff against
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
-      - name: The test of the script that picks the tests
-        run: node --test .github/tests-to-run.test.mjs
+          node-version-file: .github/check/node-version
+      # The same command a builder runs (tools/check/check): the test of the script that picks the tests, the test of tools/check/check
+      # itself, and .github/check-app-ref.sh.
+      - name: The test of the script that picks the tests, and of tools/check/check
+        run: tools/check/check changes
       - name: The changed files, and the tests they call
         id: match
         env:
