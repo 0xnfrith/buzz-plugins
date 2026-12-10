@@ -12,7 +12,8 @@ bad() { printf 'FAIL  %s\n' "$1"; fail=1; }
 
 pin="$(tr -d ' \n' <"$here/.github/check/node-version")"
 pnpm_pin="$(sed -n 's/^PNPM_VERSION="\(.*\)"$/\1/p' "$here/tools/check/check")"
-REPO=0xnfrith/buzz-plugins
+# The made-up repository's origin is $tmp/acme/widget.git: the script reads owner/name from it.
+REPO=acme/widget
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -47,8 +48,9 @@ done
 EOF
 g() { git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
 (cd "$repo" && g init -q -b main && g add -A && g commit -qm one)
-git clone -q --bare "$repo" "$tmp/origin.git"
-(cd "$repo" && git remote add origin "$tmp/origin.git" && git fetch -q origin)
+mkdir -p "$tmp/acme"
+git clone -q --bare "$repo" "$tmp/acme/widget.git"
+(cd "$repo" && git remote add origin "$tmp/acme/widget.git" && git fetch -q origin)
 run() { (cd "$repo" && env -i PATH="$tmp/bin:/usr/bin:/bin" HOME="$tmp/home" "$@" ./tools/check/check "${ARGS[@]}"); }
 record() { echo "$tmp/home/.gp/checks/$REPO/$(git -C "$repo" rev-parse HEAD)"; }
 
@@ -82,6 +84,18 @@ fi
 rm -rf "$repo/.github/workflows"
 ARGS=(no-such-job)
 if out="$(run 2>&1)"; then bad "an unknown job is refused"; else ok "an unknown job is refused"; fi
+# owner/name comes from origin's URL, in each form; an origin that names none is refused
+for url in "https://example.com/acme/widget.git" "git@example.com:acme/widget.git" "ssh://git@example.com/acme/widget" "$tmp/acme/widget.git/"; do
+  git -C "$repo" remote set-url origin "$url"
+  ARGS=(rows)
+  run >/dev/null 2>&1 || bad "origin $url is read as acme/widget"
+done
+git -C "$repo" remote set-url origin "widget"
+ARGS=(toolchain)
+if out="$(run 2>&1)"; then bad "an origin that names no owner/name is refused"; else
+  case "$out" in *"not a repository named owner/name"*) ok "owner/name comes from origin's URL, and an origin that names none is refused" ;; *) bad "its words: $out" ;; esac
+fi
+git -C "$repo" remote set-url origin "$tmp/acme/widget.git"
 
 # the whole check: the jobs of the rows tests-to-run.sh calls, skipped by name, and the record
 ARGS=()

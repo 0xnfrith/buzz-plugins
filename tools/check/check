@@ -38,7 +38,9 @@ set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$here" || exit 2
-REPO="0xnfrith/buzz-plugins"
+# owner/name, from origin's URL (https, ssh or scp form, with or without .git), so no name is written here.
+REPO="$(git config --get remote.origin.url | sed -E 's#\.git/?$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#')"
+[[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { printf 'check: origin is not a repository named owner/name: %s\n' "${REPO:-none}" >&2; exit 2; }
 PIN_FILE=".github/check/node-version"
 PNPM_VERSION="12.16.1"
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
