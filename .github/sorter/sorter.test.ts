@@ -1381,8 +1381,13 @@ describe("the workflow", () => {
   test("the check's workflow never sets SORTER_TEST; the tests' workflow does, on the step that runs them", () => {
     expect(workflow).not.toContain("SORTER_TEST");
     const tests = Bun.YAML.parse(readFileSync(join(here, "../workflows/ai-sorter-tests.yml"), "utf8")) as any;
-    const step = (tests.jobs.test.steps as any[]).find((step) => step.run === "bun test");
-    expect(step.env).toEqual({ SORTER_TEST: "1" });
+    // The tests' step is tools/check/check's row ai-sorter/test, the command a contributor runs too, and that row alone sets SORTER_TEST=1, on its bun test.
+    const step = (tests.jobs.test.steps as any[]).find((step) => step.run === "tools/check/check ai-sorter/test");
+    expect(step).toBeDefined();
+    expect(step.env?.SORTER_TEST).toBeUndefined();
+    const check = readFileSync(join(here, "../../tools/check/check"), "utf8");
+    const setters = check.split("\n").filter((line) => line.includes("SORTER_TEST") && !line.trim().startsWith("#"));
+    expect(setters).toEqual(["    ai-sorter/test) (cd .github/sorter && bun install --frozen-lockfile --ignore-scripts && SORTER_TEST=1 bun test) ;;"]);
   });
 
   // HIGH: a cached Bun binary could be a pull request's. Bun is downloaded from one pinned URL, never restored from a cache, and its

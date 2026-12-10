@@ -3,6 +3,7 @@
 // becomes a ContentError with the service's code and one line for the person. The shapes are the service's published contract
 // (openapi.yaml of the content machine's order service, version 0.6.0).
 import type { Host, HostRequest, HostResponse, OwnerAuthorization } from "../buzz";
+import type { Product } from "../gp/config";
 
 /** The service's error codes, and what the person reads for each. */
 const MESSAGES: Readonly<Record<string, string>> = {
@@ -60,7 +61,7 @@ export function errorOf(response: HostResponse): ContentError {
 export type Api = Readonly<{
   base: string;
   /** One call: resolves with the parsed JSON of a 2xx answer, rejects with a ContentError otherwise. */
-  call(input: Readonly<{ method: "GET" | "POST" | "DELETE"; path: string; token?: string; body?: unknown; timeoutMs?: number }>): Promise<Record<string, unknown>>;
+  call(input: Readonly<{ method: "GET" | "POST" | "PUT" | "DELETE"; path: string; token?: string; body?: unknown; timeoutMs?: number }>): Promise<Record<string, unknown>>;
 }>;
 
 /** How long a call waits: the routes that start or retire a machine wait for the provisioner, which can take more than the default. */
@@ -121,6 +122,10 @@ export type Machine = Readonly<{
   updatedAt: number;
   lastStatus: string | null;
   lastSeenAt: number | null;
+  /** Who may give it work: the owner first, then the keys the owner allowed. Empty for a service that does not say. */
+  senders: readonly string[];
+  /** The product of the machine's order, when the service says it (null from one that does not). */
+  product: Product | null;
 }>;
 export type Link = Readonly<{ method: "GET" | "PUT"; url: string; expiresAt: number }>;
 
@@ -184,6 +189,9 @@ function machineOf(answer: Record<string, unknown>): Machine {
     updatedAt: num(machine.updatedAt) ?? 0,
     lastStatus: typeof machine.lastStatus === "string" ? machine.lastStatus : null,
     lastSeenAt: num(machine.lastSeenAt),
+    senders: Array.isArray(machine.senders) ? machine.senders.filter((key): key is string => typeof key === "string" && HEX64.test(key)) : [],
+    // The service names the content machine `content-machine`, which is this plugin's `content`.
+    product: machine.product === "content-machine" ? "content" : machine.product === "ripper" || machine.product === "personal" ? machine.product : null,
   };
 }
 
@@ -203,6 +211,14 @@ export async function activateMachine(api: Api, token: string, pubkey: string, a
   return machineOf(await api.call({ method: "POST", path: `/v1/machines/${pubkey}/activate`, token, body: { attestation: [...attestation] }, timeoutMs: SLOW_MS }));
 }
 
+/**
+ * `PUT /v1/machines/{pubkey}/senders`: the whole list of who may give the machine work, the owner first and up to seven more. The owner's session only. Answers the machine as it
+ * now stands, so what Megatech kept is what is read back.
+ */
+export async function putSenders(api: Api, token: string, pubkey: string, senders: readonly string[]): Promise<Machine> {
+  return machineOf(await api.call({ method: "PUT", path: `/v1/machines/${pubkey}/senders`, token, body: { senders: [...senders] } }));
+}
+
 /** `GET /v1/machines/{pubkey}`: the machine's state. */
 export async function getMachine(api: Api, token: string, pubkey: string): Promise<Machine> {
   return machineOf(await api.call({ method: "GET", path: `/v1/machines/${pubkey}`, token }));
@@ -211,6 +227,16 @@ export async function getMachine(api: Api, token: string, pubkey: string): Promi
 /** `DELETE /v1/machines/{pubkey}`: retires it, ends the order and ends its subscription (the same as the order's cancel). A machine already gone is a success. */
 export async function removeMachine(api: Api, token: string, pubkey: string): Promise<void> {
   await api.call({ method: "DELETE", path: `/v1/machines/${pubkey}`, token, timeoutMs: SLOW_MS });
+}
+
+/**
+ * `POST /v1/machines/{pubkey}/interrupt`: the owner's Stop on a turn of the machine. True when Megatech kept the request for the machine to take, false when
+ * the machine is not up and nothing could be running. The channel and the thread root are the conversation Buzz named.
+ */
+export async function interruptMachine(api: Api, token: string, pubkey: string, channelId: string, threadRootId: string): Promise<boolean> {
+  const answer = await api.call({ method: "POST", path: `/v1/machines/${pubkey}/interrupt`, token, body: { channelId, threadRootId } });
+  if (typeof answer.queued !== "boolean") throw unread("answer");
+  return answer.queued;
 }
 
 /** `POST /v1/machines/{pubkey}/socials`: Zernio's address to connect one platform's account to the machine. */

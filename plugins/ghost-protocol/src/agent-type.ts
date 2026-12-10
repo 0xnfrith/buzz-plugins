@@ -8,7 +8,7 @@
 import type { AgentType, Relay } from "./agents.d";
 import type { Host } from "./buzz";
 import type { Book } from "./gp/book";
-import { activateContent, provisionClaim, provisionContent, removeContent } from "./content/machine";
+import { activateContent, interruptContent, provisionClaim, provisionContent, removeContent, STOP_NOT_HERE } from "./content/machine";
 import { agentNameOf, NAME_PROBLEM } from "./content/name";
 import type { ContentStore } from "./content/store";
 import { chosenFrom, contentFrom, isContent, productOf, startingConfig, type Config } from "./gp/config";
@@ -89,7 +89,7 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
           // The name typed here is the agent's for good: a name the order service would refuse is refused now, before anything is sent, and the order (or the claim code) is kept.
           const named = agentNameOf(name);
           if (named === null) throw new CreateError(NAME_PROBLEM);
-          const machine = "claim" in hosted ? await provisionClaim(machineDeps, { community, name: named, signal }) : await provisionContent(machineDeps, { community, orderId: hosted.orderId, name: named, signal });
+          const machine = "claim" in hosted ? await provisionClaim(machineDeps, { community, name: named, signal }) : await provisionContent(machineDeps, { community, orderId: hosted.orderId, name: named, signal, product: productOf(config) });
           return { pubkey: machine.agentPubkey };
         }
         const { selfUpdate } = chosen(config);
@@ -108,6 +108,12 @@ export function agentType(deps: TypeDeps): AgentType<Config> {
         await activate(flowDeps(), { name: name.trim(), pubkey, auth, selfUpdate, claudeWay, folders: chosenOf(config), signal });
         // Written again: an agent whose first steps ran before this was installed, or before the storage was cleared, has no pair yet.
         if (slug !== undefined) book.set(pubkey, slug);
+      },
+      // Buzz's Stop button, which it shows for a hosted type only when this exists. A machine Megatech hosts is asked through Megatech, which holds the request for the machine to take. An agent in Docker on this computer has no such way:
+      // GHOST Protocol's documented docker interface has no command that stops a turn, so it says so and does nothing.
+      async interrupt({ pubkey, community, channelId, threadRootId, signal }) {
+        if (content.machine(pubkey) !== undefined) return interruptContent(machineDeps, { pubkey, community, channelId, threadRootId, signal });
+        throw new CreateError(STOP_NOT_HERE);
       },
       // GHOST Protocol's interface has no command that sets a profile, and Megatech's order service has no route for one, so the name and
       // picture stay Buzz's. The agent publishes none.

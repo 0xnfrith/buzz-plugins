@@ -44,26 +44,19 @@ jobs:
           fi
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: pnpm
         run: |
           corepack enable
           corepack prepare pnpm@12.16.1 --activate
-      - name: Install (frozen lockfile)
-        run: pnpm install --frozen-lockfile
-      - name: manifest.json is what src/bridge.py makes
-        # The review of this plugin's process shows manifest.json's arguments, and they are src/bridge.py, byte for byte.
-        run: |
-          pnpm run manifest
-          git diff --exit-code -- manifest.json || { echo "::error::manifest.json is not the build of src/bridge.py: run 'pnpm run manifest' in plugins/ghostty-terminal and commit it"; exit 1; }
-      - name: Type check
-        run: pnpm exec tsc
-      - name: Unit tests
-        # The bridge tests start a real shell on a real PTY and need python3, pgrep and setsid, all on the runner.
-        run: pnpm test
-      - name: Build, and check the bundle
-        # tsc, vite, then scripts/check-bundle.mjs: the pinned WASM, the MIT notices, no way into Buzz's private terminal IPC.
-        run: pnpm run build
+      - name: Install, manifest.json, type check, unit tests, build and the bundle check
+        # The same command a builder runs (tools/check/check ghostty-terminal/test; it also holds the prototype rule of the step above), in
+        # plugins/ghostty-terminal: pnpm install --frozen-lockfile; manifest.json is what src/bridge.py makes (`pnpm run manifest`, then no
+        # diff: the review of this plugin's process shows manifest.json's arguments, and they are src/bridge.py, byte for byte); pnpm exec
+        # tsc; pnpm test (the bridge tests start a real shell on a real PTY and need python3, pgrep and setsid, all on the runner); then
+        # pnpm run build: tsc, vite, then scripts/check-bundle.mjs (the pinned WASM, the MIT notices, no way into Buzz's private terminal IPC).
+        working-directory: .
+        run: tools/check/check ghostty-terminal/test
 
   browser:
     # plugins/ghostty-terminal/test/web/ghostty-terminal.spec.mjs in headless Chromium against block/buzz-app's own production web build, at
@@ -86,7 +79,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: pnpm, as the app pins it
         run: |
           corepack enable
@@ -97,12 +90,10 @@ jobs:
       - name: Install Chromium
         working-directory: buzz-app
         run: pnpm exec playwright install --with-deps chromium
-      - name: Install the plugin's own dependencies (frozen lockfile) and build it
-        run: |
-          corepack pnpm@12.16.1 --dir plugins/ghostty-terminal install --frozen-lockfile
-          corepack pnpm@12.16.1 --dir plugins/ghostty-terminal run build
-      - name: Browser tests
-        run: plugins/ghostty-terminal/test/run.sh buzz-app
+      - name: The plugin's own dependencies (frozen lockfile), its build, and the browser tests
+        # The same command a builder runs: corepack pnpm@12.16.1 --dir plugins/ghostty-terminal install --frozen-lockfile, then run build,
+        # then plugins/ghostty-terminal/test/run.sh in buzz-app/ at BUZZ_APP_REF.
+        run: tools/check/check ghostty-terminal/browser
       - name: Speed numbers (the render path only; relative, and never a gate)
         # plugins/ghostty-terminal/test/bench: this plugin's terminal and xterm 6.0.0 (what Buzz's own Terminal uses) fed the same 16 MB of
         # output in this browser. The table goes to the run summary. It says nothing about the bridge, the host or the Tauri channel, and a

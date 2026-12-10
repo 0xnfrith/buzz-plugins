@@ -26,8 +26,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
-      - name: The check's own tests, a vector for every rule
-        run: node --test .github/plugin-assets/plugin-assets.test.mjs
-      - name: Every plugin folder passes
-        run: node .github/plugin-assets/check.mjs
+          node-version-file: .github/check/node-version
+      # The same command a builder runs (tools/check/check plugin-assets/check): the check's own tests, a vector for every rule
+      # (node --test .github/plugin-assets/plugin-assets.test.mjs), then every plugin folder (node .github/plugin-assets/check.mjs).
+      - name: The check's own tests, and every plugin folder passes
+        run: tools/check/check plugin-assets/check

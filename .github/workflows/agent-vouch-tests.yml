@@ -1,0 +1,41 @@
+# Type check, unit tests and build check of the Agent vouch plugin (plugins/agent-vouch/test/unit). The browser suite is a
+# separate workflow (agent-vouch-browser-tests.yml): it needs a block/buzz-app checkout.
+name: Agent vouch tests
+
+on:
+  # Called by tests.yml, which runs on every pull request to main, every push to main and every merge group, and calls this
+  # workflow when its plugin changes (or anything under .github/). Its `all-tests` check is the one to require. Run by hand from the
+  # Actions tab with workflow_dispatch.
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Agent vouch type check, unit tests and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: plugins/agent-vouch
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .github/check/node-version
+      - name: pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.16.1 --activate
+      - name: Install, type check, unit tests, and plugin.js is the build of the source
+        # The same command a builder runs (tools/check/check agent-vouch/test), in plugins/agent-vouch: pnpm install --frozen-lockfile;
+        # pnpm exec tsc; the unit tests with vitest's JSON result read, because a run that finds no tests passes too (some tests ran, every
+        # one passed, none was skipped); then plugin.js is the build of the source. Buzz loads the committed plugin.js and never runs a build:
+        # it has to be what this source builds to. The file is removed first, so a build that does not write it leaves it missing, and
+        # `git status --ignored` also catches a plugin.js that is missing from the commit, not tracked or ignored.
+        working-directory: .
+        run: tools/check/check agent-vouch/test

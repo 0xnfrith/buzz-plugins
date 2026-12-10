@@ -1,0 +1,62 @@
+# The browser-level test of the Agent vouch plugin (plugins/agent-vouch/test/web/vouch.spec.mjs): the page, the confirm, Cancel, the
+# reply's tags and its signature, and the Settings card, with a made-up user whose key really signs, in headless Chromium against
+# block/buzz-app's own production web build, the way plugins/agent-vouch/test/run.sh runs it by hand.
+# The unit tests are a separate workflow (agent-vouch-tests.yml).
+name: Agent vouch browser tests
+
+on:
+  # Called by tests.yml, which runs on every pull request to main, every push to main and every merge group, and calls this
+  # workflow when its plugin changes (or anything under .github/). Its `all-tests` check is the one to require. Run by hand from the
+  # Actions tab with workflow_dispatch.
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The block/buzz-app commit the plugin is tested against. The other workflows that build the app name the same commit: the first step
+  # of each of them fails when any two differ, so change them together.
+  BUZZ_APP_REF: 51d63954c074e94497dc030b54a204d34b7471be
+
+jobs:
+  browser:
+    name: Agent vouch browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30 # the tests take a few minutes; the set-up is most of it
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: BUZZ_APP_REF is defined, and the same, in every workflow that builds the app
+        run: .github/check-app-ref.sh
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: block/buzz-app
+          ref: ${{ env.BUZZ_APP_REF }}
+          path: buzz-app
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .github/check/node-version
+      - name: pnpm, as the app pins it
+        run: |
+          corepack enable
+          corepack prepare "$(node -p "require('./buzz-app/package.json').packageManager")" --activate
+      - name: Install the app's dependencies (frozen lockfile)
+        working-directory: buzz-app
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        working-directory: buzz-app
+        run: pnpm exec playwright install --with-deps chromium
+      - name: "The plugin's own dependencies (frozen lockfile; the fake service checks Nostr signatures with @noble/curves), and the browser tests"
+        # The same command a builder runs: corepack pnpm@12.16.1 --dir plugins/agent-vouch install --frozen-lockfile, then
+        # plugins/agent-vouch/test/run.sh in buzz-app/ at BUZZ_APP_REF.
+        run: tools/check/check agent-vouch-browser/browser
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: agent-vouch-browser-test-results
+          path: buzz-app/test-results
+          if-no-files-found: ignore
+          retention-days: 14

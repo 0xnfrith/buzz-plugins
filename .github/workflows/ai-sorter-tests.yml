@@ -32,10 +32,9 @@ jobs:
         env:
           BUN_SHA256: 10702245766b225e70bbf6235fd6b47214fd94b4760d00ffaed8ab0df57ac235
         run: echo "$BUN_SHA256  $(command -v bun)" | sha256sum --check --strict
-      - name: Install (frozen lockfile, no install scripts)
-        run: bun install --frozen-lockfile --ignore-scripts
-      - name: Tests
-        # Lets the tests point the sorter at their own list, always.txt and fake Claude API. The check's workflow never sets it.
-        env:
-          SORTER_TEST: "1"
-        run: bun test
+      - name: Install (frozen lockfile, no install scripts), and the tests
+        # The same command a builder runs (tools/check/check ai-sorter/test, which also holds Bun to BUN_SHA256 above): in .github/sorter,
+        # bun install --frozen-lockfile --ignore-scripts, then bun test with SORTER_TEST=1, which lets the tests point the sorter at their
+        # own list, always.txt and fake Claude API. The check's workflow never sets it.
+        working-directory: .
+        run: tools/check/check ai-sorter/test

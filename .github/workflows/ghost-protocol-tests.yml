@@ -42,60 +42,34 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: pnpm
         run: |
           corepack enable
           corepack prepare pnpm@12.16.1 --activate
-      - name: Install (frozen lockfile)
-        run: pnpm install --frozen-lockfile
-      - name: Type check
-        run: pnpm exec tsc
-      - name: Unit tests
-        # Two reporters: `default` prints every failing test to the log, with its name and its error, and `json` writes the report the check
-        # below reads. A run that finds no tests passes too, so the check says it in the machine-readable result: some tests ran, every one
-        # passed, none was skipped. The counts are printed before the check, so a run it fails says why in the log.
-        run: |
-          pnpm exec vitest run --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/unit.json"
-          jq '{tests: .numTotalTests, passed: .numPassedTests, failed: .numFailedTests, skipped: .numPendingTests}' "$RUNNER_TEMP/unit.json"
-          jq -e '.numTotalTests > 0 and .numPassedTests == .numTotalTests and .numFailedTests == 0 and .numPendingTests == 0' "$RUNNER_TEMP/unit.json"
-      - name: Image pin tool tests
-        # The tool that moves the image pin by itself (.github/gp-pin/pin.mjs, run by .github/workflows/gp-pin.yml) finds each place the pin is
-        # written by its words, so a change that rewords one of them is red in its own pull request, not in the next pin's.
+      - name: Install, type check, unit tests, the pin tool, the broken copies, fake docker, and plugin.js is the build of the source
+        # The same command a builder runs (tools/check/check ghost-protocol/test), in this order, stopping at the first failure:
+        # - in plugins/ghost-protocol: pnpm install --frozen-lockfile; pnpm exec tsc; the unit tests with two reporters: `default` prints every
+        #   failing test to the log, with its name and its error, and `json` writes the report that is then read. A run that finds no tests
+        #   passes too, so the check says it in the machine-readable result: some tests ran, every one passed, none was skipped. The counts are
+        #   printed before the check, so a run it fails says why in the log.
+        # - node --test .github/gp-pin/pin.test.mjs: the tool that moves the image pin by itself (.github/gp-pin/pin.mjs, run by
+        #   .github/workflows/gp-pin.yml) finds each place the pin is written by its words, so a change that rewords one of them is red in its
+        #   own pull request, not in the next pin's.
+        # - .github/gp-pin/post.sh --check: gets the pinned buzz program (by sha256) and checks its `messages send --help`, and sends nothing.
+        # - the install check's broken copies still apply, and their list of inputs is what they read: the install job runs the broken copies
+        #   (test/install/breaks.sh) only when one of their inputs changed (test/install/breaks-inputs.sh), and plugin.js, the build of src/, is
+        #   not one of them. So they are made here on every change (node test/install/make-breaks.mjs): it fails when a place it edits in
+        #   plugin.js is gone or is there twice, which a change to src/ can do. node --test test/install/breaks-inputs.test.mjs holds the list
+        #   of inputs to what the copies read.
+        # - plugins/ghost-protocol/test/fake-docker-tests.sh: the fake `docker` the plugin's later tests put first on the PATH has node:test
+        #   files and needs no install. It fails when the folder has no *.test.mjs file (`node --test` with a glob that matches nothing exits
+        #   0), and when a test fails or is skipped, so they cannot stop running quietly. Its own tests are in the unit tests.
+        # - plugin.js is the build of the source: Buzz loads the committed plugin.js and never runs a build. The file is removed first, so a
+        #   build that does not write it leaves it missing, and `git status --ignored` also catches a plugin.js that is missing from the
+        #   commit, not tracked or ignored.
         working-directory: .
-        run: node --test .github/gp-pin/pin.test.mjs
-      - name: The pin workflow's chat program takes the options its post uses
-        # .github/gp-pin/post.sh gets the pinned buzz program (by sha256) and checks its `messages send --help`, and sends nothing.
-        working-directory: .
-        run: .github/gp-pin/post.sh --check
-      - name: The install check's broken copies still apply, and their list of inputs is what they read
-        # The install job runs the broken copies (test/install/breaks.sh) only when one of their inputs changed (test/install/breaks-inputs.sh), and
-        # plugin.js, the build of src/, is not one of them. So they are made here on every change: make-breaks.mjs fails when a place it edits in
-        # plugin.js is gone or is there twice, which a change to src/ can do. breaks-inputs.test.mjs holds the list of inputs to what the copies read.
-        run: |
-          node test/install/make-breaks.mjs . "$RUNNER_TEMP/broken-copies" >/dev/null
-          node --test test/install/breaks-inputs.test.mjs
-      - name: Fake docker tests
-        # The fake `docker` the plugin's later tests put first on the PATH has node:test files and needs no install. The script runs them
-        # once the folder exists. From then on it fails when the folder has no *.test.mjs file (`node --test` with a glob that matches
-        # nothing exits 0), and when a test fails or is skipped, so they cannot stop running quietly. Its own tests are in the unit tests.
-        working-directory: .
-        run: plugins/ghost-protocol/test/fake-docker-tests.sh
-      - name: plugin.js is the build of the source
-        # Buzz loads the committed plugin.js and never runs a build: it has to be what this source builds to. The file is removed
-        # first, so a build that does not write it (a changed output name, a build script that does nothing) leaves it missing, and
-        # `git status` also catches a plugin.js that is missing from the commit, not tracked or ignored. The status is its own command,
-        # so a git error fails the step.
-        run: |
-          rm -f plugin.js
-          pnpm run build
-          status=$(git status --porcelain --ignored -- plugin.js)
-          if [ -n "$status" ]; then
-            echo "$status"
-            git diff -- plugin.js
-            echo "::error::plugin.js is not the build of src/: run 'pnpm run build' in plugins/ghost-protocol and commit it"
-            exit 1
-          fi
+        run: tools/check/check ghost-protocol/test
 
   fake-docker-macos:
     # The fake `docker` runs on Linux and on macOS CI (it is a node script). This is the repository's only macOS job; it runs the same
@@ -109,7 +83,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: Fake docker tests
         # The same script as the Linux job runs, and the same guards.
         run: plugins/ghost-protocol/test/fake-docker-tests.sh
@@ -138,7 +112,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: pnpm, as the app pins it
         run: |
           corepack enable
@@ -150,8 +124,9 @@ jobs:
         working-directory: buzz-app
         run: pnpm exec playwright install --with-deps chromium
       - name: Browser tests
-        # The committed plugin.js is what the suite loads. The unit job above checks that it is the build of the source.
-        run: plugins/ghost-protocol/test/run.sh buzz-app
+        # The committed plugin.js is what the suite loads. The unit job above checks that it is the build of the source. The same command a
+        # builder runs: plugins/ghost-protocol/test/run.sh in buzz-app/ at BUZZ_APP_REF.
+        run: tools/check/check ghost-protocol/browser
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
@@ -230,7 +205,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version-file: .github/check/node-version
       - name: pnpm, as the app pins it
         run: |
           corepack enable

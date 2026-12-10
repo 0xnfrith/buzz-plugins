@@ -81,7 +81,7 @@ function createApi(host, base) {
 	};
 }
 var HEX32$1 = /^[0-9a-f]{32}$/;
-var HEX64$3 = /^[0-9a-f]{64}$/;
+var HEX64$4 = /^[0-9a-f]{64}$/;
 var UUID$3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var unread = (what) => new ContentError("unexpected", 200, `Megatech's answer had no ${what}. Update this plugin, or try again.`);
 /** The platforms the service can connect, in its order. */
@@ -142,7 +142,7 @@ async function verify(api, code, attestation) {
 		}
 	});
 	if (typeof answer.sessionToken !== "string" || !HEX32$1.test(answer.sessionToken)) throw unread("session");
-	if (typeof answer.pubkey !== "string" || !HEX64$3.test(answer.pubkey)) throw unread("key");
+	if (typeof answer.pubkey !== "string" || !HEX64$4.test(answer.pubkey)) throw unread("key");
 	return {
 		token: answer.sessionToken,
 		pubkey: answer.pubkey,
@@ -186,7 +186,7 @@ async function cancelOrder(api, token, id) {
 }
 function machineOf(answer) {
 	const machine = answer.machine;
-	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$3.test(machine.agentPubkey)) throw unread("machine");
+	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$4.test(machine.agentPubkey)) throw unread("machine");
 	if (typeof machine.state !== "string" || !MACHINE_STATES.includes(machine.state)) throw unread("machine state");
 	const num = (value) => typeof value === "number" ? value : null;
 	return {
@@ -197,7 +197,9 @@ function machineOf(answer) {
 		createdAt: num(machine.createdAt) ?? 0,
 		updatedAt: num(machine.updatedAt) ?? 0,
 		lastStatus: typeof machine.lastStatus === "string" ? machine.lastStatus : null,
-		lastSeenAt: num(machine.lastSeenAt)
+		lastSeenAt: num(machine.lastSeenAt),
+		senders: Array.isArray(machine.senders) ? machine.senders.filter((key) => typeof key === "string" && HEX64$4.test(key)) : [],
+		product: machine.product === "content-machine" ? "content" : machine.product === "ripper" || machine.product === "personal" ? machine.product : null
 	};
 }
 /** `POST /v1/machines`: the machine a paid order of this key bought, under the name typed in New agent. The same order again answers the same machine, and keeps its first name. */
@@ -239,6 +241,18 @@ async function activateMachine(api, token, pubkey, attestation) {
 		timeoutMs: SLOW_MS
 	}));
 }
+/**
+* `PUT /v1/machines/{pubkey}/senders`: the whole list of who may give the machine work, the owner first and up to seven more. The owner's session only. Answers the machine as it
+* now stands, so what Megatech kept is what is read back.
+*/
+async function putSenders(api, token, pubkey, senders) {
+	return machineOf(await api.call({
+		method: "PUT",
+		path: `/v1/machines/${pubkey}/senders`,
+		token,
+		body: { senders: [...senders] }
+	}));
+}
 /** `GET /v1/machines/{pubkey}`: the machine's state. */
 async function getMachine(api, token, pubkey) {
 	return machineOf(await api.call({
@@ -255,6 +269,23 @@ async function removeMachine(api, token, pubkey) {
 		token,
 		timeoutMs: SLOW_MS
 	});
+}
+/**
+* `POST /v1/machines/{pubkey}/interrupt`: the owner's Stop on a turn of the machine. True when Megatech kept the request for the machine to take, false when
+* the machine is not up and nothing could be running. The channel and the thread root are the conversation Buzz named.
+*/
+async function interruptMachine(api, token, pubkey, channelId, threadRootId) {
+	const answer = await api.call({
+		method: "POST",
+		path: `/v1/machines/${pubkey}/interrupt`,
+		token,
+		body: {
+			channelId,
+			threadRootId
+		}
+	});
+	if (typeof answer.queued !== "boolean") throw unread("answer");
+	return answer.queued;
 }
 /** `POST /v1/machines/{pubkey}/socials`: Zernio's address to connect one platform's account to the machine. */
 async function socialsLink(api, token, pubkey, platform) {
@@ -308,7 +339,7 @@ function claimCodeOf(text) {
 /** The key a session and a purchase are kept under: one per community and owner. */
 var scopeOf = (community, owner) => `${community}|${owner}`;
 var HEX32 = /^[0-9a-f]{32}$/;
-var HEX64$2 = /^[0-9a-f]{64}$/;
+var HEX64$3 = /^[0-9a-f]{64}$/;
 var UUID$2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var record = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 /** Reads what is stored, dropping anything not of the right shape. */
@@ -322,7 +353,7 @@ function parse(text) {
 	const sessions = {};
 	for (const [scope, value] of Object.entries(record(raw.sessions))) {
 		const v = record(value);
-		if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64$2.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = {
+		if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64$3.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = {
 			token: v.token,
 			pubkey: v.pubkey,
 			expiresAt: v.expiresAt
@@ -349,9 +380,10 @@ function parse(text) {
 	const machines = {};
 	for (const [pubkey, value] of Object.entries(record(raw.machines))) {
 		const v = record(value);
-		if (HEX64$2.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
+		if (HEX64$3.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
 			community: v.community,
-			orderId: v.orderId
+			orderId: v.orderId,
+			...v.product === "ripper" || v.product === "personal" ? { product: v.product } : {}
 		};
 	}
 	return {
@@ -541,7 +573,8 @@ async function provisionContent(deps, input) {
 	const machine = await withSession(session, (token) => createMachine(session.api, token, input.orderId, input.community, input.name));
 	deps.store.setMachine(machine.agentPubkey, {
 		community: input.community,
-		orderId: machine.orderId || input.orderId
+		orderId: machine.orderId || input.orderId,
+		...input.product === "ripper" || input.product === "personal" ? { product: input.product } : {}
 	});
 	return machine;
 }
@@ -549,6 +582,16 @@ async function provisionContent(deps, input) {
 var NO_CLAIM_CODE = "Enter the claim code you were given first, in this dialog, on this computer.";
 /** What Create says of a claim code Megatech does not take: one unknown, expired, replaced by a newer one, or redeemed by another Buzz key. Megatech gives one answer for all of them. */
 var CLAIM_REFUSED = "Megatech did not take that claim code: it may be mistyped, expired, replaced by a newer one, or used by another Buzz account. Check it, or ask the person who bought it for a new code.";
+/** The host of a stage's order service, as a refusal names it. */
+var apiHost = (api) => {
+	try {
+		return new URL(api).host;
+	} catch {
+		return api;
+	}
+};
+/** The refusal with the order service it asked: a code bought on one stage is unknown to the other, and the stage override is on this computer only (src/content/stage.ts). */
+var claimRefused = (api) => `${CLAIM_REFUSED} This computer asked ${apiHost(api)}.`;
 /** `POST /v1/claims/redeem` for the claim code this computer holds for the owner: resolves with the agent's public key. The code's order goes into the purchase, so `activate` clears it once the machine starts, and a failed start may
 * redeem the same code again (the order service lets the same key resume). */
 async function provisionClaim(deps, input) {
@@ -560,12 +603,13 @@ async function provisionClaim(deps, input) {
 	try {
 		machine = await withSession(session, (token) => redeemClaim(session.api, token, code, input.community, input.name));
 	} catch (error) {
-		if (error instanceof ContentError && error.code === "invalid_code") throw new ContentError(error.code, error.status, CLAIM_REFUSED);
+		if (error instanceof ContentError && error.code === "invalid_code") throw new ContentError(error.code, error.status, claimRefused(STAGES[stageOf$1(deps, input.community)].api));
 		throw error;
 	}
 	deps.store.setMachine(machine.agentPubkey, {
 		community: input.community,
-		orderId: machine.orderId
+		orderId: machine.orderId,
+		product: "personal"
 	});
 	deps.store.setPurchase(scope, {
 		claimCode: code,
@@ -582,6 +626,7 @@ async function activateContent(deps, input) {
 	try {
 		const machine = await withSession(session, (token) => activateMachine(session.api, token, input.pubkey, input.auth));
 		deps.store.setMachine(input.pubkey, {
+			...deps.store.machine(input.pubkey),
 			community: input.community,
 			orderId: machine.orderId
 		});
@@ -594,8 +639,18 @@ async function activateContent(deps, input) {
 		throw error;
 	}
 }
+/** The words for a Stop on an agent that Megatech does not host. */
+var STOP_NOT_HERE = "Buzz's Stop button works for the agents Megatech hosts. To stop this agent, stop its container in Docker.";
 /** The words for a removal while a start still runs. */
 var START_RUNNING = "The machine is still starting. Wait two minutes, then delete the agent again.";
+/**
+* `POST /v1/machines/{pubkey}/interrupt`: Buzz's Stop button on a turn of a machine this computer knows. Megatech keeps the request and the machine takes it within a
+* few seconds, so true here means "asked", and Buzz then watches the agent stop working. False: the machine is not up, so nothing was running.
+*/
+async function interruptContent(deps, input) {
+	const session = sessionDeps(deps, deps.store.machine(input.pubkey)?.community ?? input.community, input.signal);
+	return withSession(session, (token) => interruptMachine(session.api, token, input.pubkey, input.channelId, input.threadRootId));
+}
 /** `DELETE /v1/machines/{pubkey}`. A machine that is not there counts as removed. It ends the subscription too, as the order's cancel does. */
 async function removeContent(deps, input) {
 	const session = sessionDeps(deps, deps.store.machine(input.pubkey)?.community ?? input.community, input.signal);
@@ -645,7 +700,7 @@ var manifest_default = {
 			{
 				"id": "pull",
 				"program": "docker",
-				"args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.23.0@sha256:52c8248baf933c0f574b7ee047bde036ea3ce9d4261c3b668f50e1080f0cbe3e"]
+				"args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.23.5@sha256:de5fcf30d85cf8ead8f65602b52e428bb2f8878d4ca34bead19f3591794402d5"]
 			},
 			{
 				"id": "run-init",
@@ -1036,7 +1091,7 @@ var PINNED_IMAGE = /^(?!.*\/ghost-protocol:latest@)[a-z0-9]+(?:[.-][a-z0-9]+)*(?
 * tag tells a person which version it is; the digest is what Docker checks, and a tag can be moved after it was tested where a digest
 * cannot. A bare tag and a bare digest are refused: the image is then an empty name, so the pull does not begin with the words the manifest
 * declares and Create stops before it runs anything. The manifest names the public image `ghcr.io/0xnfrith/ghost-protocol` at version
-* 0.23.0 by the digest that release pins. The pin is made after the release is promoted from a pre-release, so the plain `0.23.0` tag
+* 0.23.5 by the digest that release pins. The pin is made after the release is promoted from a pre-release, so the plain `0.23.5` tag
 * exists too, and Docker finds the image by its digest. A new release is a new tag and digest in that one entry.
 */
 var IMAGE = pinnedOrNothing((manifest_default.host.processes.find((process) => process.id === "pull")?.args ?? [])[1]);
@@ -1888,7 +1943,7 @@ function chosenOf(config) {
 var CreateError = class extends Error {
 	name = "CreateError";
 };
-var HEX64$1 = /^[0-9a-f]{64}$/;
+var HEX64$2 = /^[0-9a-f]{64}$/;
 function stop(d, step, message) {
 	d.progress.set(step, "failed", message);
 	d.progress.fail(message);
@@ -1940,7 +1995,7 @@ async function provision(d, input) {
 	const { name, community, owner, selfUpdate, signal } = input;
 	const slug = slugFromName(name);
 	if (slug === void 0) throw new CreateError("Give the agent a name with at least one letter or number, as docker names are made of them.");
-	if (!HEX64$1.test(owner)) throw new CreateError("Sign in to Buzz before you make the agent.");
+	if (!HEX64$2.test(owner)) throw new CreateError("Sign in to Buzz before you make the agent.");
 	d.progress.begin({ skipUpdater: !selfUpdate });
 	d.progress.set("docker", "running");
 	const checked = await d.checkDocker(signal);
@@ -1966,7 +2021,7 @@ async function provision(d, input) {
 		const why = made.gp.error?.message || lastLine$1(made.stderr);
 		stop(d, "init", `GHOST Protocol could not set up the agent${why === "" ? "." : `: ${why}`}`);
 	}
-	if (pubkey === void 0 || !HEX64$1.test(pubkey)) stop(d, "init", "GHOST Protocol did not return the agent's public key.");
+	if (pubkey === void 0 || !HEX64$2.test(pubkey)) stop(d, "init", "GHOST Protocol did not return the agent's public key.");
 	d.progress.set("init", "done");
 	return {
 		slug,
@@ -2128,7 +2183,7 @@ async function removeBridged(start, slug, pubkey, signal) {
 */
 async function provisionBridged(d, input) {
 	const { slug, name, community, owner, pubkey, signal } = input;
-	if (!HEX64$1.test(owner) || !HEX64$1.test(pubkey)) throw new CreateError("Buzz did not give the agent's keys.");
+	if (!HEX64$2.test(owner) || !HEX64$2.test(pubkey)) throw new CreateError("Buzz did not give the agent's keys.");
 	d.progress.begin({ skipUpdater: true });
 	d.progress.set("docker", "running");
 	const checked = await d.checkDocker(signal);
@@ -2239,7 +2294,8 @@ function agentType(deps) {
 						community,
 						orderId: hosted.orderId,
 						name: named,
-						signal
+						signal,
+						product: productOf(config)
 					})).agentPubkey };
 				}
 				const { selfUpdate } = chosen(config);
@@ -2276,6 +2332,16 @@ function agentType(deps) {
 					signal
 				});
 				if (slug !== void 0) book.set(pubkey, slug);
+			},
+			async interrupt({ pubkey, community, channelId, threadRootId, signal }) {
+				if (content.machine(pubkey) !== void 0) return interruptContent(machineDeps, {
+					pubkey,
+					community,
+					channelId,
+					threadRootId,
+					signal
+				});
+				throw new CreateError(STOP_NOT_HERE);
 			},
 			async profile() {},
 			async remove({ pubkey, community, signal }) {
@@ -4160,10 +4226,19 @@ function createContentForm(deps) {
 		const useStaging = (on) => {
 			writeOverride(on ? "staging" : community !== void 0 && stageFor(community, null) === "staging" ? "production" : null);
 			setOverride(readOverride());
-			if (who !== void 0) store.clearPurchase(scope);
+			if (who !== void 0 && !claiming) store.clearPurchase(scope);
 			setOrder(void 0);
 			setProblem("");
 		};
+		const stagingSwitch = (off) => /* @__PURE__ */ React.createElement("label", {
+			className: "gp-row",
+			"data-gp": "staging-switch"
+		}, /* @__PURE__ */ React.createElement("input", {
+			type: "checkbox",
+			checked: stage === "staging",
+			disabled: off,
+			onChange: (event) => useStaging(event.target.checked)
+		}), /* @__PURE__ */ React.createElement("span", null, "Use Megatech staging (for testers)"));
 		const startOver = () => {
 			store.clearPurchase(scope);
 			setOrder(void 0);
@@ -4211,7 +4286,11 @@ function createContentForm(deps) {
 		if (claiming) return /* @__PURE__ */ React.createElement(React.Fragment, null, ways, /* @__PURE__ */ React.createElement("fieldset", {
 			className: "gp-create-group",
 			"data-gp": "claim"
-		}, /* @__PURE__ */ React.createElement("legend", null, "Your claim code"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAIM_NOTE), claimCode !== void 0 ? /* @__PURE__ */ React.createElement("div", {
+		}, /* @__PURE__ */ React.createElement("legend", null, "Your claim code"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAIM_NOTE), stage !== "production" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "status",
+			"data-gp": "claim-stage"
+		}, "Megatech staging is on: this code goes to ", apiHost(STAGES[stage].api), ", Megatech’s test site, and a code bought on ", apiHost(STAGES.production.site), " is unknown there. Turn it off to use a code you were given."), stagingSwitch(busy || disabled)), claimCode !== void 0 ? /* @__PURE__ */ React.createElement("div", {
 			className: "gp-create-fields",
 			"data-gp": "claim-ready"
 		}, /* @__PURE__ */ React.createElement("p", {
@@ -4255,15 +4334,7 @@ function createContentForm(deps) {
 		return /* @__PURE__ */ React.createElement(React.Fragment, null, ways, /* @__PURE__ */ React.createElement("fieldset", {
 			className: "gp-create-group",
 			"data-gp": "content-machine"
-		}, /* @__PURE__ */ React.createElement("legend", null, BUY_LEGEND[product]), orderId === void 0 || closed ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech’s website; this form waits for the payment."), /* @__PURE__ */ React.createElement("label", {
-			className: "gp-row",
-			"data-gp": "staging-switch"
-		}, /* @__PURE__ */ React.createElement("input", {
-			type: "checkbox",
-			checked: stage === "staging",
-			disabled: off,
-			onChange: (event) => useStaging(event.target.checked)
-		}), /* @__PURE__ */ React.createElement("span", null, "Use Megatech staging (for testers)")), stage === "staging" && /* @__PURE__ */ React.createElement("p", {
+		}, /* @__PURE__ */ React.createElement("legend", null, BUY_LEGEND[product]), orderId === void 0 || closed ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "It runs on a Megatech machine, not on your computer. You sign in to Megatech and pay on Megatech’s website; this form waits for the payment."), stagingSwitch(off), stage === "staging" && /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
 			"data-gp": "staging-note"
 		}, "Staging is Megatech’s test site: pay with the test card 4242 4242 4242 4242, any future date and any CVC, and nothing is charged. Keep this on while you use a machine bought here."), live ? /* @__PURE__ */ React.createElement("div", {
@@ -4516,6 +4587,149 @@ async function pickVideo(host) {
 	const path = ended.stdout.replace(/\r?\n$/, "");
 	return path.startsWith("/") && !/[\r\n\0]/.test(path) ? path : void 0;
 }
+var HEX64$1 = /^[0-9a-f]{64}$/i;
+var CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+var GENERATOR = [
+	996825010,
+	642813549,
+	513874426,
+	1027748829,
+	705979059
+];
+var polymod = (values) => {
+	let check = 1;
+	for (const value of values) {
+		const top = check >>> 25;
+		check = (check & 33554431) << 5 ^ value;
+		for (let i = 0; i < 5; i++) if (top >>> i & 1) check ^= GENERATOR[i] ?? 0;
+	}
+	return check;
+};
+/** A bech32 string (BIP 173) read back: its human-readable part and its 5-bit words, or null when it is not one or its checksum is wrong. */
+function bech32Decode(text) {
+	if (text !== text.toLowerCase() && text !== text.toUpperCase()) return null;
+	const s = text.toLowerCase();
+	const at = s.lastIndexOf("1");
+	if (at < 1 || at + 7 > s.length || s.length > 90) return null;
+	const hrp = s.slice(0, at);
+	if ([...hrp].some((c) => c.charCodeAt(0) < 33 || c.charCodeAt(0) > 126)) return null;
+	const data = [...s.slice(at + 1)].map((c) => CHARSET.indexOf(c));
+	if (data.includes(-1)) return null;
+	if (polymod([...[
+		...[...hrp].map((c) => c.charCodeAt(0) >>> 5),
+		0,
+		...[...hrp].map((c) => c.charCodeAt(0) & 31)
+	], ...data]) !== 1) return null;
+	return {
+		hrp,
+		words: data.slice(0, -6)
+	};
+}
+/** 5-bit words as bytes, with no padding but zero bits fewer than five; null otherwise. */
+function bytesOf(words) {
+	let acc = 0;
+	let bits = 0;
+	const out = [];
+	for (const word of words) {
+		acc = acc << 5 | word;
+		bits += 5;
+		while (bits >= 8) {
+			bits -= 8;
+			out.push(acc >>> bits & 255);
+		}
+		acc &= (1 << bits) - 1;
+	}
+	return bits >= 5 || (acc << 8 - bits & 255) !== 0 ? null : out;
+}
+/** A key as the owner pasted it: 64 hex characters in either case, or an `npub1…` (NIP-19), as 64 lower-case hex; null for anything else. */
+function keyOf(text) {
+	const t = text.trim();
+	if (HEX64$1.test(t)) return t.toLowerCase();
+	const decoded = bech32Decode(t);
+	if (decoded === null || decoded.hrp !== "npub") return null;
+	const bytes = bytesOf(decoded.words);
+	return bytes !== null && bytes.length === 32 ? bytes.map((b) => b.toString(16).padStart(2, "0")).join("") : null;
+}
+var SENDERS = {
+	title: "Who can give it work",
+	hint: "The machine does work for you, and for the keys you add here, and for no one else. Someone you add can also spend the machine's month of paid tools (video, voice and research tools). A change reaches the machine within a few minutes.",
+	owner: "You (the owner)",
+	none: "Only you, for now.",
+	label: "A person's or agent's public key",
+	placeholder: "npub1… or 64 hex characters",
+	add: "Add",
+	remove: "Remove",
+	confirmAdd: (short) => `Let ${short} give this machine work? They will also be able to spend its month of paid tools.`,
+	yes: "Yes, add it",
+	no: "No",
+	working: "Saving…",
+	notAKey: "That is not a public key. Paste an npub1… or 64 hex characters.",
+	isOwner: "That is your own key: you already come first and can not be removed.",
+	already: "That key is in the list already.",
+	full: `The list holds the owner and 7 more at most. Remove one first.`,
+	notThere: "That key is not in the list.",
+	ownerStays: "The owner stays first and can not be removed.",
+	changed: "Megatech's list changed in the meantime and no longer has you first. Look again."
+};
+/** A key as the tab shows it: its first eight and last four characters. */
+var short = (key) => `${key.slice(0, 8)}…${key.slice(-4)}`;
+/** The list with `text`'s key added after the others, or why not. `current` is what Megatech holds now, and its first key is the owner. */
+function withSender(current, owner, text) {
+	const key = keyOf(text);
+	if (key === null) return {
+		ok: false,
+		problem: SENDERS.notAKey
+	};
+	if (current[0] !== owner) return {
+		ok: false,
+		problem: SENDERS.changed
+	};
+	if (key === owner) return {
+		ok: false,
+		problem: SENDERS.isOwner
+	};
+	if (current.includes(key)) return {
+		ok: false,
+		problem: SENDERS.already
+	};
+	if (current.length >= 8) return {
+		ok: false,
+		problem: SENDERS.full
+	};
+	return {
+		ok: true,
+		senders: [...current, key]
+	};
+}
+/** The list without `key`, or why not. The owner is never removed. */
+function withoutSender(current, owner, key) {
+	if (current[0] !== owner) return {
+		ok: false,
+		problem: SENDERS.changed
+	};
+	if (key === owner) return {
+		ok: false,
+		problem: SENDERS.ownerStays
+	};
+	if (!current.includes(key)) return {
+		ok: false,
+		problem: SENDERS.notThere
+	};
+	return {
+		ok: true,
+		senders: current.filter((k) => k !== key)
+	};
+}
+/**
+* One change to the list, made from what Megatech holds at this moment: the machine is read again, `make` gives the new list or the reason it can not, and only then is the whole
+* list written. A change that was made elsewhere since the tab last looked is never written over from an older copy, and a refused change sends nothing. Resolves with the
+* machine as Megatech answers the write.
+*/
+async function changeSenders(api, token, pubkey, make) {
+	const next = make((await getMachine(api, token, pubkey)).senders);
+	if (!next.ok) throw new Error(next.problem);
+	return putSenders(api, token, pubkey, next.senders);
+}
 // src/ui/ContentTab.tsx
 var PLATFORM_NAMES = {
 	instagram: "Instagram",
@@ -4538,6 +4752,18 @@ function stateText(machine) {
 		case "failed": return NOT_STARTED_AGAIN;
 	}
 }
+/**
+* Which hosted machine an agent is, as best this computer knows it: what the order service says, then the config Buzz handed the tab, then
+* this computer's own record of the machines it made. Undefined when none of them says (a machine made elsewhere, before any of them did).
+*/
+function machineProduct(agent, store, machine) {
+	return machine?.product ?? (isContent(agent.config) ? productOf(agent.config) : void 0) ?? store.machine(agent.pubkey)?.product;
+}
+/**
+* Whether the tab shows Social accounts and Videos: they are Ripper's (and the retired content machine's), and a personal agent has neither,
+* so it keeps Machine and Claude only. A machine whose product nobody says shows them once the service has answered without one, as before.
+*/
+var hasMedia = (product, machine) => product === "ripper" || product === "content" || product === void 0 && machine !== void 0 && machine.product === null;
 var messageOf = (error) => error instanceof Error ? error.message : String(error);
 var when = (ms) => ms === null || ms <= 0 ? "" : new Date(ms).toLocaleString();
 /** How often the tab looks at the machine again while it is open. */
@@ -4600,6 +4826,7 @@ function createContentTab(deps) {
 			pubkey,
 			look
 		]);
+		const media = hasMedia(machineProduct(agent, store, machine), machine);
 		if (!ownerOk || community === void 0) return /* @__PURE__ */ React.createElement("p", {
 			className: "gp-create gp-hint",
 			role: "status",
@@ -4657,19 +4884,96 @@ function createContentTab(deps) {
 			className: "gp-hint gp-problem",
 			role: "alert",
 			"data-gp": "cancel-pending"
-		}, CANCEL.notEnded), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CANCEL.deleting)), /* @__PURE__ */ React.createElement("section", {
+		}, CANCEL.notEnded), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CANCEL.deleting)), (machine?.state === "starting" || machine?.state === "running") && machine.senders.length > 0 && viewer !== void 0 && /* @__PURE__ */ React.createElement(Senders, {
+			call,
+			pubkey,
+			owner: viewer,
+			senders: machine.senders,
+			onMachine: setMachine
+		}), /* @__PURE__ */ React.createElement("section", {
 			className: "gp-create",
 			"aria-label": "Claude"
-		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Claude"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAUDE_NOTE)), /* @__PURE__ */ React.createElement(Socials, {
+		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Claude"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAUDE_NOTE)), media && /* @__PURE__ */ React.createElement(Socials, {
 			call,
 			pubkey,
 			started: machine?.state === "starting" || machine?.state === "running"
-		}), /* @__PURE__ */ React.createElement(Videos, {
+		}), media && /* @__PURE__ */ React.createElement(Videos, {
 			call,
 			pubkey,
 			mediaOrigin: () => mediaOrigin(machineDeps, community ?? "")
 		}));
 	};
+	/** Who may give the machine work: the owner, always first, and the keys the owner allows. Each change is the whole list, made from what Megatech holds at that moment. */
+	function Senders({ call, pubkey, owner, senders, onMachine }) {
+		const [draft, setDraft] = React.useState("");
+		const [asking, setAsking] = React.useState("");
+		const [busy, setBusy] = React.useState(false);
+		const [problem, setProblem] = React.useState("");
+		const change = (make) => {
+			setBusy(true);
+			setProblem("");
+			call((token, api) => changeSenders(api, token, pubkey, make)).then((machine) => {
+				onMachine(machine);
+				setDraft("");
+				setAsking("");
+			}).catch((error) => setProblem(messageOf(error))).finally(() => setBusy(false));
+		};
+		const ask = () => {
+			const checked = withSender(senders, owner, draft);
+			if (!checked.ok) return setProblem(checked.problem);
+			setProblem("");
+			setAsking(checked.senders[checked.senders.length - 1] ?? "");
+		};
+		const others = senders.filter((key) => key !== owner);
+		return /* @__PURE__ */ React.createElement("section", {
+			className: "gp-create",
+			"aria-label": SENDERS.title,
+			"data-gp": "senders"
+		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, SENDERS.title), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.hint), /* @__PURE__ */ React.createElement("ul", {
+			className: "gp-hint",
+			"data-gp": "senders-list"
+		}, /* @__PURE__ */ React.createElement("li", null, SENDERS.owner), others.map((key) => /* @__PURE__ */ React.createElement("li", { key }, /* @__PURE__ */ React.createElement("code", { title: key }, short(key)), " ", /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "sender-remove",
+			disabled: busy,
+			"aria-label": `${SENDERS.remove} ${short(key)}`,
+			onClick: () => change((current) => withoutSender(current, owner, key))
+		}, SENDERS.remove)))), others.length === 0 && /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.none), asking === "" ? /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("label", null, SENDERS.label, " ", /* @__PURE__ */ React.createElement("input", {
+			type: "text",
+			className: "gp-input",
+			"data-gp": "sender-key",
+			value: draft,
+			placeholder: SENDERS.placeholder,
+			disabled: busy,
+			onChange: (event) => setDraft(event.target.value)
+		})), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "sender-add",
+			disabled: busy || draft.trim() === "",
+			onClick: ask
+		}, SENDERS.add)) : /* @__PURE__ */ React.createElement("div", {
+			role: "group",
+			"aria-label": SENDERS.add,
+			"data-gp": "sender-ask"
+		}, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.confirmAdd(short(asking))), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "sender-yes",
+			disabled: busy,
+			onClick: () => change((current) => withSender(current, owner, asking))
+		}, busy ? SENDERS.working : SENDERS.yes), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "sender-no",
+			disabled: busy,
+			onClick: () => setAsking("")
+		}, SENDERS.no))), problem !== "" && /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint gp-problem",
+			role: "alert"
+		}, problem));
+	}
 	function Socials({ call, pubkey, started }) {
 		const [platform, setPlatform] = React.useState("instagram");
 		const [link, setLink] = React.useState(void 0);
@@ -5737,15 +6041,23 @@ function apply(ctx) {
 		}, folders),
 		when: (agent) => ours(agent) && !machine(agent)
 	});
+	const personal = (agent) => machineProduct(agent, content) === "personal";
+	const machineTab = createContentTab({
+		host: ctx.host,
+		relay: ctx.relay,
+		store: content
+	});
 	ctx.agents.registerTab({
 		id: "content-machine",
 		title: "Content machine",
-		component: createContentTab({
-			host: ctx.host,
-			relay: ctx.relay,
-			store: content
-		}),
-		when: (agent) => ours(agent) && machine(agent)
+		component: machineTab,
+		when: (agent) => ours(agent) && machine(agent) && !personal(agent)
+	});
+	ctx.agents.registerTab({
+		id: "personal-machine",
+		title: "Machine",
+		component: machineTab,
+		when: (agent) => ours(agent) && machine(agent) && personal(agent)
 	});
 }
 export { PLUGIN_ID, apply, inject };

@@ -1,11 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { activateMachine, cancelOrder, ContentError, createApi, createMachine, getMachine, getOrder, mediaLink, PLATFORMS, removeMachine, SLOW_MS, socialsLink, uploadLink } from "../../src/content/api";
+import { activateMachine, cancelOrder, ContentError, createApi, createMachine, getMachine, getOrder, interruptMachine, mediaLink, PLATFORMS, putSenders, removeMachine, SLOW_MS, socialsLink, uploadLink } from "../../src/content/api";
 import { AGENT, API, COMMUNITY, contentHost, json, machineBody, ORDER, OWNER, SIG, TOKEN } from "./support/content-host";
 
 // Each route the plugin calls, as the order service's contract has it: the method, the path, the bearer, the body and how long it waits,
 // and what of the answer is read.
 
 const LINK = "https://6b04048c38c73e01c0a910397df2f45e.r2.cloudflarestorage.com/media-bucket/machines/x?X-Amz-Signature=1";
+
+describe("a machine's product", () => {
+  it("is read as the service says it, its content-machine as this plugin's content, and anything else as unknown", async () => {
+    const read = async (product: unknown) => {
+      const { host } = contentHost({ [`GET /v1/machines/${AGENT}`]: json(200, machineBody("running", { product })) });
+      return (await getMachine(createApi(host, API), TOKEN, AGENT)).product;
+    };
+    expect(await read("personal")).toBe("personal");
+    expect(await read("ripper")).toBe("ripper");
+    expect(await read("content-machine")).toBe("content");
+    for (const odd of ["content", "other", 7, null, undefined]) expect(await read(odd)).toBeNull();
+  });
+});
 
 describe("the routes", () => {
   it("send what the contract asks, with the session as a bearer", async () => {
@@ -15,6 +28,7 @@ describe("the routes", () => {
       [`POST /v1/machines/${AGENT}/activate`]: json(200, machineBody("starting")),
       [`GET /v1/machines/${AGENT}`]: json(200, machineBody("running", { lastStatus: "idle", lastSeenAt: 9 })),
       [`DELETE /v1/machines/${AGENT}`]: json(200, { ok: true }),
+      [`POST /v1/machines/${AGENT}/interrupt`]: json(200, { ok: true, queued: true }),
       [`POST /v1/machines/${AGENT}/socials`]: json(200, { ok: true, url: "https://connect.example/x" }),
       [`POST /v1/machines/${AGENT}/uploads`]: json(200, { ok: true, link: { method: "PUT", url: LINK, expiresAt: 5 } }),
       [`POST /v1/machines/${AGENT}/media`]: json(200, { ok: true, link: { method: "GET", url: LINK, expiresAt: 5 } }),
@@ -25,8 +39,9 @@ describe("the routes", () => {
     expect(await getOrder(api, TOKEN, ORDER)).toEqual({ id: ORDER, state: "paid", paidAt: 3 });
     expect((await createMachine(api, TOKEN, ORDER, COMMUNITY, "Reels")).agentPubkey).toBe(AGENT);
     expect((await activateMachine(api, TOKEN, AGENT, auth)).state).toBe("starting");
-    expect(await getMachine(api, TOKEN, AGENT)).toMatchObject({ state: "running", lastStatus: "idle", lastSeenAt: 9, orderId: ORDER });
+    expect(await getMachine(api, TOKEN, AGENT)).toMatchObject({ state: "running", lastStatus: "idle", lastSeenAt: 9, orderId: ORDER, product: null });
     await removeMachine(api, TOKEN, AGENT);
+    expect(await interruptMachine(api, TOKEN, AGENT, "0f0f0f0f-1111-4222-8333-444444444444", "ab".repeat(32))).toBe(true);
     expect(await socialsLink(api, TOKEN, AGENT, "tiktok")).toBe("https://connect.example/x");
     expect(await uploadLink(api, TOKEN, AGENT, `machines/${AGENT}/raw/a.mp4`)).toEqual({ method: "PUT", url: LINK, expiresAt: 5 });
     expect(await mediaLink(api, TOKEN, AGENT, "list", `machines/${AGENT}/raw/`)).toEqual({ method: "GET", url: LINK, expiresAt: 5 });
@@ -37,6 +52,7 @@ describe("the routes", () => {
       ["POST", `/v1/machines/${AGENT}/activate`, { attestation: ["auth", OWNER, "", SIG] }, SLOW_MS],
       ["GET", `/v1/machines/${AGENT}`, undefined, 30_000],
       ["DELETE", `/v1/machines/${AGENT}`, undefined, SLOW_MS],
+      ["POST", `/v1/machines/${AGENT}/interrupt`, { channelId: "0f0f0f0f-1111-4222-8333-444444444444", threadRootId: "ab".repeat(32) }, 30_000],
       ["POST", `/v1/machines/${AGENT}/socials`, { platform: "tiktok" }, 30_000],
       ["POST", `/v1/machines/${AGENT}/uploads`, { key: `machines/${AGENT}/raw/a.mp4` }, 30_000],
       ["POST", `/v1/machines/${AGENT}/media`, { op: "list", key: `machines/${AGENT}/raw/` }, 30_000],
@@ -135,5 +151,41 @@ describe("the order's cancel", () => {
       const { host } = contentHost({ [`POST /v1/orders/${ORDER}/cancel`]: json(200, answer) });
       await expect(cancelOrder(createApi(host, API), TOKEN, ORDER)).rejects.toMatchObject({ code: "unexpected" });
     }
+  });
+});
+
+describe("the owner's Stop", () => {
+  const place = ["0f0f0f0f-1111-4222-8333-444444444444", "ab".repeat(32)] as const;
+  it("reads queued as the answer, and false is a machine that is not up", async () => {
+    const { host } = contentHost({ [`POST /v1/machines/${AGENT}/interrupt`]: json(200, { ok: true, queued: false }) });
+    expect(await interruptMachine(createApi(host, API), TOKEN, AGENT, ...place)).toBe(false);
+  });
+  it("is a refusal from Megatech's own words, and an answer that does not say queued is not read as a yes", async () => {
+    const refused = contentHost({ [`POST /v1/machines/${AGENT}/interrupt`]: json(404, { ok: false, error: "not_found" }) });
+    await expect(interruptMachine(createApi(refused.host, API), TOKEN, AGENT, ...place)).rejects.toBeInstanceOf(ContentError);
+    for (const body of [{ ok: true }, { ok: true, queued: "yes" }, { ok: true, queued: 1 }, { ok: true, queued: null }]) {
+      const odd = contentHost({ [`POST /v1/machines/${AGENT}/interrupt`]: json(200, body) });
+      await expect(interruptMachine(createApi(odd.host, API), TOKEN, AGENT, ...place), JSON.stringify(body)).rejects.toMatchObject({ code: "unexpected" });
+    }
+  });
+});
+
+describe("the allowed senders", () => {
+  const OTHER = "c".repeat(64);
+  it("sends the whole list with the session as a bearer, and reads the machine Megatech answers", async () => {
+    const { host, sent } = contentHost({ [`PUT /v1/machines/${AGENT}/senders`]: json(200, machineBody("running", { senders: [OWNER, OTHER] })) });
+    const machine = await putSenders(createApi(host, API), TOKEN, AGENT, [OWNER, OTHER]);
+    expect(machine.senders).toEqual([OWNER, OTHER]);
+    expect(sent.map((s) => [s.method, s.path, s.body, s.headers.authorization])).toEqual([["PUT", `/v1/machines/${AGENT}/senders`, { senders: [OWNER, OTHER] }, `Bearer ${TOKEN}`]]);
+  });
+  it("reads the list of a machine, and an answer that has none or a list of other things as none", async () => {
+    const api = (body: unknown) => createApi(contentHost({ [`GET /v1/machines/${AGENT}`]: json(200, body) }).host, API);
+    expect((await getMachine(api(machineBody("running", { senders: [OWNER, "not a key", 7, OTHER] })), TOKEN, AGENT)).senders).toEqual([OWNER, OTHER]);
+    expect((await getMachine(api(machineBody("running", { senders: "nope" })), TOKEN, AGENT)).senders).toEqual([]);
+    expect((await getMachine(api(machineBody("running", { senders: undefined })), TOKEN, AGENT)).senders).toEqual([]);
+  });
+  it("says Megatech's refusal", async () => {
+    const { host } = contentHost({ [`PUT /v1/machines/${AGENT}/senders`]: json(400, { ok: false, error: "bad_request" }) });
+    await expect(putSenders(createApi(host, API), TOKEN, AGENT, ["x"])).rejects.toBeInstanceOf(ContentError);
   });
 });

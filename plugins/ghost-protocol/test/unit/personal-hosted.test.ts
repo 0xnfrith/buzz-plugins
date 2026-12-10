@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { agentType } from "../../src/agent-type";
+import type { Machine } from "../../src/content/api";
 import { CLAIM_REFUSED, NO_CLAIM_CODE } from "../../src/content/machine";
+import { hasMedia, machineProduct } from "../../src/ui/ContentTab";
 import { buyUrl } from "../../src/content/stage";
 import { claimCodeOf, createContentStore, scopeOf } from "../../src/content/store";
 import { createBook } from "../../src/gp/book";
@@ -78,7 +80,8 @@ describe("the type, for a hosted personal agent", () => {
     expect(sent.map((s) => `${s.method} ${s.url}`)).toEqual([`POST ${cm.API}/v1/identity/challenge`, `POST ${cm.API}/v1/identity/verify`, `POST ${cm.API}/v1/claims/redeem`]);
     expect(sent[2]?.body).toEqual({ code: CODE, relayUrl: cm.COMMUNITY, name: "Pal" });
     expect(sent[2]?.headers.authorization).toBe(`Bearer ${cm.TOKEN}`);
-    expect(content.machine(cm.AGENT)).toEqual({ community: cm.COMMUNITY, orderId: cm.ORDER });
+    // Kept as a personal agent, so its tab shows it only what is its own.
+    expect(content.machine(cm.AGENT)).toEqual({ community: cm.COMMUNITY, orderId: cm.ORDER, product: "personal" });
     expect(content.purchase(scope)).toEqual({ claimCode: CODE, orderId: cm.ORDER, product: "personal" });
     // The config Buzz keeps never held the code.
     expect(JSON.stringify(claimed)).not.toContain(CODE);
@@ -90,6 +93,8 @@ describe("the type, for a hosted personal agent", () => {
     await type.remote.provision(input());
     await type.remote.activate({ pubkey: cm.AGENT, name: "Pal", community: cm.COMMUNITY, auth: ["auth", cm.OWNER, "", cm.SIG] as const, config: claimed, signal: SIGNAL });
     expect(content.purchase(scope)).toBeUndefined();
+    // Activate keeps what provision recorded: it is still a personal agent.
+    expect(content.machine(cm.AGENT)?.product).toBe("personal");
   });
 
   it("with no code on this computer, nothing is sent; a code Megatech refuses is said in a claim's words, and the code is kept to try again", async () => {
@@ -99,12 +104,55 @@ describe("the type, for a hosted personal agent", () => {
     const refused = setup({ "POST /v1/claims/redeem": cm.fail(400, "invalid_code") });
     refused.content.setPurchase(scope, { claimCode: CODE });
     await expect(refused.type.remote.provision(input())).rejects.toThrow(CLAIM_REFUSED);
+    // It names the order service it asked: production's for a production community with no override.
+    await expect(refused.type.remote.provision(input())).rejects.toThrow("This computer asked content-api.megatech.systems.");
     expect(refused.content.purchase(scope)).toEqual({ claimCode: CODE });
+  });
+
+  it("a refused code names the staging order service when the stage is staging, so a switch left on is seen", async () => {
+    const staging = "wss://relay.megatech-staging.systems";
+    const refused = setup({ "POST /v1/claims/redeem": cm.fail(400, "invalid_code") });
+    refused.content.setPurchase(scopeOf(staging, cm.OWNER), { claimCode: CODE });
+    await expect(refused.type.remote.provision(input({ community: staging }))).rejects.toThrow("This computer asked content-api.megatech-staging.systems.");
+    expect(refused.sent.filter((s) => s.path === "/v1/claims/redeem").map((s) => new URL(s.url).host)).toEqual(["content-api.megatech-staging.systems"]);
   });
 
   it("is named as a hosted personal agent in Buzz's list", () => {
     const { type } = setup({});
     expect(type.summary?.({ config: claimed } as never)).toBe("Personal agent, hosted by Megatech");
     expect(type.summary?.({ config: withProduct(start, "personal") } as never)).toBe("Personal agent, hosted by Megatech");
+  });
+});
+
+describe("the agent's tab, for a hosted personal agent", () => {
+  const machine = (product: Machine["product"]): Machine => ({ agentPubkey: cm.AGENT, orderId: cm.ORDER, state: "running", relayUrl: cm.COMMUNITY, createdAt: 1, updatedAt: 2, lastStatus: null, lastSeenAt: null, product });
+  const none = { machine: () => undefined };
+  const kept = (product?: "ripper" | "personal") => ({ machine: () => ({ community: cm.COMMUNITY, orderId: cm.ORDER, ...(product ? { product } : {}) }) });
+
+  it("knows the product from the service, then the config, then this computer's record", () => {
+    const agent = { pubkey: cm.AGENT };
+    expect(machineProduct(agent, kept("ripper"), machine("personal"))).toBe("personal");
+    expect(machineProduct({ ...agent, config: withProduct(start, "personal") }, kept("ripper"))).toBe("personal");
+    expect(machineProduct({ ...agent, config: withProduct(start, "ripper") }, kept("personal"))).toBe("ripper");
+    expect(machineProduct(agent, kept("personal"))).toBe("personal");
+    expect(machineProduct(agent, kept())).toBeUndefined();
+    expect(machineProduct(agent, none, machine(null))).toBeUndefined();
+  });
+
+  it("shows Social accounts and Videos to Ripper and the content machine only, never to a personal agent", () => {
+    expect(hasMedia("personal", machine("personal"))).toBe(false);
+    expect(hasMedia("personal")).toBe(false);
+    expect(hasMedia("ripper")).toBe(true);
+    expect(hasMedia("content")).toBe(true);
+    // Nobody says: nothing until the service answers, then as before when it says no product.
+    expect(hasMedia(undefined)).toBe(false);
+    expect(hasMedia(undefined, machine(null))).toBe(true);
+  });
+
+  it("a machine this computer made keeps its product in storage", () => {
+    const { storage } = cm.memoryStorage();
+    const store = createContentStore(storage);
+    store.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER, product: "personal" });
+    expect(createContentStore(storage).machine(cm.AGENT)).toEqual({ community: cm.COMMUNITY, orderId: cm.ORDER, product: "personal" });
   });
 });

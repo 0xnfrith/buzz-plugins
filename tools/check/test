@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# tools/check/test: tools/check/check, in a copy of a made-up repository with stand-ins on PATH. A Node that is not the pin is refused; a job that
+# cannot run here is skipped by name and never passed; a worktree with changes gets no record; a green run writes the record of its commit and
+# tree; a red job writes none. The workflows call the script for their jobs, every job they name is one it knows, every row of
+# .github/tests-to-run.sh has its jobs, every setup-node reads the pin file, and every pnpm the workflows prepare is the script's.
+# The `changes` job of tests.yml runs it (tools/check/check changes). Run by hand: tools/check/test
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+fail=0
+ok() { printf 'ok    %s\n' "$1"; }
+bad() { printf 'FAIL  %s\n' "$1"; fail=1; }
+
+pin="$(tr -d ' \n' <"$here/.github/check/node-version")"
+pnpm_pin="$(sed -n 's/^PNPM_VERSION="\(.*\)"$/\1/p' "$here/tools/check/check")"
+# The made-up repository's origin is $tmp/acme/widget.git: the script reads owner/name from it.
+REPO=acme/widget
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin" "$tmp/home"
+# A stand-in node that says what NODE_SAYS says and runs nothing, and a stand-in corepack whose pnpm says PNPM_SAYS.
+cat >"$tmp/bin/node" <<EOF
+#!/bin/sh
+if [ "\$1" = "--version" ]; then echo "v\${NODE_SAYS:-$pin}"; exit 0; fi
+exit "\${NODE_EXIT:-0}"
+EOF
+cat >"$tmp/bin/corepack" <<EOF
+#!/bin/sh
+case "\$2" in --version) echo "\${PNPM_SAYS:-$pnpm_pin}" ;; esac
+exit 0
+EOF
+chmod +x "$tmp/bin/node" "$tmp/bin/corepack"
+
+# A made-up repository: the script, the pin, a tests-to-run.sh that calls the rows ROWS names, stand-ins for the other scripts the `changes`
+# job runs, and an origin with main.
+repo="$tmp/repo"
+mkdir -p "$repo/tools/check" "$repo/.github/check" "$repo/plugins/artifacts/test"
+cp "$here/tools/check/check" "$repo/tools/check/check"
+printf '%s\n' "$pin" >"$repo/.github/check/node-version"
+printf '#!/bin/sh\nexit 0\n' >"$repo/tools/check/test"
+printf '#!/bin/sh\nexit 0\n' >"$repo/.github/check-app-ref.sh"
+chmod +x "$repo/tools/check/test" "$repo/.github/check-app-ref.sh"
+cat >"$repo/.github/tests-to-run.sh" <<'EOF'
+#!/usr/bin/env bash
+for r in after-merge artifacts artifacts-browser beeper ghost-protocol vim-latency; do
+  case " $ROWS " in *" $r "*) echo "$r=true" >>"$GITHUB_OUTPUT" ;; *) echo "$r=false" >>"$GITHUB_OUTPUT" ;; esac
+done
+EOF
+g() { git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
+(cd "$repo" && g init -q -b main && g add -A && g commit -qm one)
+mkdir -p "$tmp/acme"
+git clone -q --bare "$repo" "$tmp/acme/widget.git"
+(cd "$repo" && git remote add origin "$tmp/acme/widget.git" && git fetch -q origin)
+run() { (cd "$repo" && env -i PATH="$tmp/bin:/usr/bin:/bin" HOME="$tmp/home" "$@" ./tools/check/check "${ARGS[@]}"); }
+record() { echo "$tmp/home/.gp/checks/$REPO/$(git -C "$repo" rev-parse HEAD)"; }
+
+ARGS=(toolchain)
+if out="$(run 2>&1)" && [ "$out" = "node=$pin pnpm=$pnpm_pin" ]; then ok "the pinned Node and pnpm pass"; else bad "the pinned Node and pnpm pass: $out"; fi
+if out="$(run NODE_SAYS=24.99.0 2>&1)"; then bad "another Node is refused"; else
+  case "$out" in *"node is 24.99.0, the pin is $pin"*) ok "another Node is refused, naming both" ;; *) bad "the refusal names both: $out" ;; esac
+fi
+if out="$(run PNPM_SAYS=10.0.0 2>&1)"; then bad "another pnpm is refused"; else
+  case "$out" in *"is 10.0.0, the pin is $pnpm_pin"*) ok "another pnpm is refused, naming both" ;; *) bad "the pnpm refusal: $out" ;; esac
+fi
+ARGS=(artifacts/test)
+if run NODE_SAYS=24.0.0 >/dev/null 2>&1; then bad "a job that runs Node refuses another Node"; else ok "a job that runs Node refuses another Node"; fi
+if run >/dev/null 2>&1; then ok "a job named as a workflow names it runs"; else bad "a job named as a workflow names it runs"; fi
+if run NODE_EXIT=1 >/dev/null 2>&1; then bad "a failing job fails"; else ok "a failing job fails"; fi
+for pair in "vim-latency:ci_runner_timing" "ghost-protocol/fake-docker-macos:needs_macos" "ghost-protocol/install:needs_pushed_branch" "beeper/browser:needs_buzz_app"; do
+  ARGS=("${pair%%:*}")
+  if out="$(run 2>&1)"; then bad "${pair%%:*} is refused when named"; else
+    case "$out" in *"${pair#*:}"*) ok "${pair%%:*} cannot run here: refused when named, with its reason (${pair#*:})" ;; *) bad "${pair%%:*}'s reason: $out" ;; esac
+  fi
+done
+# a browser job's app at another commit than BUZZ_APP_REF is not used
+mkdir -p "$tmp/app" "$repo/.github/workflows"
+(cd "$tmp/app" && g init -q && g commit -q --allow-empty -m app)
+printf 'env:\n  BUZZ_APP_REF: %s\n' "$(printf '1%.0s' {1..40})" >"$tmp/vim-tests.yml"
+ARGS=(beeper/browser)
+cp "$tmp/vim-tests.yml" "$repo/.github/workflows/vim-tests.yml"
+if out="$(run BUZZ_APP_DIR="$tmp/app" 2>&1)"; then bad "an app at another commit is refused"; else
+  case "$out" in *app_not_at_BUZZ_APP_REF*) ok "an app that is not at BUZZ_APP_REF is refused, by name" ;; *) bad "an app at another commit: $out" ;; esac
+fi
+rm -rf "$repo/.github/workflows"
+ARGS=(no-such-job)
+if out="$(run 2>&1)"; then bad "an unknown job is refused"; else ok "an unknown job is refused"; fi
+# owner/name comes from origin's URL, in each form; an origin that names none is refused
+for url in "https://example.com/acme/widget.git" "git@example.com:acme/widget.git" "ssh://git@example.com/acme/widget" "$tmp/acme/widget.git/"; do
+  git -C "$repo" remote set-url origin "$url"
+  ARGS=(rows)
+  run >/dev/null 2>&1 || bad "origin $url is read as acme/widget"
+done
+git -C "$repo" remote set-url origin "widget"
+ARGS=(toolchain)
+if out="$(run 2>&1)"; then bad "an origin that names no owner/name is refused"; else
+  case "$out" in *"not a repository named owner/name"*) ok "owner/name comes from origin's URL, and an origin that names none is refused" ;; *) bad "its words: $out" ;; esac
+fi
+git -C "$repo" remote set-url origin "$tmp/acme/widget.git"
+
+# the whole check: the jobs of the rows tests-to-run.sh calls, skipped by name, and the record
+ARGS=()
+if run ROWS="artifacts vim-latency artifacts-browser" >"$tmp/out" 2>&1; then
+  sha="$(git -C "$repo" rev-parse HEAD)"; tree="$(git -C "$repo" rev-parse 'HEAD^{tree}')"
+  rec="$(record)"
+  if [ -f "$rec" ] && grep -qx "repo=$REPO" "$rec" && grep -qx "commit=$sha" "$rec" && grep -qx "tree=$tree" "$rec" && grep -qx "clean=yes" "$rec" && grep -qx "result=green" "$rec" && grep -qx "ran=changes artifacts/test" "$rec" && grep -qx "toolchain=node=$pin pnpm=$pnpm_pin" "$rec"; then ok "a green run writes the record of its commit and tree"; else bad "the record: $(cat "$rec" 2>/dev/null)"; fi
+  if grep -qx "skipped=artifacts-browser/browser:needs_buzz_app vim-latency:ci_runner_timing" "$rec" && ! grep -qE "^ran=.*(vim-latency|browser)" "$rec"; then ok "the jobs it cannot run are skipped by name, never passed"; else bad "skipped: $(grep skipped "$rec")"; fi
+  keys="$(cut -d= -f1 "$rec" | tr '\n' ' ')"
+  [ "$keys" = "repo commit tree clean result started ended ran skipped toolchain log_sha256 " ] && ok "the record's keys, in order" || bad "the record's keys: $keys"
+  grep -qE '^started=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$rec" && grep -qE '^ended=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$rec" && ok "started and ended are UTC, to the second" || bad "the times: $(grep -E '^(started|ended)=' "$rec")"
+  if grep -qx "log_sha256=$(sha256sum "$rec.log" | cut -d' ' -f1)" "$rec"; then ok "the record holds its log's hash"; else bad "the log's hash"; fi
+else
+  bad "a green whole check: $(cat "$tmp/out")"
+fi
+echo change >"$repo/plugins/artifacts/x"
+if run ROWS="artifacts" >"$tmp/out" 2>&1; then bad "a worktree with changes is refused"; else
+  grep -q "the worktree has changes" "$tmp/out" && ok "a worktree with changes is refused, before anything runs" || bad "its words: $(cat "$tmp/out")"
+fi
+rm "$repo/plugins/artifacts/x"
+(cd "$repo" && echo two >two && g add two && g commit -qm two)
+if run NODE_EXIT=1 ROWS="artifacts" >"$tmp/out" 2>&1; then bad "a red job writes no record"; else
+  [ ! -f "$(record)" ] && ok "a red job writes no record" || bad "a red job wrote a record"
+fi
+
+# CI calls the script, every job a workflow names is one it knows, every row has its jobs, and the pins are one each
+for pair in "tests.yml:changes" "after-merge-tests.yml:after-merge/test" "after-merge-tests.yml:after-merge/load-check" \
+  "agent-skills-highlighter-tests.yml:agent-skills-highlighter/unit" "agent-skills-highlighter-tests.yml:agent-skills-highlighter/browser" \
+  "agent-stats-tests.yml:agent-stats/unit" "agent-stats-tests.yml:agent-stats/browser" "agent-vouch-tests.yml:agent-vouch/test" \
+  "agent-vouch-browser-tests.yml:agent-vouch-browser/browser" "ai-sorter-tests.yml:ai-sorter/test" "artifacts-tests.yml:artifacts/test" \
+  "artifacts-browser-tests.yml:artifacts-browser/browser" "beeper-tests.yml:beeper/test" "beeper-tests.yml:beeper/browser" \
+  "ghost-protocol-tests.yml:ghost-protocol/test" "ghost-protocol-tests.yml:ghost-protocol/browser" "ghostty-terminal-tests.yml:ghostty-terminal/test" \
+  "ghostty-terminal-tests.yml:ghostty-terminal/browser" "linear-tests.yml:linear/test" "linear-tests.yml:linear/secret-service" \
+  "linear-tests.yml:linear/browser" "megatech-support-tests.yml:megatech-support/test" \
+  "megatech-support-browser-tests.yml:megatech-support-browser/browser" "merge-by-policy-tests.yml:merge-by-policy/test" \
+  "plugin-assets-tests.yml:plugin-assets/check" "vim-tests.yml:vim-tests/build" "vim-tests.yml:vim-tests/functional"; do
+  f="${pair%%:*}"; want="tools/check/check ${pair#*:}"
+  grep -qE "^ +(- )?run: $want\$" "$here/.github/workflows/$f" || { bad "$f runs: $want"; wf_bad=1; }
+done
+[ -n "${wf_bad:-}" ] || ok "every test workflow runs its tests through tools/check/check"
+known="$(sed -n '/^KNOWN="/,/"$/p' "$here/tools/check/check" | tr -d '"' | sed 's/^KNOWN=//' | tr ' ' '\n' | grep .)"
+named="$(grep -rhoE 'run: tools/check/check [^ ]+$' "$here/.github/workflows" | awk '{print $3}' | sort -u)"
+unknown="$(comm -23 <(echo "$named") <(echo "$known" | sort -u))"
+[ -z "$unknown" ] && ok "every job a workflow names is one the script knows" || bad "jobs the script does not know: $unknown"
+rows="$(sed -n 's/^  "\([a-z-]*\) .*/\1/p' "$here/.github/tests-to-run.sh")"
+missing=""
+for r in $rows; do grep -qE "^$r(/|\$)" <<<"$known" || missing+=" $r"; done
+[ -n "$rows" ] && [ -z "$missing" ] && ok "every row of .github/tests-to-run.sh has its jobs in the script" || bad "rows with no job:${missing:- (no rows read)}"
+if grep -rnE '^\s*node-version:' "$here/.github/workflows" >/dev/null; then bad "a setup-node names its own version: $(grep -rlE '^\s*node-version:' "$here/.github/workflows")"; else ok "no setup-node names its own version"; fi
+n_setup="$(grep -rc 'uses: actions/setup-node@' "$here/.github/workflows" | awk -F: '{s+=$2} END {print s}')"
+n="$(grep -rc 'node-version-file: .github/check/node-version' "$here/.github/workflows" | awk -F: '{s+=$2} END {print s}')"
+[ "$n" -ge 1 ] && [ "$n" = "$n_setup" ] && ok "all $n setup-node steps read .github/check/node-version" || bad "$n of $n_setup setup-node steps read the pin"
+grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' "$here/.github/check/node-version" && ok "the pin is one exact version" || bad "the pin is not one exact version"
+pnpms="$(grep -rhoE 'pnpm@[0-9][^ "]*' "$here/.github/workflows" | sort -u)"
+[ -n "$pnpm_pin" ] && [ "$pnpms" = "pnpm@$pnpm_pin" ] && ok "every pnpm the workflows prepare is pnpm@$pnpm_pin, the script's" || bad "the workflows' pnpm: $pnpms; the script's: $pnpm_pin"
+exit "$fail"

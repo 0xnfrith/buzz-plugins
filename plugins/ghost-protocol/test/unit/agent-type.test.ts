@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { agentType } from "../../src/agent-type";
-import { NOT_STARTED_AGAIN, START_RUNNING } from "../../src/content/machine";
+import { NOT_STARTED_AGAIN, START_RUNNING, STOP_NOT_HERE } from "../../src/content/machine";
 import { NAME_PROBLEM } from "../../src/content/name";
 import { createContentStore, scopeOf } from "../../src/content/store";
 import { createBook } from "../../src/gp/book";
@@ -43,7 +43,7 @@ describe("the type", () => {
     const { type } = setup();
     // The title is what Buzz's Harness row shows; the id is the key of every agent made before the title changed, so it stays.
     expect(type).toMatchObject({ id: "ghost-protocol", title: "Megatech" });
-    expect(Object.keys(type.remote).sort()).toEqual(["activate", "profile", "provision", "remove"]);
+    expect(Object.keys(type.remote).sort()).toEqual(["activate", "interrupt", "profile", "provision", "remove"]);
     expect(type.defaults()).toEqual({ config: { place: "local", selfUpdate: null, claudeWay: CLAUDE_LEADS } });
     expect(type.defaults().config).not.toHaveProperty("machine");
     expect(type.summary?.({})).toBe("On this computer");
@@ -296,6 +296,33 @@ describe("the type, for a content machine", () => {
     expect(sent.at(-1)?.timeoutMs).toBe(180_000);
     expect(content.machine(cm.AGENT)).toBeUndefined();
     expect(spawned).toEqual([]);
+  });
+
+  it("interrupt is Buzz's Stop on a machine this computer knows: Megatech is asked as the owner with the conversation Buzz named, true says it was kept, false that nothing could be running; it touches no docker", async () => {
+    const place = { channelId: "0f0f0f0f-1111-4222-8333-444444444444", threadRootId: "ab".repeat(32) };
+    const { type, sent, content, spawned } = contentSetup({ [`POST /v1/machines/${cm.AGENT}/interrupt`]: cm.json(200, { ok: true, queued: true }) });
+    content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
+    expect(await type.remote.interrupt?.({ pubkey: cm.AGENT, community: cm.COMMUNITY, ...place, signal: SIGNAL })).toBe(true);
+    expect(sent.map((s) => `${s.method} ${s.path}`).pop()).toBe(`POST /v1/machines/${cm.AGENT}/interrupt`);
+    expect(sent.at(-1)?.body).toEqual(place);
+    expect(sent.at(-1)?.headers.authorization).toBe(`Bearer ${cm.TOKEN}`);
+    expect(content.machine(cm.AGENT)).toBeDefined();
+    expect(spawned).toEqual([]);
+    const idle = contentSetup({ [`POST /v1/machines/${cm.AGENT}/interrupt`]: cm.json(200, { ok: true, queued: false }) });
+    idle.content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
+    expect(await idle.type.remote.interrupt?.({ pubkey: cm.AGENT, community: cm.COMMUNITY, ...place, signal: SIGNAL })).toBe(false);
+  });
+
+  it("interrupt says what Megatech refused, and for an agent Megatech does not host it says so and asks nobody", async () => {
+    const place = { channelId: "0f0f0f0f-1111-4222-8333-444444444444", threadRootId: "ab".repeat(32) };
+    const refused = contentSetup({ [`POST /v1/machines/${cm.AGENT}/interrupt`]: cm.json(404, { ok: false, error: "not_found" }) });
+    refused.content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
+    await expect(refused.type.remote.interrupt?.({ pubkey: cm.AGENT, community: cm.COMMUNITY, ...place, signal: SIGNAL })).rejects.toThrow();
+    const local = contentSetup({});
+    const before = local.sent.length;
+    await expect(local.type.remote.interrupt?.({ pubkey: "f".repeat(64), community: cm.COMMUNITY, ...place, signal: SIGNAL })).rejects.toThrow(STOP_NOT_HERE);
+    expect(local.sent.length).toBe(before);
+    expect(local.spawned).toEqual([]);
   });
 
   it("calls the staging order service for a community under megatech-staging.systems", async () => {

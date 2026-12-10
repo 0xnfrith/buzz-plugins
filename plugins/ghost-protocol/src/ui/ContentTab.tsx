@@ -1,17 +1,20 @@
 // The tab a content machine has in its agent panel: the machine's state from Megatech's order service, the Claude sign-in (the agent asks
 // for it in a direct message), its social accounts (each connected on Zernio's page, which the order service gives an address for) and its
-// videos (footage uploaded into the machine's `raw/` folder, reels read from `edited/`). Every call uses the owner's session with the
-// order service, made again without asking when it has ended (src/content/session.ts).
+// videos (footage uploaded into the machine's `raw/` folder, reels read from `edited/`). A hosted personal agent's tab has the machine and
+// Claude only (`hasMedia`). Every call uses the owner's session with the order service, made again without asking when it has ended
+// (src/content/session.ts).
 import type { Relay, TabAgent } from "../agents.d";
 import type { Host } from "../buzz";
 import { cancelOrder, getMachine, mediaLink, PLATFORMS, socialsLink, uploadLink, type Machine, type Platform } from "../content/api";
 import { canCancel, CANCEL, cancelFailure, cancelScreen } from "../content/cancel";
 import { mediaOrigin, NOT_STARTED_AGAIN, sessionDeps, type MachineDeps } from "../content/machine";
 import { objectKey, pickVideo, readListing, safeName, sizeText, uploadFile, type Folder, type MediaFile } from "../content/media";
+import { changeSenders, SENDERS, short, withoutSender, withSender } from "../content/senders";
 import { withSession } from "../content/session";
 import { communityOf } from "../content/stage";
 import type { ContentStore } from "../content/store";
 import { React } from "../react";
+import { isContent, productOf, type Product } from "../gp/config";
 import { CLAUDE_NOTE } from "./ContentForm";
 
 export type ContentTabDeps = Readonly<{ host: Host; relay: Relay; store: ContentStore; now?: () => number }>;
@@ -43,6 +46,21 @@ export function stateText(machine: Machine): string {
       return NOT_STARTED_AGAIN;
   }
 }
+
+/**
+ * Which hosted machine an agent is, as best this computer knows it: what the order service says, then the config Buzz handed the tab, then
+ * this computer's own record of the machines it made. Undefined when none of them says (a machine made elsewhere, before any of them did).
+ */
+export function machineProduct(agent: Pick<TabAgent, "pubkey" | "config">, store: Pick<ContentStore, "machine">, machine?: Machine): Product | undefined {
+  return machine?.product ?? (isContent(agent.config) ? productOf(agent.config) : undefined) ?? store.machine(agent.pubkey)?.product;
+}
+
+/**
+ * Whether the tab shows Social accounts and Videos: they are Ripper's (and the retired content machine's), and a personal agent has neither,
+ * so it keeps Machine and Claude only. A machine whose product nobody says shows them once the service has answered without one, as before.
+ */
+export const hasMedia = (product: Product | undefined, machine?: Machine): boolean =>
+  product === "ripper" || product === "content" || (product === undefined && machine !== undefined && machine.product === null);
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const when = (ms: number | null) => (ms === null || ms <= 0 ? "" : new Date(ms).toLocaleString());
@@ -110,6 +128,8 @@ export function createContentTab(deps: ContentTabDeps) {
       };
     }, [ownerOk, community, pubkey, look]);
 
+    const media = hasMedia(machineProduct(agent, store, machine), machine);
+
     if (!ownerOk || community === undefined) {
       return (
         <p className="gp-create gp-hint" role="status" data-gp="content-tab-signed-out">
@@ -174,18 +194,96 @@ export function createContentTab(deps: ContentTabDeps) {
           <p className="gp-hint">{CANCEL.deleting}</p>
         </section>
 
+        {(machine?.state === "starting" || machine?.state === "running") && machine.senders.length > 0 && viewer !== undefined && (
+          <Senders call={call} pubkey={pubkey} owner={viewer} senders={machine.senders} onMachine={setMachine} />
+        )}
+
         <section className="gp-create" aria-label="Claude">
           <h3 className="gp-section-title">Claude</h3>
           <p className="gp-hint">{CLAUDE_NOTE}</p>
         </section>
 
-        <Socials call={call} pubkey={pubkey} started={machine?.state === "starting" || machine?.state === "running"} />
-        <Videos call={call} pubkey={pubkey} mediaOrigin={() => mediaOrigin(machineDeps, community ?? "")} />
+        {media && <Socials call={call} pubkey={pubkey} started={machine?.state === "starting" || machine?.state === "running"} />}
+        {media && <Videos call={call} pubkey={pubkey} mediaOrigin={() => mediaOrigin(machineDeps, community ?? "")} />}
       </div>
     );
   };
 
   type Call = <T>(run: (token: string, api: Parameters<typeof getMachine>[0]) => Promise<T>) => Promise<T>;
+
+  /** Who may give the machine work: the owner, always first, and the keys the owner allows. Each change is the whole list, made from what Megatech holds at that moment. */
+  function Senders({ call, pubkey, owner, senders, onMachine }: { call: Call; pubkey: string; owner: string; senders: readonly string[]; onMachine: (machine: Machine) => void }) {
+    const [draft, setDraft] = React.useState("");
+    const [asking, setAsking] = React.useState("");
+    const [busy, setBusy] = React.useState(false);
+    const [problem, setProblem] = React.useState("");
+    // One change: the list is read again first, so that a change made elsewhere is never written over from an older copy.
+    const change = (make: (current: readonly string[]) => ReturnType<typeof withSender>) => {
+      setBusy(true);
+      setProblem("");
+      call((token, api) => changeSenders(api, token, pubkey, make))
+        .then((machine) => {
+          onMachine(machine);
+          setDraft("");
+          setAsking("");
+        })
+        .catch((error: unknown) => setProblem(messageOf(error)))
+        .finally(() => setBusy(false));
+    };
+    const ask = () => {
+      const checked = withSender(senders, owner, draft);
+      if (!checked.ok) return setProblem(checked.problem);
+      setProblem("");
+      setAsking(checked.senders[checked.senders.length - 1] ?? "");
+    };
+    const others = senders.filter((key) => key !== owner);
+    return (
+      <section className="gp-create" aria-label={SENDERS.title} data-gp="senders">
+        <h3 className="gp-section-title">{SENDERS.title}</h3>
+        <p className="gp-hint">{SENDERS.hint}</p>
+        <ul className="gp-hint" data-gp="senders-list">
+          <li>{SENDERS.owner}</li>
+          {others.map((key) => (
+            <li key={key}>
+              <code title={key}>{short(key)}</code>{" "}
+              <button type="button" className="gp-button" data-gp="sender-remove" disabled={busy} aria-label={`${SENDERS.remove} ${short(key)}`} onClick={() => change((current) => withoutSender(current, owner, key))}>
+                {SENDERS.remove}
+              </button>
+            </li>
+          ))}
+        </ul>
+        {others.length === 0 && <p className="gp-hint">{SENDERS.none}</p>}
+        {asking === "" ? (
+          <div className="gp-row">
+            <label>
+              {SENDERS.label}{" "}
+              <input type="text" className="gp-input" data-gp="sender-key" value={draft} placeholder={SENDERS.placeholder} disabled={busy} onChange={(event) => setDraft(event.target.value)} />
+            </label>
+            <button type="button" className="gp-button" data-gp="sender-add" disabled={busy || draft.trim() === ""} onClick={ask}>
+              {SENDERS.add}
+            </button>
+          </div>
+        ) : (
+          <div role="group" aria-label={SENDERS.add} data-gp="sender-ask">
+            <p className="gp-hint">{SENDERS.confirmAdd(short(asking))}</p>
+            <div className="gp-row">
+              <button type="button" className="gp-button" data-gp="sender-yes" disabled={busy} onClick={() => change((current) => withSender(current, owner, asking))}>
+                {busy ? SENDERS.working : SENDERS.yes}
+              </button>
+              <button type="button" className="gp-button" data-gp="sender-no" disabled={busy} onClick={() => setAsking("")}>
+                {SENDERS.no}
+              </button>
+            </div>
+          </div>
+        )}
+        {problem !== "" && (
+          <p className="gp-hint gp-problem" role="alert">
+            {problem}
+          </p>
+        )}
+      </section>
+    );
+  }
 
   function Socials({ call, pubkey, started }: { call: Call; pubkey: string; started: boolean }) {
     const [platform, setPlatform] = React.useState<Platform>("instagram");
