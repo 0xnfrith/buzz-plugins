@@ -165,7 +165,7 @@ const placeholderProblems = (reference: string | undefined) => {
 };
 
 describe("the pinned image is not a placeholder", () => {
-  const REAL = "ghcr.io/0xnfrith/ghost-protocol:0.23.6@sha256:662a8a28087b8071a446b6eb47a3e3e682ce2ab2c8e16acf1a22da3f741ad61a";
+  const REAL = "ghcr.io/0xnfrith/ghost-protocol:0.23.10@sha256:79d51b7387875515e26c59bf330b09ac70baa6de4b1c865ecc556dc32820c438";
   const REAL_DIGEST = REAL.slice(REAL.indexOf("@sha256:") + "@sha256:".length);
 
   it("is what the `pull` process in the manifest names: a real registry, a real version and a real digest", () => {
@@ -177,7 +177,7 @@ describe("the pinned image is not a placeholder", () => {
     expect(placeholderProblems(REAL)).toEqual([]);
     expect(placeholderProblems(REAL.replace("ghcr.io", "registry.invalid"))).toEqual(["a registry under .invalid"]);
     expect(placeholderProblems(REAL.replace("ghcr.io", "registry.invalid:5000"))).toEqual(["a registry under .invalid"]);
-    expect(placeholderProblems(REAL.replace(":0.23.6@", ":0.0.0@"))).toEqual(["version 0.0.0"]);
+    expect(placeholderProblems(REAL.replace(":0.23.10@", ":0.0.0@"))).toEqual(["version 0.0.0"]);
     expect(placeholderProblems(REAL.replace(REAL_DIGEST, "0".repeat(64)))).toEqual(["a digest of zeros"]);
   });
 
