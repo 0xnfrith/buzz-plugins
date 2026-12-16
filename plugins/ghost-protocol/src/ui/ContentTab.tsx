@@ -57,10 +57,10 @@ export function machineProduct(agent: Pick<TabAgent, "pubkey" | "config">, store
 
 /**
  * Whether the tab shows Social accounts and Videos: they are Ripper's (and the retired content machine's), and a personal agent has neither,
- * so it keeps Machine and Claude only. A machine whose product nobody says shows them once the service has answered without one, as before.
+ * so it keeps Machine and Claude only. A machine whose product nobody says (not the service, not its config, not this computer's record)
+ * shows neither: Ripper's sections are shown only to a machine known to be Ripper's or a content machine's.
  */
-export const hasMedia = (product: Product | undefined, machine?: Machine): boolean =>
-  product === "ripper" || product === "content" || (product === undefined && machine !== undefined && machine.product === null);
+export const hasMedia = (product: Product | undefined): boolean => product === "ripper" || product === "content";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const when = (ms: number | null) => (ms === null || ms <= 0 ? "" : new Date(ms).toLocaleString());
@@ -128,12 +128,12 @@ export function createContentTab(deps: ContentTabDeps) {
       };
     }, [ownerOk, community, pubkey, look]);
 
-    const media = hasMedia(machineProduct(agent, store, machine), machine);
+    const media = hasMedia(machineProduct(agent, store, machine));
 
     if (!ownerOk || community === undefined) {
       return (
         <p className="gp-create gp-hint" role="status" data-gp="content-tab-signed-out">
-          Sign in to this agent&rsquo;s community as its owner to see its content machine.
+          Sign in to this agent&rsquo;s community as its owner to see its machine.
         </p>
       );
     }

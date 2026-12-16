@@ -3068,7 +3068,19 @@ function FoldersField({ fh, value, onChange, disabled = false }) {
 		"data-gp": "folder-problem"
 	}, problem)));
 }
+// src/ui/wordmark.ts
+var WORDMARK_SVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-15.00 -85.00 627.20 100.00\" width=\"627\" height=\"100\" role=\"img\" aria-label=\"MEGATECH\"><title>MEGATECH</title><g><path d=\"M6.5 -70H19.1L39.9 -24.8H40.1L61 -70H73.6V0H60.5V-42.6H60.3L44.2 -9.8H35.8L19.8 -42.6H19.6V0H6.5Z\" fill=\"#ffffff\"/><path d=\"M96.6 -70H147.2V-58.5H110.2V-40.8H144.3V-29.5H110.2V-11.5H147.2V0H96.6Z\" fill=\"#ffffff\"/><path d=\"M166.2 -11.5V-58.5L177.7 -70H212.5L223.8 -58.7V-48H210.2V-53.7L205.5 -58.4H184.9L179.8 -53.3V-16.7L184.9 -11.6H205.7L210.6 -16.5V-27.4H195.6V-39H223.8V-11.5L212.3 0H177.7Z\" fill=\"#ffffff\"/><path d=\"M264.4 -70H276.8L302.4 0H288.6L282.9 -15.5H258.3L252.6 0H238.8ZM279.9 -26.7 270.6 -53.3H270.4L261.4 -26.7Z\" fill=\"#ffffff\"/><path d=\"M335.3 -58.5H314.4V-70H369.8V-58.5H348.9V0H335.3Z\" fill=\"#ffffff\"/><path d=\"M387.8 -70H438.4V-58.5H401.4V-40.8H435.5V-29.5H401.4V-11.5H438.4V0H387.8Z\" fill=\"#ffffff\"/><path d=\"M457.4 -11.5V-58.5L468.9 -70H503.1L514.4 -58.7V-48H500.8V-53.7L496.1 -58.4H476.1L471 -53.3V-16.7L476.1 -11.6H496.1L500.8 -16.3V-22H514.4V-11.3L503.1 0H468.9Z\" fill=\"#ffffff\"/><path d=\"M533.9 -70H547.5V-40.7H577.1V-70H590.7V0H577.1V-29.1H547.5V0H533.9Z\" fill=\"#00d4ff\"/></g></svg>";
 // src/ui/CreateForm.tsx
+/** The card's head: the product's wordmark, as the design's file draws it, and the product's name. */
+function Brand() {
+	return /* @__PURE__ */ React.createElement("div", {
+		className: "gp-brand",
+		"data-gp": "brand"
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "gp-wordmark",
+		dangerouslySetInnerHTML: { __html: WORDMARK_SVG }
+	}), /* @__PURE__ */ React.createElement("span", { className: "gp-brand-line" }, "GHOST PROTOCOL"));
+}
 /** A token is one word: it is whatever `claude setup-token` printed, with no space in it. */
 var tokenFit = (token) => token.trim() !== "" && !/\s/.test(token.trim());
 var WAYS = {
@@ -3100,7 +3112,10 @@ function createParts(progress, secrets, ContentForm, folders) {
 		return /* @__PURE__ */ React.createElement("div", {
 			className: "gp-create",
 			"data-gp": "configuration"
-		}, harnessControl, /* @__PURE__ */ React.createElement("fieldset", {
+		}, harnessControl, /* @__PURE__ */ React.createElement("div", {
+			className: "gp-brand-card",
+			"data-gp": "brand-card"
+		}, /* @__PURE__ */ React.createElement(Brand, null), /* @__PURE__ */ React.createElement("fieldset", {
 			className: "gp-create-group",
 			disabled
 		}, /* @__PURE__ */ React.createElement("legend", null, "Agent type"), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
@@ -3194,7 +3209,7 @@ function createParts(progress, secrets, ContentForm, folders) {
 				...config,
 				selfUpdate: false
 			})
-		}), /* @__PURE__ */ React.createElement("span", null, "No")))));
+		}), /* @__PURE__ */ React.createElement("span", null, "No"))))));
 	}
 	function Steps({ steps }) {
 		return /* @__PURE__ */ React.createElement("ol", {
@@ -4761,9 +4776,10 @@ function machineProduct(agent, store, machine) {
 }
 /**
 * Whether the tab shows Social accounts and Videos: they are Ripper's (and the retired content machine's), and a personal agent has neither,
-* so it keeps Machine and Claude only. A machine whose product nobody says shows them once the service has answered without one, as before.
+* so it keeps Machine and Claude only. A machine whose product nobody says (not the service, not its config, not this computer's record)
+* shows neither: Ripper's sections are shown only to a machine known to be Ripper's or a content machine's.
 */
-var hasMedia = (product, machine) => product === "ripper" || product === "content" || product === void 0 && machine !== void 0 && machine.product === null;
+var hasMedia = (product) => product === "ripper" || product === "content";
 var messageOf = (error) => error instanceof Error ? error.message : String(error);
 var when = (ms) => ms === null || ms <= 0 ? "" : new Date(ms).toLocaleString();
 /** How often the tab looks at the machine again while it is open. */
@@ -4826,12 +4842,12 @@ function createContentTab(deps) {
 			pubkey,
 			look
 		]);
-		const media = hasMedia(machineProduct(agent, store, machine), machine);
+		const media = hasMedia(machineProduct(agent, store, machine));
 		if (!ownerOk || community === void 0) return /* @__PURE__ */ React.createElement("p", {
 			className: "gp-create gp-hint",
 			role: "status",
 			"data-gp": "content-tab-signed-out"
-		}, "Sign in to this agent’s community as its owner to see its content machine.");
+		}, "Sign in to this agent’s community as its owner to see its machine.");
 		return /* @__PURE__ */ React.createElement("div", {
 			className: "gp-root gp-in-tab",
 			"data-gp": "content-tab"
@@ -5214,6 +5230,43 @@ var CREATE_CSS = `
 .gp-files { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .gp-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .gp-file-name { overflow-wrap: anywhere; min-width: 0; }
+
+/* The create form's own card, in the product's brand (its design system's colours and type, copied, and its wordmark as it is): a dark card in
+   either theme, so it reads the same in Buzz's light and dark modes. Buzz's own harness control stays outside it, on Buzz's surface. Fonts are
+   named, never fetched: a computer without Chakra Petch or Share Tech Mono shows the next font of each stack. */
+.gp-brand-card {
+  --mt-void: #06060a; --mt-surface: #0a0a0f; --mt-gun: #12161c; --mt-rule: #1e242c; --mt-rule-2: #2b333d;
+  --mt-fg: #e9eef4; --mt-fg-2: #a7b2be; --mt-fg-3: #8290a0;
+  --mt-cyan: #00d4ff; --mt-cyan-bright: #4aeaff; --mt-cyan-wash: rgba(0, 212, 255, 0.07); --mt-cyan-line: rgba(0, 212, 255, 0.32); --mt-bad: #ff6b5e;
+  --mt-display: "Chakra Petch", "Segoe UI", Helvetica, sans-serif;
+  --mt-mono: "Share Tech Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --gp-ink: var(--mt-fg); --gp-muted: var(--mt-fg-2); --gp-line: var(--mt-rule-2); --gp-focus: var(--mt-cyan); --gp-hover: var(--mt-cyan-wash);
+  display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px 18px 18px; border: 1px solid var(--mt-rule); border-radius: 4px;
+  background: var(--mt-void); color: var(--mt-fg);
+}
+.gp-brand-card .gp-brand { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding-bottom: 12px; border-bottom: 1px solid var(--mt-cyan-line); }
+.gp-brand-card .gp-wordmark { display: block; line-height: 0; }
+.gp-brand-card .gp-wordmark svg { display: block; height: 18px; width: auto; max-width: 100%; }
+.gp-brand-card .gp-brand-line { font-family: var(--mt-mono); font-size: 11px; letter-spacing: 0.16em; color: var(--mt-cyan); }
+.gp-brand-card .gp-create-group { padding-top: 12px; border-top-color: var(--mt-rule); gap: 8px; }
+.gp-brand-card .gp-create-group legend { font-family: var(--mt-mono); font-weight: 400; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--mt-fg-3); padding-bottom: 2px; }
+.gp-brand-card .gp-question { font-family: var(--mt-display); font-weight: 600; letter-spacing: 0.01em; }
+.gp-brand-card .gp-choice { padding: 8px 10px; border: 1px solid var(--mt-rule); border-radius: 3px; background: var(--mt-surface); transition: border-color 120ms ease, background-color 120ms ease; }
+.gp-brand-card .gp-choice:hover { border-color: var(--mt-cyan-line); }
+.gp-brand-card .gp-choice:has(input:checked) { border-color: var(--mt-cyan); background: var(--mt-cyan-wash); }
+.gp-brand-card .gp-choice:has(input:checked) > span { color: var(--mt-fg); }
+.gp-brand-card .gp-choice > span { font-family: var(--mt-display); font-weight: 500; letter-spacing: 0.02em; }
+.gp-brand-card .gp-choice + .gp-detail { margin: -4px 0 4px 12px; color: var(--mt-fg-2); }
+.gp-brand-card input[type="radio"], .gp-brand-card input[type="checkbox"] { accent-color: var(--mt-cyan); }
+.gp-brand-card .gp-input { height: 32px; background: var(--mt-gun); border-color: var(--mt-rule-2); color: var(--mt-fg); font-family: var(--mt-mono); }
+.gp-brand-card .gp-input:focus { border-color: var(--mt-cyan); outline: none; box-shadow: 0 0 0 1px var(--mt-cyan-line); }
+.gp-brand-card .gp-button { border-color: var(--mt-cyan-line); color: var(--mt-cyan-bright); font-family: var(--mt-display); font-weight: 600; letter-spacing: 0.04em; }
+.gp-brand-card .gp-button:hover:not(:disabled) { background: var(--mt-cyan-wash); border-color: var(--mt-cyan); }
+.gp-brand-card a { color: var(--mt-cyan); }
+.gp-brand-card code { color: var(--mt-cyan-bright); font-family: var(--mt-mono); }
+.gp-brand-card .gp-problem { color: var(--mt-bad); }
+.gp-brand-card .gp-login, .gp-brand-card .gp-refused { border-color: var(--mt-rule-2); background: var(--mt-surface); }
+@media (prefers-reduced-motion: reduce) { .gp-brand-card .gp-choice { transition: none; } }
 `;
 // src/ui/icons.ts
 /**
@@ -5965,6 +6018,8 @@ var inject = [
 ];
 /** The id in manifest.json: Buzz keys an agent type `<plugin id>/<type id>`. A unit test holds the two equal. */
 var PLUGIN_ID = "megatech.ghost-protocol";
+/** The tab of a personal agent, on this computer or hosted: the brand's name, in capitals. */
+var TAB_TITLE = "GHOST PROTOCOL";
 function apply(ctx) {
 	provideReact(ctx.react);
 	ctx.effect(() => {
@@ -6031,7 +6086,7 @@ function apply(ctx) {
 	const machine = (agent) => isContent(agent.config) || typeof agent.pubkey === "string" && content.machine(agent.pubkey) !== void 0;
 	ctx.agents.registerTab({
 		id: "ghost-protocol",
-		title: "GHOST Protocol",
+		title: TAB_TITLE,
 		component: createAgentTab(ctx.host, book, {
 			is: (agent) => agent.type === `${PLUGIN_ID}/${BRIDGE_TYPE_ID}`,
 			slug: (agent) => bridgedSlug(agent),
@@ -6041,7 +6096,10 @@ function apply(ctx) {
 		}, folders),
 		when: (agent) => ours(agent) && !machine(agent)
 	});
-	const personal = (agent) => machineProduct(agent, content) === "personal";
+	const personal = (agent) => {
+		const product = machineProduct(agent, content);
+		return product !== "ripper" && product !== "content";
+	};
 	const machineTab = createContentTab({
 		host: ctx.host,
 		relay: ctx.relay,
@@ -6055,9 +6113,9 @@ function apply(ctx) {
 	});
 	ctx.agents.registerTab({
 		id: "personal-machine",
-		title: "Machine",
+		title: TAB_TITLE,
 		component: machineTab,
 		when: (agent) => ours(agent) && machine(agent) && personal(agent)
 	});
 }
-export { PLUGIN_ID, apply, inject };
+export { PLUGIN_ID, TAB_TITLE, apply, inject };

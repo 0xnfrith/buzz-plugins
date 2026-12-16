@@ -489,7 +489,7 @@ test("Buzz's Finish setup, with the token way and no form, leaves the agent wait
   expect(calls(fake).some((line) => line.includes(" claude token") || line.includes(" claude login"))).toBe(false);
   const waiting = JSON.parse((await fake.run(["exec", "gp-maple", "gp", "status", "--json"])).stdout);
   expect(waiting.state).toBe("needs-claude");
-  await page.getByRole("tab", { name: "GHOST Protocol" }).click();
+  await page.getByRole("tab", { name: "GHOST PROTOCOL" }).click();
   await expect(page.locator('[data-gp="claude"] [data-gp="claude-state"]')).toHaveText("Claude: not active");
   expect(Object.keys(fake.state().containers).sort()).toEqual(["gp-maple", "gp-maple.updater"]);
 });
@@ -500,7 +500,7 @@ test("the tab acts only on a container that says it is this agent's", async ({ p
   await fill(dialog);
   await create(page, dialog);
   await expect(page.getByText("On this computer")).toBeVisible({ timeout: 60_000 });
-  const tab = page.getByRole("tab", { name: "GHOST Protocol" });
+  const tab = page.getByRole("tab", { name: "GHOST PROTOCOL" });
   const remount = async () => {
     await page.getByRole("tab", { name: "Identity" }).click();
     await tab.click();
@@ -548,7 +548,7 @@ test("the tab is only on its own agents: another type's agent has none", async (
   await arrange(page, app);
   await page.getByText("Local tester", { exact: true }).first().click();
   await expect(page.getByRole("tab", { name: "Identity" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "GHOST Protocol" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "GHOST PROTOCOL" })).toHaveCount(0);
 });
 
 test("the form follows the light and the dark theme, with text that reads in both", async ({ page, app }) => {

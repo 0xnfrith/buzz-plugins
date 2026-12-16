@@ -19,7 +19,7 @@ async function waitingAgent(page, app, scenario = {}) {
   await fill(dialog, { way: "login" });
   await create(page, dialog);
   await expect(page.getByText("On this computer")).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("tab", { name: "GHOST Protocol" }).click();
+  await page.getByRole("tab", { name: "GHOST PROTOCOL" }).click();
   const claude = page.locator('[data-gp="claude"]');
   await expect(claude.locator('[data-gp="claude-state"]')).toHaveText("Claude: not active");
   return { fake, claude, state: claude.locator('[data-gp="claude-state"]'), tokenWay: claude.locator('[data-gp="guide-token"]'), loginWay: claude.locator('[data-gp="guide-login"]') };
@@ -198,7 +198,7 @@ test("an agent that is signed in says Claude: active and shows no guide and no f
   await fill(dialog);
   await create(page, dialog);
   await expect(page.getByText("On this computer")).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("tab", { name: "GHOST Protocol" }).click();
+  await page.getByRole("tab", { name: "GHOST PROTOCOL" }).click();
   const claude = page.locator('[data-gp="claude"]');
   await expect(claude.locator('[data-gp="claude-state"]')).toHaveText("Claude: active");
   await expect(claude.locator('[data-gp="guide"]')).toHaveCount(0);
@@ -224,7 +224,7 @@ test("the tab picks up a sign-in made elsewhere on its next look, and stops look
   await page.waitForTimeout(13_000);
   expect(claudeStatusCalls(fake)).toBe(before);
   // And it looks again once the tab is back.
-  await page.getByRole("tab", { name: "GHOST Protocol" }).click();
+  await page.getByRole("tab", { name: "GHOST PROTOCOL" }).click();
   await expect(page.locator('[data-gp="claude"] [data-gp="claude-state"]')).toHaveText("Claude: active");
   expect(claudeStatusCalls(fake)).toBeGreaterThan(before);
 });
@@ -311,7 +311,7 @@ test("the guide follows the light and the dark theme, with text that reads in bo
     await selectSettingsSection(page, "Appearance");
     await chooseColorMode(page, mode);
     await closeSettings(page);
-    await page.getByRole("tab", { name: "GHOST Protocol" }).click();
+    await page.getByRole("tab", { name: "GHOST PROTOCOL" }).click();
     const claude = page.locator('[data-gp="claude"]');
     const field = claude.getByLabel("Claude setup token");
     await field.fill(TOKEN);

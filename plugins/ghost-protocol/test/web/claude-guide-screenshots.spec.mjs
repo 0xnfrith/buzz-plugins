@@ -59,7 +59,7 @@ test("the Claude guide: not active, a token that is refused, and active", async 
   await fill(dialog, { way: "login" });
   await create(page, dialog);
   await expect(page.getByText("On this computer")).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("tab", { name: "GHOST Protocol" }).click();
+  await page.getByRole("tab", { name: "GHOST PROTOCOL" }).click();
   const tab = page.locator('[data-gp="agent-tab"]');
   const claude = page.locator('[data-gp="claude"]');
   const tokenWay = claude.locator('[data-gp="guide-token"]');
