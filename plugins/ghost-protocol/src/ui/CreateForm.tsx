@@ -13,6 +13,17 @@ import type { ContentFormProps } from "./ContentForm";
 import { Refused } from "./Login";
 import type { FolderHost } from "../gp/folders";
 import { FoldersField } from "./FoldersField";
+import { WORDMARK_SVG } from "./wordmark";
+
+/** The card's head: the product's wordmark, as the design's file draws it, and the product's name. */
+export function Brand() {
+  return (
+    <div className="gp-brand" data-gp="brand">
+      <span className="gp-wordmark" dangerouslySetInnerHTML={{ __html: WORDMARK_SVG }} />
+      <span className="gp-brand-line">GHOST PROTOCOL</span>
+    </div>
+  );
+}
 
 type Props = AgentCreateProps<Config>;
 type ConfigurationProps = Props & { harnessControl: ReactNode; onReadyChange?: (ready: boolean) => void };
@@ -55,6 +66,9 @@ export function createParts(progress: Progress, secrets: Secrets, ContentForm?: 
     return (
       <div className="gp-create" data-gp="configuration">
         {harnessControl}
+
+        <div className="gp-brand-card" data-gp="brand-card">
+        <Brand />
 
         <fieldset className="gp-create-group" disabled={disabled}>
           <legend>Agent type</legend>
@@ -142,6 +156,7 @@ export function createParts(progress: Progress, secrets: Secrets, ContentForm?: 
             </fieldset>
           </>
         )}
+        </div>
       </div>
     );
   }

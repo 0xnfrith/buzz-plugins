@@ -144,9 +144,9 @@ describe("the agent's tab, for a hosted personal agent", () => {
     expect(hasMedia("personal")).toBe(false);
     expect(hasMedia("ripper")).toBe(true);
     expect(hasMedia("content")).toBe(true);
-    // Nobody says: nothing until the service answers, then as before when it says no product.
+    // Nobody says (the service answers no product, and neither the config nor this computer's record says one): neither section.
     expect(hasMedia(undefined)).toBe(false);
-    expect(hasMedia(undefined, machine(null))).toBe(true);
+    expect(hasMedia(machineProduct({ pubkey: cm.AGENT }, kept(), machine(null)))).toBe(false);
   });
 
   it("a machine this computer made keeps its product in storage", () => {

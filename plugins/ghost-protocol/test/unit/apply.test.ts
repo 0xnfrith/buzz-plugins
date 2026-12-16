@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as plugin from "../../src/index";
+import { createContentStore } from "../../src/content/store";
 import { PAGE_ICON } from "../../src/ui/icons";
 import manifest from "../../manifest.json" with { type: "json" };
 
@@ -35,16 +36,16 @@ describe("apply", () => {
     expect(Object.keys(ctx.agents.register.mock.calls[0]?.[0].remote).sort()).toEqual(["activate", "interrupt", "profile", "provision", "remove"]);
   });
 
-  it("adds a tab for the agents of its own type, and for no other agent's: GHOST Protocol's for a personal agent, Content machine's for a content machine, Machine for a hosted personal agent", () => {
+  it("adds a tab for the agents of its own type, and for no other agent's: GHOST PROTOCOL for a personal agent, on this computer or hosted, Content machine for Ripper and a content machine", () => {
     const { ctx } = setup();
     expect(ctx.agents.registerTab).toHaveBeenCalledTimes(3);
     const tab = ctx.agents.registerTab.mock.calls[0]?.[0];
     const content = ctx.agents.registerTab.mock.calls[1]?.[0];
     const hosted = ctx.agents.registerTab.mock.calls[2]?.[0];
-    expect(tab).toMatchObject({ id: "ghost-protocol", title: "GHOST Protocol" });
+    expect(tab).toMatchObject({ id: "ghost-protocol", title: "GHOST PROTOCOL" });
     expect(content).toMatchObject({ id: "content-machine", title: "Content machine" });
-    expect(hosted).toMatchObject({ id: "personal-machine", title: "Machine" });
-    // One machine tab each: a hosted personal agent's is Machine, never Content machine; Ripper's is Content machine.
+    expect(hosted).toMatchObject({ id: "personal-machine", title: "GHOST PROTOCOL" });
+    // One machine tab each: a hosted personal agent's is GHOST PROTOCOL, never Content machine; Ripper's is Content machine.
     const ownerOf = { pubkey: "b".repeat(64), name: "Pal", type: `${manifest.id}/ghost-protocol` };
     expect(hosted.when({ ...ownerOf, config: { machine: "content", product: "personal" } })).toBe(true);
     expect(content.when({ ...ownerOf, config: { machine: "content", product: "personal" } })).toBe(false);
@@ -63,6 +64,21 @@ describe("apply", () => {
       expect(content.when({ ...ours, type, config: { machine: "content" } }), type).toBe(false);
     }
     expect(ctx.pages.register.mock.calls[0]?.[0]).toMatchObject({ id: "ghost-protocol", title: "GHOST Protocol", primary: true, layout: "workspace" });
+  });
+
+  it("a hosted machine whose product nobody here says (no config from Buzz, a record of before the product was kept) gets GHOST PROTOCOL, never Content machine", () => {
+    const items = new Map<string, string>();
+    const AGENT = "c".repeat(64);
+    // This computer's record of a machine it made before the product was kept: a community and an order, no product.
+    vi.stubGlobal("localStorage", { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v), removeItem: (k: string) => void items.delete(k) });
+    createContentStore().setMachine(AGENT, { community: "wss://relay.example", orderId: "order-1" });
+    const { ctx } = setup();
+    const [tab, content, hosted] = ctx.agents.registerTab.mock.calls.map((c) => c[0]);
+    const agent = { pubkey: AGENT, name: "Pal", type: `${manifest.id}/ghost-protocol` };
+    expect([tab.when(agent), content.when(agent), hosted.when(agent)]).toEqual([false, false, true]);
+    // Ripper's, by its record, still gets Content machine.
+    createContentStore().setMachine(AGENT, { community: "wss://relay.example", orderId: "order-1", product: "ripper" });
+    expect([content.when(agent), hosted.when(agent)]).toEqual([true, false]);
   });
 
   it("gives the page its ghost icon, so it can be told from the other pages in navigation and search", () => {
@@ -84,10 +100,13 @@ describe("apply", () => {
     expect(style.remove).toHaveBeenCalledTimes(1);
   });
 
-  it("styles itself with the host's theme tokens and no colour of its own", () => {
+  it("styles itself with the host's theme tokens and no colour of its own, but for the create form's brand card", () => {
     const { style } = setup();
-    // Every colour in the sheet is a var() of the host's, with a fallback; no hex colour stands outside one.
-    const outside = style.textContent.replace(/var\([^)]*\)/g, "");
+    // The one place with colours of its own is the create form's brand card: its tokens are set once on .gp-brand-card, and every other rule
+    // there is a var() of them. Everywhere else every colour is a var() of the host's, with a fallback; no hex colour stands outside one.
+    const card = /\.gp-brand-card \{[^}]*\}/.exec(style.textContent)?.[0] ?? "";
+    expect(card).toMatch(/--mt-void: #06060a;/);
+    const outside = style.textContent.replace(card, "").replace(/var\([^)]*\)/g, "");
     expect(outside).not.toMatch(/#[0-9a-f]{3,8}\b/i);
     expect(outside).not.toMatch(/\brgba?\(/);
   });

@@ -55,4 +55,41 @@ export const CREATE_CSS = /* css */ `
 .gp-files { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .gp-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .gp-file-name { overflow-wrap: anywhere; min-width: 0; }
+
+/* The create form's own card, in the product's brand (its design system's colours and type, copied, and its wordmark as it is): a dark card in
+   either theme, so it reads the same in Buzz's light and dark modes. Buzz's own harness control stays outside it, on Buzz's surface. Fonts are
+   named, never fetched: a computer without Chakra Petch or Share Tech Mono shows the next font of each stack. */
+.gp-brand-card {
+  --mt-void: #06060a; --mt-surface: #0a0a0f; --mt-gun: #12161c; --mt-rule: #1e242c; --mt-rule-2: #2b333d;
+  --mt-fg: #e9eef4; --mt-fg-2: #a7b2be; --mt-fg-3: #8290a0;
+  --mt-cyan: #00d4ff; --mt-cyan-bright: #4aeaff; --mt-cyan-wash: rgba(0, 212, 255, 0.07); --mt-cyan-line: rgba(0, 212, 255, 0.32); --mt-bad: #ff6b5e;
+  --mt-display: "Chakra Petch", "Segoe UI", Helvetica, sans-serif;
+  --mt-mono: "Share Tech Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --gp-ink: var(--mt-fg); --gp-muted: var(--mt-fg-2); --gp-line: var(--mt-rule-2); --gp-focus: var(--mt-cyan); --gp-hover: var(--mt-cyan-wash);
+  display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px 18px 18px; border: 1px solid var(--mt-rule); border-radius: 4px;
+  background: var(--mt-void); color: var(--mt-fg);
+}
+.gp-brand-card .gp-brand { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding-bottom: 12px; border-bottom: 1px solid var(--mt-cyan-line); }
+.gp-brand-card .gp-wordmark { display: block; line-height: 0; }
+.gp-brand-card .gp-wordmark svg { display: block; height: 18px; width: auto; max-width: 100%; }
+.gp-brand-card .gp-brand-line { font-family: var(--mt-mono); font-size: 11px; letter-spacing: 0.16em; color: var(--mt-cyan); }
+.gp-brand-card .gp-create-group { padding-top: 12px; border-top-color: var(--mt-rule); gap: 8px; }
+.gp-brand-card .gp-create-group legend { font-family: var(--mt-mono); font-weight: 400; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--mt-fg-3); padding-bottom: 2px; }
+.gp-brand-card .gp-question { font-family: var(--mt-display); font-weight: 600; letter-spacing: 0.01em; }
+.gp-brand-card .gp-choice { padding: 8px 10px; border: 1px solid var(--mt-rule); border-radius: 3px; background: var(--mt-surface); transition: border-color 120ms ease, background-color 120ms ease; }
+.gp-brand-card .gp-choice:hover { border-color: var(--mt-cyan-line); }
+.gp-brand-card .gp-choice:has(input:checked) { border-color: var(--mt-cyan); background: var(--mt-cyan-wash); }
+.gp-brand-card .gp-choice:has(input:checked) > span { color: var(--mt-fg); }
+.gp-brand-card .gp-choice > span { font-family: var(--mt-display); font-weight: 500; letter-spacing: 0.02em; }
+.gp-brand-card .gp-choice + .gp-detail { margin: -4px 0 4px 12px; color: var(--mt-fg-2); }
+.gp-brand-card input[type="radio"], .gp-brand-card input[type="checkbox"] { accent-color: var(--mt-cyan); }
+.gp-brand-card .gp-input { height: 32px; background: var(--mt-gun); border-color: var(--mt-rule-2); color: var(--mt-fg); font-family: var(--mt-mono); }
+.gp-brand-card .gp-input:focus { border-color: var(--mt-cyan); outline: none; box-shadow: 0 0 0 1px var(--mt-cyan-line); }
+.gp-brand-card .gp-button { border-color: var(--mt-cyan-line); color: var(--mt-cyan-bright); font-family: var(--mt-display); font-weight: 600; letter-spacing: 0.04em; }
+.gp-brand-card .gp-button:hover:not(:disabled) { background: var(--mt-cyan-wash); border-color: var(--mt-cyan); }
+.gp-brand-card a { color: var(--mt-cyan); }
+.gp-brand-card code { color: var(--mt-cyan-bright); font-family: var(--mt-mono); }
+.gp-brand-card .gp-problem { color: var(--mt-bad); }
+.gp-brand-card .gp-login, .gp-brand-card .gp-refused { border-color: var(--mt-rule-2); background: var(--mt-surface); }
+@media (prefers-reduced-motion: reduce) { .gp-brand-card .gp-choice { transition: none; } }
 `;
