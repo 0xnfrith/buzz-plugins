@@ -287,6 +287,21 @@ async function interruptMachine(api, token, pubkey, channelId, threadRootId) {
 	if (typeof answer.queued !== "boolean") throw unread("answer");
 	return answer.queued;
 }
+/**
+* `POST /v1/machines/{pubkey}/wake`: the owner opened `channelId`, so a sleeping machine whose agent is in it starts now rather than when the owner's
+* message lands. True when the order service started it, false when it was awake already. The order service refuses a conversation that is not the agent's, and more
+* than one ask a minute or twenty an hour.
+*/
+async function wakeMachine(api, token, pubkey, channelId) {
+	const answer = await api.call({
+		method: "POST",
+		path: `/v1/machines/${pubkey}/wake`,
+		token,
+		body: { channelId }
+	});
+	if (typeof answer.woke !== "boolean") throw unread("answer");
+	return answer.woke;
+}
 /** `POST /v1/machines/{pubkey}/socials`: Zernio's address to connect one platform's account to the machine. */
 async function socialsLink(api, token, pubkey, platform) {
 	const answer = await api.call({
@@ -419,6 +434,7 @@ function createContentStore(storage = defaultStorage$1) {
 		setPurchase: (scope, purchase) => write((data) => void (data.purchases[scope] = purchase)),
 		clearPurchase: (scope) => write((data) => void delete data.purchases[scope]),
 		machine: (pubkey) => read().machines[pubkey],
+		machines: () => read().machines,
 		setMachine: (pubkey, entry) => write((data) => void (data.machines[pubkey] = entry)),
 		deleteMachine: (pubkey) => write((data) => void delete data.machines[pubkey]),
 		subscribe(listener) {
@@ -456,7 +472,7 @@ async function ownerTag(host, owner, value, signal) {
 	return tag;
 }
 /** A minute of margin: a session that ends within it is made again rather than used. */
-var MARGIN_MS = 6e4;
+var MARGIN_MS$1 = 6e4;
 /** A new code, proven for the owner's key; the session it gives is kept. Answers the code, for a buy link. */
 async function signIn$1(deps) {
 	const { host, api, store, community, owner, signal } = deps;
@@ -473,7 +489,7 @@ async function signIn$1(deps) {
 /** The kept session while it lasts, or a new one. */
 async function currentSession(deps) {
 	const kept = deps.store.session(scopeOf(deps.community, deps.owner));
-	if (kept !== void 0 && kept.pubkey === deps.owner && kept.expiresAt - MARGIN_MS > deps.now()) return kept;
+	if (kept !== void 0 && kept.pubkey === deps.owner && kept.expiresAt - MARGIN_MS$1 > deps.now()) return kept;
 	return (await signIn$1(deps)).session;
 }
 /** Runs `call` with a session; when the service says the session is not one (401), signs in again once and runs it again. */
@@ -4745,6 +4761,89 @@ async function changeSenders(api, token, pubkey, make) {
 	if (!next.ok) throw new Error(next.problem);
 	return putSenders(api, token, pubkey, next.senders);
 }
+// src/content/wake.ts
+/** How long after an ask that started a machine the tab shows it coming online, unless the machine reports first. */
+var WAKING_MS = 3e5;
+/** A session that ends within this margin is not used. */
+var MARGIN_MS = 6e4;
+function createWaking() {
+	const at = /* @__PURE__ */ new Map();
+	const listeners = /* @__PURE__ */ new Set();
+	return {
+		mark(pubkey, when) {
+			at.set(pubkey, when);
+			for (const listener of [...listeners]) listener();
+		},
+		since: (pubkey) => at.get(pubkey),
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => void listeners.delete(listener);
+		}
+	};
+}
+/** Starts listening; answers the function that stops it. */
+function wakeOnOpen(deps) {
+	const ask = deps.ask ?? ((base, token, pubkey, channelId) => wakeMachine(createApi(deps.host, base), token, pubkey, channelId));
+	let last;
+	const look = () => {
+		const focused = deps.focus.snapshot();
+		const key = focused === void 0 ? void 0 : `${focused.scope.viewer}|${focused.scope.communityOrigin}|${focused.channelId}`;
+		if (key === last) return;
+		last = key;
+		if (focused === void 0 || focused.channelId === "") return;
+		const community = communityOf(focused.scope.communityOrigin);
+		const owner = focused.scope.viewer;
+		const session = deps.store.session(scopeOf(community, owner));
+		if (session === void 0 || session.pubkey !== owner || session.expiresAt - MARGIN_MS <= deps.now()) return;
+		const base = STAGES[stageFor(community, (deps.override ?? readOverride)())].api;
+		for (const [pubkey, entry] of Object.entries(deps.store.machines())) {
+			if (entry.community !== community || entry.product !== "personal") continue;
+			ask(base, session.token, pubkey, focused.channelId).then((woke) => {
+				if (woke) deps.waking.mark(pubkey, deps.now());
+			}).catch(() => void 0);
+		}
+	};
+	const stop = deps.focus.subscribe(look);
+	look();
+	return stop;
+}
+// src/ui/Waking.tsx
+var WAKING_WORDS = {
+	title: "GHOST PROTOCOL",
+	coming: "COMING ONLINE",
+	online: "ONLINE",
+	/** What a screen reader hears. */
+	label: (phase) => phase === "coming" ? "GHOST Protocol is coming online" : "GHOST Protocol is online"
+};
+/**
+* Which card the tab shows, if any, for a machine known to be a personal agent's (`product` "personal"; Ripper's, the content machine's and one
+* whose product nobody says get none): coming online while the machine is starting, or for WAKING_MS after this computer started it and before
+* it reports; online once it has reported since that start, within the same span; none otherwise.
+*/
+function wakingPhase(product, machine, since, now, spanMs) {
+	if (product !== "personal" || machine === void 0) return void 0;
+	if (machine.state === "starting") return "coming";
+	if (machine.state !== "running" || since === void 0 || now - since > spanMs) return void 0;
+	return machine.lastSeenAt !== null && machine.lastSeenAt >= since ? "online" : "coming";
+}
+function WakingCard({ phase }) {
+	return /* @__PURE__ */ React.createElement("div", {
+		className: "gp-waking",
+		"data-gp": "waking",
+		"data-phase": phase,
+		role: "status",
+		"aria-label": WAKING_WORDS.label(phase)
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "gp-waking-title",
+		"aria-hidden": "true"
+	}, WAKING_WORDS.title), /* @__PURE__ */ React.createElement("span", {
+		className: "gp-waking-line",
+		"aria-hidden": "true"
+	}, phase === "coming" ? WAKING_WORDS.coming : WAKING_WORDS.online, phase === "coming" && /* @__PURE__ */ React.createElement("span", { className: "gp-waking-dots" })), /* @__PURE__ */ React.createElement("span", {
+		className: "gp-waking-bar",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("span", null)));
+}
 // src/ui/ContentTab.tsx
 var PLATFORM_NAMES = {
 	instagram: "Instagram",
@@ -4782,8 +4881,9 @@ function machineProduct(agent, store, machine) {
 var hasMedia = (product) => product === "ripper" || product === "content";
 var messageOf = (error) => error instanceof Error ? error.message : String(error);
 var when = (ms) => ms === null || ms <= 0 ? "" : new Date(ms).toLocaleString();
-/** How often the tab looks at the machine again while it is open. */
+/** How often the tab looks at the machine again while it is open, and while it is coming online. */
 var LOOK_MS = 2e4;
+var WAKING_LOOK_MS = 5e3;
 function createContentTab(deps) {
 	const { host, relay, store } = deps;
 	const now = deps.now ?? (() => Date.now());
@@ -4798,6 +4898,14 @@ function createContentTab(deps) {
 		const [look, setLook] = React.useState(0);
 		const [cancelStep, setCancelStep] = React.useState("idle");
 		const [cancelProblem, setCancelProblem] = React.useState("");
+		const [since, setSince] = React.useState(() => deps.waking?.since(agent.pubkey));
+		React.useEffect(() => {
+			const waking = deps.waking;
+			if (waking === void 0) return;
+			setSince(waking.since(agent.pubkey));
+			return waking.subscribe(() => setSince(waking.since(agent.pubkey)));
+		}, [agent.pubkey]);
+		const phase = wakingPhase(machineProduct(agent, store, machine), machine, since, now(), WAKING_MS);
 		const machineDeps = {
 			host,
 			store,
@@ -4831,7 +4939,7 @@ function createContentTab(deps) {
 				setProblem("");
 			}).catch((error) => !gone && setProblem(messageOf(error)));
 			read();
-			const timer = setInterval(() => void read(), LOOK_MS);
+			const timer = setInterval(() => void read(), phase === "coming" ? WAKING_LOOK_MS : LOOK_MS);
 			return () => {
 				gone = true;
 				clearInterval(timer);
@@ -4840,7 +4948,9 @@ function createContentTab(deps) {
 			ownerOk,
 			community,
 			pubkey,
-			look
+			look,
+			phase === "coming",
+			since
 		]);
 		const media = hasMedia(machineProduct(agent, store, machine));
 		if (!ownerOk || community === void 0) return /* @__PURE__ */ React.createElement("p", {
@@ -4854,7 +4964,7 @@ function createContentTab(deps) {
 		}, /* @__PURE__ */ React.createElement("section", {
 			className: "gp-create",
 			"aria-label": "Machine"
-		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Machine"), /* @__PURE__ */ React.createElement("p", {
+		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Machine"), phase !== void 0 && /* @__PURE__ */ React.createElement(WakingCard, { phase }), /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
 			role: "status",
 			"data-gp": "machine-state"
@@ -5267,6 +5377,28 @@ var CREATE_CSS = `
 .gp-brand-card .gp-problem { color: var(--mt-bad); }
 .gp-brand-card .gp-login, .gp-brand-card .gp-refused { border-color: var(--mt-rule-2); background: var(--mt-surface); }
 @media (prefers-reduced-motion: reduce) { .gp-brand-card .gp-choice { transition: none; } }
+/* The waking animation (src/ui/Waking.tsx): the brand card's colours and type, a bar that scans and dots that count while the machine comes
+   up, a steady glow once it is online. With reduced motion on, nothing moves: the bar is whole and the dots are still. */
+.gp-waking {
+  --mt-void: #06060a; --mt-rule: #1e242c; --mt-fg: #e9eef4; --mt-cyan: #00d4ff; --mt-cyan-line: rgba(0, 212, 255, 0.32);
+  --mt-display: "Chakra Petch", "Segoe UI", Helvetica, sans-serif;
+  --mt-mono: "Share Tech Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 14px 18px; border: 1px solid var(--mt-rule); border-radius: 4px;
+  background: var(--mt-void); color: var(--mt-fg);
+}
+.gp-waking-title { font-family: var(--mt-display); font-weight: 600; font-size: 18px; letter-spacing: 0.08em; color: var(--mt-cyan); }
+.gp-waking-line { font-family: var(--mt-mono); font-size: 12px; letter-spacing: 0.16em; }
+.gp-waking-dots::after { content: ""; display: inline-block; width: 3ch; text-align: left; animation: gp-waking-dots 1.2s steps(4, end) infinite; }
+.gp-waking-bar { position: relative; display: block; height: 3px; overflow: hidden; background: var(--mt-rule); }
+.gp-waking-bar > span { position: absolute; top: 0; bottom: 0; left: 0; width: 18%; background: var(--mt-cyan); animation: gp-waking-scan 1.3s ease-in-out infinite alternate; }
+.gp-waking[data-phase="online"] .gp-waking-bar > span { width: 100%; animation: gp-waking-glow 1.6s ease-in-out infinite alternate; }
+@keyframes gp-waking-scan { from { left: 0; } to { left: 82%; } }
+@keyframes gp-waking-glow { from { opacity: 1; } to { opacity: 0.6; } }
+@keyframes gp-waking-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+@media (prefers-reduced-motion: reduce) {
+  .gp-waking-bar > span, .gp-waking[data-phase="online"] .gp-waking-bar > span { animation: none; width: 100%; left: 0; opacity: 1; }
+  .gp-waking-dots::after { animation: none; content: "..."; }
+}
 `;
 // src/ui/icons.ts
 /**
@@ -6100,10 +6232,21 @@ function apply(ctx) {
 		const product = machineProduct(agent, content);
 		return product !== "ripper" && product !== "content";
 	};
+	const waking = createWaking();
+	if (typeof ctx.inject === "function") ctx.inject(["conversationFocus"], (scope) => {
+		scope.effect(() => wakeOnOpen({
+			focus: scope.conversationFocus,
+			host: ctx.host,
+			store: content,
+			waking,
+			now: () => Date.now()
+		}));
+	});
 	const machineTab = createContentTab({
 		host: ctx.host,
 		relay: ctx.relay,
-		store: content
+		store: content,
+		waking
 	});
 	ctx.agents.registerTab({
 		id: "content-machine",

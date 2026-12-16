@@ -100,14 +100,44 @@ describe("apply", () => {
     expect(style.remove).toHaveBeenCalledTimes(1);
   });
 
-  it("styles itself with the host's theme tokens and no colour of its own, but for the create form's brand card", () => {
+  it("styles itself with the host's theme tokens and no colour of its own, but for the brand's two cards: the create form's and the waking animation's", () => {
     const { style } = setup();
-    // The one place with colours of its own is the create form's brand card: its tokens are set once on .gp-brand-card, and every other rule
-    // there is a var() of them. Everywhere else every colour is a var() of the host's, with a fallback; no hex colour stands outside one.
+    // The places with colours of their own are the brand's cards: the create form's and the waking animation's (src/ui/Waking.tsx). Each sets
+    // its tokens once, on .gp-brand-card and on .gp-waking, and every other rule there is a var() of them. Everywhere else every colour is a
+    // var() of the host's, with a fallback; no hex colour stands outside one.
     const card = /\.gp-brand-card \{[^}]*\}/.exec(style.textContent)?.[0] ?? "";
+    const waking = /\.gp-waking \{[^}]*\}/.exec(style.textContent)?.[0] ?? "";
     expect(card).toMatch(/--mt-void: #06060a;/);
-    const outside = style.textContent.replace(card, "").replace(/var\([^)]*\)/g, "");
+    expect(waking).toMatch(/--mt-void: #06060a;/);
+    const outside = style.textContent.replace(card, "").replace(waking, "").replace(/var\([^)]*\)/g, "");
     expect(outside).not.toMatch(/#[0-9a-f]{3,8}\b/i);
     expect(outside).not.toMatch(/\brgba?\(/);
+  });
+});
+
+describe("the wake on opening a conversation", () => {
+  it("asks Buzz for its conversationFocus only through inject, so an older Buzz without the service loads the rest; it listens in that scope and stops with it", () => {
+    const { ctx } = setup();
+    expect(ctx.pages.register).toHaveBeenCalledTimes(1);
+    const inject = vi.fn();
+    const style = { dataset: {} as Record<string, string>, textContent: "", remove: vi.fn() };
+    vi.stubGlobal("document", { createElement: vi.fn(() => style), head: { append: () => undefined } });
+    const withInject = { ...ctx, inject, effect: vi.fn((s: () => void | (() => void)) => void s()) };
+    plugin.apply(withInject as never);
+    expect(inject).toHaveBeenCalledTimes(1);
+    expect(inject.mock.calls[0]?.[0]).toEqual(["conversationFocus"]);
+    const listeners = new Set<() => void>();
+    const stops: (() => void)[] = [];
+    const scope = {
+      conversationFocus: { snapshot: () => undefined, subscribe: (l: () => void) => (listeners.add(l), () => void listeners.delete(l)) },
+      effect: (s: () => void | (() => void)) => {
+        const stop = s();
+        if (stop) stops.push(stop);
+      },
+    };
+    inject.mock.calls[0]?.[1](scope);
+    expect(listeners.size).toBe(1);
+    for (const stop of stops) stop();
+    expect(listeners.size).toBe(0);
   });
 });

@@ -44,6 +44,8 @@ export type ContentStore = Readonly<{
   setPurchase(scope: string, purchase: Purchase): void;
   clearPurchase(scope: string): void;
   machine(pubkey: string): MachineEntry | undefined;
+  /** Every machine this computer made, by its agent's public key. */
+  machines(): Readonly<Record<string, MachineEntry>>;
   setMachine(pubkey: string, entry: MachineEntry): void;
   deleteMachine(pubkey: string): void;
   /** Calls `listener` after every change made through this store. */
@@ -118,6 +120,7 @@ export function createContentStore(storage: () => Storage | undefined = defaultS
     setPurchase: (scope, purchase) => write((data) => void (data.purchases[scope] = purchase)),
     clearPurchase: (scope) => write((data) => void delete data.purchases[scope]),
     machine: (pubkey) => read().machines[pubkey],
+    machines: () => read().machines,
     setMachine: (pubkey, entry) => write((data) => void (data.machines[pubkey] = entry)),
     deleteMachine: (pubkey) => write((data) => void delete data.machines[pubkey]),
     subscribe(listener) {

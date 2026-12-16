@@ -80,4 +80,6 @@ export type Context = {
   pages: { register(page: Page): void };
   /** Runs `setup` now and its returned cleanup when the plugin's scope ends (disabled, updated, or Buzz closing). */
   effect(setup: () => void | (() => void)): void;
+  /** Runs `apply` in a scope of its own once every named service is there, and again whenever one changes; never while one is missing. */
+  inject?(names: string[], apply: (scope: never) => void): void;
 };
