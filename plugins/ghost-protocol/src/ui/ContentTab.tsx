@@ -96,7 +96,8 @@ export function createContentTab(deps: ContentTabDeps) {
       setSince(waking.since(agent.pubkey));
       return waking.subscribe(() => setSince(waking.since(agent.pubkey)));
     }, [agent.pubkey]);
-    const phase = wakingPhase(machine, since, now(), WAKING_MS);
+    // The waking card, and the quicker look while it shows, are a personal agent's alone.
+    const phase = wakingPhase(machineProduct(agent, store, machine), machine, since, now(), WAKING_MS);
 
     const machineDeps: MachineDeps = { host, store, owner: () => viewer ?? "", now };
     const session = () => sessionDeps(machineDeps, community ?? "", undefined, viewer ?? "");

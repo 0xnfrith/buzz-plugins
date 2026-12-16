@@ -4816,11 +4816,12 @@ var WAKING_WORDS = {
 	label: (phase) => phase === "coming" ? "GHOST Protocol is coming online" : "GHOST Protocol is online"
 };
 /**
-* Which card the tab shows, if any: coming online while the machine is starting, or for WAKING_MS after this computer started it and before
+* Which card the tab shows, if any, for a machine known to be a personal agent's (`product` "personal"; Ripper's, the content machine's and one
+* whose product nobody says get none): coming online while the machine is starting, or for WAKING_MS after this computer started it and before
 * it reports; online once it has reported since that start, within the same span; none otherwise.
 */
-function wakingPhase(machine, since, now, spanMs) {
-	if (machine === void 0) return void 0;
+function wakingPhase(product, machine, since, now, spanMs) {
+	if (product !== "personal" || machine === void 0) return void 0;
 	if (machine.state === "starting") return "coming";
 	if (machine.state !== "running" || since === void 0 || now - since > spanMs) return void 0;
 	return machine.lastSeenAt !== null && machine.lastSeenAt >= since ? "online" : "coming";
@@ -4904,7 +4905,7 @@ function createContentTab(deps) {
 			setSince(waking.since(agent.pubkey));
 			return waking.subscribe(() => setSince(waking.since(agent.pubkey)));
 		}, [agent.pubkey]);
-		const phase = wakingPhase(machine, since, now(), WAKING_MS);
+		const phase = wakingPhase(machineProduct(agent, store, machine), machine, since, now(), WAKING_MS);
 		const machineDeps = {
 			host,
 			store,

@@ -14,11 +14,12 @@ export const WAKING_WORDS = {
 } as const;
 
 /**
- * Which card the tab shows, if any: coming online while the machine is starting, or for WAKING_MS after this computer started it and before
+ * Which card the tab shows, if any, for a machine known to be a personal agent's (`product` "personal"; Ripper's, the content machine's and one
+ * whose product nobody says get none): coming online while the machine is starting, or for WAKING_MS after this computer started it and before
  * it reports; online once it has reported since that start, within the same span; none otherwise.
  */
-export function wakingPhase(machine: Readonly<{ state: string; lastSeenAt: number | null }> | undefined, since: number | undefined, now: number, spanMs: number): WakingPhase | undefined {
-  if (machine === undefined) return undefined;
+export function wakingPhase(product: string | null | undefined, machine: Readonly<{ state: string; lastSeenAt: number | null }> | undefined, since: number | undefined, now: number, spanMs: number): WakingPhase | undefined {
+  if (product !== "personal" || machine === undefined) return undefined;
   if (machine.state === "starting") return "coming";
   if (machine.state !== "running" || since === undefined || now - since > spanMs) return undefined;
   return machine.lastSeenAt !== null && machine.lastSeenAt >= since ? "online" : "coming";

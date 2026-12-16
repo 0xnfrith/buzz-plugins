@@ -4,6 +4,7 @@ import { STAGES } from "../../src/content/stage";
 import { createContentStore, scopeOf } from "../../src/content/store";
 import { createWaking, wakeOnOpen, WAKING_MS, type Focused } from "../../src/content/wake";
 import { wakingPhase } from "../../src/ui/Waking";
+import { machineProduct } from "../../src/ui/ContentTab";
 import { CREATE_CSS } from "../../src/ui/create-styles";
 import { AGENT, API, COMMUNITY, contentHost, fail, json, memoryStorage, ORDER, OWNER, TOKEN } from "./support/content-host";
 
@@ -96,13 +97,25 @@ describe("the wake on opening a conversation", () => {
 describe("the waking animation", () => {
   const running = (lastSeenAt: number | null) => ({ state: "running", lastSeenAt });
   it("is coming online while the machine starts, or after this computer started it and before it reports; online once it has; none after the span or otherwise", () => {
-    expect(wakingPhase({ state: "starting", lastSeenAt: null }, undefined, T, WAKING_MS)).toBe("coming");
-    expect(wakingPhase(running(T - 1), T, T + 1000, WAKING_MS)).toBe("coming");
-    expect(wakingPhase(running(T + 2000), T, T + 3000, WAKING_MS)).toBe("online");
-    expect(wakingPhase(running(T + 2000), T, T + WAKING_MS + 1, WAKING_MS)).toBeUndefined();
-    expect(wakingPhase(running(T), undefined, T, WAKING_MS)).toBeUndefined();
-    expect(wakingPhase({ state: "removed", lastSeenAt: null }, T, T, WAKING_MS)).toBeUndefined();
-    expect(wakingPhase(undefined, T, T, WAKING_MS)).toBeUndefined();
+    expect(wakingPhase("personal", { state: "starting", lastSeenAt: null }, undefined, T, WAKING_MS)).toBe("coming");
+    expect(wakingPhase("personal", running(T - 1), T, T + 1000, WAKING_MS)).toBe("coming");
+    expect(wakingPhase("personal", running(T + 2000), T, T + 3000, WAKING_MS)).toBe("online");
+    expect(wakingPhase("personal", running(T + 2000), T, T + WAKING_MS + 1, WAKING_MS)).toBeUndefined();
+    expect(wakingPhase("personal", running(T), undefined, T, WAKING_MS)).toBeUndefined();
+    expect(wakingPhase("personal", { state: "removed", lastSeenAt: null }, T, T, WAKING_MS)).toBeUndefined();
+    expect(wakingPhase("personal", undefined, T, T, WAKING_MS)).toBeUndefined();
+  });
+
+  it("is a personal agent's alone: Ripper's machine, the content machine's and one whose product nobody says never show it, starting or woken", () => {
+    for (const product of ["ripper", "content", null, undefined]) {
+      expect(wakingPhase(product, { state: "starting", lastSeenAt: null }, undefined, T, WAKING_MS)).toBeUndefined();
+      expect(wakingPhase(product, { state: "running", lastSeenAt: T - 1 }, T, T + 1000, WAKING_MS)).toBeUndefined();
+    }
+    // The product as the tab reads it: the order service's word first, then the agent's config, then this computer's record.
+    const store = { machine: () => undefined };
+    const agent = { pubkey: AGENT, config: undefined };
+    expect(machineProduct(agent, store, { product: "ripper" } as never)).toBe("ripper");
+    expect(machineProduct(agent, store, { product: null } as never)).toBeUndefined();
   });
 
   it("stands still with reduced motion on: every animation of the card is switched off there", () => {
