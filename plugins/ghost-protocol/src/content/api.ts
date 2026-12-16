@@ -239,6 +239,17 @@ export async function interruptMachine(api: Api, token: string, pubkey: string, 
   return answer.queued;
 }
 
+/**
+ * `POST /v1/machines/{pubkey}/wake`: the owner opened `channelId`, so a sleeping machine whose agent is in it starts now rather than when the owner's
+ * message lands. True when the order service started it, false when it was awake already. The order service refuses a conversation that is not the agent's, and more
+ * than one ask a minute or twenty an hour.
+ */
+export async function wakeMachine(api: Api, token: string, pubkey: string, channelId: string): Promise<boolean> {
+  const answer = await api.call({ method: "POST", path: `/v1/machines/${pubkey}/wake`, token, body: { channelId } });
+  if (typeof answer.woke !== "boolean") throw unread("answer");
+  return answer.woke;
+}
+
 /** `POST /v1/machines/{pubkey}/socials`: Zernio's address to connect one platform's account to the machine. */
 export async function socialsLink(api: Api, token: string, pubkey: string, platform: Platform): Promise<string> {
   const answer = await api.call({ method: "POST", path: `/v1/machines/${pubkey}/socials`, token, body: { platform } });

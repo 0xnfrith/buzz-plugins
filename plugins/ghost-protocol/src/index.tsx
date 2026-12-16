@@ -20,6 +20,7 @@ import { bridgedSlug, startKeeper } from "./bridge/keeper";
 import { checkDocker, startOn } from "./docker";
 import { sleep } from "./gp/host";
 import { CreateError } from "./gp/flow";
+import { createWaking, wakeOnOpen, type FocusSource } from "./content/wake";
 
 export const inject = ["react", "pages", "host", "agents", "relay"];
 
@@ -106,7 +107,15 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
     const product = machineProduct(agent, content);
     return product !== "ripper" && product !== "content";
   };
-  const machineTab = createContentTab({ host: ctx.host, relay: ctx.relay, store: content });
+  // The owner's wake on opening a conversation (src/content/wake.ts): only where Buzz says which conversation is in view (its
+  // `conversationFocus`, block/buzz-app 137f8d9 and later); an older Buzz loads the rest of the plugin without it.
+  const waking = createWaking();
+  if (typeof ctx.inject === "function") {
+    ctx.inject(["conversationFocus"], (scope: { conversationFocus: FocusSource; effect(setup: () => void | (() => void)): void }) => {
+      scope.effect(() => wakeOnOpen({ focus: scope.conversationFocus, host: ctx.host, store: content, waking, now: () => Date.now() }));
+    });
+  }
+  const machineTab = createContentTab({ host: ctx.host, relay: ctx.relay, store: content, waking });
   ctx.agents.registerTab({
     id: "content-machine",
     title: "Content machine",

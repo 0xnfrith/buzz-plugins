@@ -92,4 +92,26 @@ export const CREATE_CSS = /* css */ `
 .gp-brand-card .gp-problem { color: var(--mt-bad); }
 .gp-brand-card .gp-login, .gp-brand-card .gp-refused { border-color: var(--mt-rule-2); background: var(--mt-surface); }
 @media (prefers-reduced-motion: reduce) { .gp-brand-card .gp-choice { transition: none; } }
+/* The waking animation (src/ui/Waking.tsx): the brand card's colours and type, a bar that scans and dots that count while the machine comes
+   up, a steady glow once it is online. With reduced motion on, nothing moves: the bar is whole and the dots are still. */
+.gp-waking {
+  --mt-void: #06060a; --mt-rule: #1e242c; --mt-fg: #e9eef4; --mt-cyan: #00d4ff; --mt-cyan-line: rgba(0, 212, 255, 0.32);
+  --mt-display: "Chakra Petch", "Segoe UI", Helvetica, sans-serif;
+  --mt-mono: "Share Tech Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 14px 18px; border: 1px solid var(--mt-rule); border-radius: 4px;
+  background: var(--mt-void); color: var(--mt-fg);
+}
+.gp-waking-title { font-family: var(--mt-display); font-weight: 600; font-size: 18px; letter-spacing: 0.08em; color: var(--mt-cyan); }
+.gp-waking-line { font-family: var(--mt-mono); font-size: 12px; letter-spacing: 0.16em; }
+.gp-waking-dots::after { content: ""; display: inline-block; width: 3ch; text-align: left; animation: gp-waking-dots 1.2s steps(4, end) infinite; }
+.gp-waking-bar { position: relative; display: block; height: 3px; overflow: hidden; background: var(--mt-rule); }
+.gp-waking-bar > span { position: absolute; top: 0; bottom: 0; left: 0; width: 18%; background: var(--mt-cyan); animation: gp-waking-scan 1.3s ease-in-out infinite alternate; }
+.gp-waking[data-phase="online"] .gp-waking-bar > span { width: 100%; animation: gp-waking-glow 1.6s ease-in-out infinite alternate; }
+@keyframes gp-waking-scan { from { left: 0; } to { left: 82%; } }
+@keyframes gp-waking-glow { from { opacity: 1; } to { opacity: 0.6; } }
+@keyframes gp-waking-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+@media (prefers-reduced-motion: reduce) {
+  .gp-waking-bar > span, .gp-waking[data-phase="online"] .gp-waking-bar > span { animation: none; width: 100%; left: 0; opacity: 1; }
+  .gp-waking-dots::after { animation: none; content: "..."; }
+}
 `;

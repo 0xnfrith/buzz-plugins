@@ -16,8 +16,10 @@ import type { ContentStore } from "../content/store";
 import { React } from "../react";
 import { isContent, productOf, type Product } from "../gp/config";
 import { CLAUDE_NOTE } from "./ContentForm";
+import { WAKING_MS, type Waking } from "../content/wake";
+import { WakingCard, wakingPhase } from "./Waking";
 
-export type ContentTabDeps = Readonly<{ host: Host; relay: Relay; store: ContentStore; now?: () => number }>;
+export type ContentTabDeps = Readonly<{ host: Host; relay: Relay; store: ContentStore; now?: () => number; waking?: Waking }>;
 
 const PLATFORM_NAMES: Readonly<Record<Platform, string>> = {
   instagram: "Instagram",
@@ -65,8 +67,9 @@ export const hasMedia = (product: Product | undefined): boolean => product === "
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const when = (ms: number | null) => (ms === null || ms <= 0 ? "" : new Date(ms).toLocaleString());
 
-/** How often the tab looks at the machine again while it is open. */
+/** How often the tab looks at the machine again while it is open, and while it is coming online. */
 const LOOK_MS = 20_000;
+const WAKING_LOOK_MS = 5_000;
 
 export function createContentTab(deps: ContentTabDeps) {
   const { host, relay, store } = deps;
@@ -85,6 +88,15 @@ export function createContentTab(deps: ContentTabDeps) {
     // The cancel: nothing is sent until the owner says yes to the ask.
     const [cancelStep, setCancelStep] = React.useState<"idle" | "asking" | "working" | "done" | "pending">("idle");
     const [cancelProblem, setCancelProblem] = React.useState("");
+    // When this computer started the machine (src/content/wake.ts), for the waking animation.
+    const [since, setSince] = React.useState<number | undefined>(() => deps.waking?.since(agent.pubkey));
+    React.useEffect(() => {
+      const waking = deps.waking;
+      if (waking === undefined) return;
+      setSince(waking.since(agent.pubkey));
+      return waking.subscribe(() => setSince(waking.since(agent.pubkey)));
+    }, [agent.pubkey]);
+    const phase = wakingPhase(machine, since, now(), WAKING_MS);
 
     const machineDeps: MachineDeps = { host, store, owner: () => viewer ?? "", now };
     const session = () => sessionDeps(machineDeps, community ?? "", undefined, viewer ?? "");
@@ -121,12 +133,12 @@ export function createContentTab(deps: ContentTabDeps) {
           })
           .catch((error: unknown) => !gone && setProblem(messageOf(error)));
       void read();
-      const timer = setInterval(() => void read(), LOOK_MS);
+      const timer = setInterval(() => void read(), phase === "coming" ? WAKING_LOOK_MS : LOOK_MS);
       return () => {
         gone = true;
         clearInterval(timer);
       };
-    }, [ownerOk, community, pubkey, look]);
+    }, [ownerOk, community, pubkey, look, phase === "coming", since]);
 
     const media = hasMedia(machineProduct(agent, store, machine));
 
@@ -142,6 +154,7 @@ export function createContentTab(deps: ContentTabDeps) {
       <div className="gp-root gp-in-tab" data-gp="content-tab">
         <section className="gp-create" aria-label="Machine">
           <h3 className="gp-section-title">Machine</h3>
+          {phase !== undefined && <WakingCard phase={phase} />}
           <p className="gp-hint" role="status" data-gp="machine-state">
             {machine === undefined ? (problem === "" ? "Asking Megatech…" : "") : stateText(machine)}
           </p>
