@@ -192,7 +192,41 @@ test("pr.sh: opens the standing pull request from main, then brings it up to a m
   execFileSync("git", ["clone", "-q", origin, work]);
   const bin = mkdtempSync(join(tmpdir(), "gp-pin-bin-"));
   const log = join(bin, "gh.log");
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\ncase "$*" in *--jq*) echo 5 ;; esac\n`, { mode: 0o755 });
+  // The stand-in gh does GitHub's part on the local origin: a ref made or moved (git/refs), createCommitOnBranch (graphql: on the branch's
+  // head, which must be expectedHeadOid, the additions and deletions, GitHub's own committer), and the merges endpoint (main merged into the
+  // branch, the branch's head first). Every other call with --jq answers 5, the pull request's number.
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${JSON.stringify(log)}
+O=${JSON.stringify(origin)}
+val() { printf '%s\\n' "$@" | sed -n "s/^$1=//p" | head -1; }
+input=""; prev=""; for a in "$@"; do [ "$prev" = --input ] && input=$a; prev=$a; done
+case "$*" in
+  *"git/refs"*)
+    sha=$(val sha "$@"); ref=$(val ref "$@"); [ -n "$ref" ] || ref=refs/heads/gp-pin/standing
+    git --git-dir="$O" update-ref "$ref" "$sha"; exit 0 ;;
+  *graphql*)
+    v() { jq -r "$1" "$input"; }
+    b=$(v .variables.input.branch.branchName); h=$(v .variables.input.expectedHeadOid)
+    [ "$(git --git-dir="$O" rev-parse "refs/heads/$b")" = "$h" ] || exit 1
+    idx=$(mktemp); GIT_INDEX_FILE=$idx git --git-dir="$O" read-tree "$h"
+    for i in $(seq 0 $(( $(v '.variables.input.fileChanges.additions | length') - 1 ))); do
+      blob=$(v ".variables.input.fileChanges.additions[$i].contents" | base64 -d | git --git-dir="$O" hash-object -w --stdin)
+      GIT_INDEX_FILE=$idx git --git-dir="$O" update-index --add --cacheinfo "100644,$blob,$(v ".variables.input.fileChanges.additions[$i].path")"
+    done
+    for i in $(seq 0 $(( $(v '.variables.input.fileChanges.deletions | length') - 1 ))); do
+      GIT_INDEX_FILE=$idx git --git-dir="$O" update-index --force-remove "$(v ".variables.input.fileChanges.deletions[$i].path")"
+    done
+    t=$(GIT_INDEX_FILE=$idx git --git-dir="$O" write-tree); rm -f "$idx"
+    c=$(GIT_AUTHOR_NAME=bot GIT_AUTHOR_EMAIL=bot@example.invalid GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=github@example.invalid git --git-dir="$O" commit-tree "$t" -p "$h" -m "$(v .variables.input.message.headline)")
+    git --git-dir="$O" update-ref "refs/heads/$b" "$c" "$h"; echo "$c"; exit 0 ;;
+  *"/merges"*)
+    b=$(val base "$@"); h=$(git --git-dir="$O" rev-parse "refs/heads/$b"); m=$(git --git-dir="$O" rev-parse refs/heads/main)
+    t=$(git --git-dir="$O" merge-tree --write-tree "$h" "$m") || exit 1
+    c=$(GIT_AUTHOR_NAME=bot GIT_AUTHOR_EMAIL=bot@example.invalid GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=github@example.invalid git --git-dir="$O" commit-tree "$t" -p "$h" -p "$m" -m merge)
+    git --git-dir="$O" update-ref "refs/heads/$b" "$c" "$h"; echo "$c"; exit 0 ;;
+  *--jq*) echo 5 ;;
+esac
+`, { mode: 0o755 });
   writeFileSync(join(bin, "pnpm"), `#!/bin/sh\n[ "$1 $2" = "run build" ] || exit 0\nnode -e 'const m=require("./manifest.json");require("fs").writeFileSync("plugin.js","// "+m.host.processes.find(p=>p.id==="pull").args[1]+"\\n")'\n`, { mode: 0o755 });
   const run = (extra) => execFileSync("bash", [".github/gp-pin/pr.sh"], { cwd: work, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
     env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, GH_TOKEN: "t", GH_REPO: "o/r", RESULT: "needed", TO: NEXT, PRERELEASE: "true", POST: join(bin, "post"), ...extra } });
@@ -201,6 +235,10 @@ test("pr.sh: opens the standing pull request from main, then brings it up to a m
   run({ REASON: "no_standing", STANDING: "" });
   const first = og("rev-parse", "gp-pin/standing");
   assert.equal(og("rev-parse", `${first}^`), og("rev-parse", "main"), "the first commit is on main");
+  // every commit is GitHub's: made through its API, never pushed from the run
+  assert.equal(og("log", "-1", "--format=%cn <%ce>", first), "GitHub <github@example.invalid>");
+  assert.match(readFileSync(log, "utf8"), /graphql --input /);
+  assert.doesNotMatch(readFileSync(log, "utf8"), /push/);
   assert.deepEqual(og("diff", "--name-only", "main", first).split("\n").sort(), PIN_FILES);
   assert.match(readFileSync(log, "utf8"), /pulls -f title=HOLD: GHOST Protocol: pin the v[0-9.]+ image \(a pre-release, not promoted yet\)/);
   assert.match(readFileSync(join(bin, "post"), "utf8"), /^opened pin pull request #5/);
@@ -213,12 +251,14 @@ test("pr.sh: opens the standing pull request from main, then brings it up to a m
   execFileSync("git", ["-C", work, "fetch", "-q"]);
   run({ REASON: "standing_behind", STANDING: "5", PRERELEASE: "false" });
   const second = og("rev-parse", "gp-pin/standing");
+  // GitHub merged main in (the old head first, then main); the merge's tree is already the move's, so no commit is made after it
   assert.deepEqual(og("rev-list", "--parents", "-n", "1", second).split(" ").slice(1), [first, og("rev-parse", "main")], "a merge: the old head first, then main");
   assert.deepEqual(og("diff", "--name-only", "main", second).split("\n").sort(), PIN_FILES, "against the new main, the pin's files alone");
   assert.match(readFileSync(log, "utf8"), /pulls\/5 -f title=GHOST Protocol: pin the v[0-9.]+ image -f body=/);
 
   run({ REASON: "standing_differs", STANDING: "5", PRERELEASE: "false" });
   assert.equal(og("rev-parse", "gp-pin/standing"), second, "nothing to push when the tree is the branch's and main is in it");
+  assert.equal(og("log", "-1", "--format=%cn <%ce>", second), "GitHub <github@example.invalid>", "the merge is GitHub's too");
 });
 
 // ---------------------------------------------------------------- the workflow's shape
