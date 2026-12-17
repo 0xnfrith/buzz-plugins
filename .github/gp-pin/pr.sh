@@ -9,13 +9,15 @@
 # What it does, by the look's reason:
 #   standing_stale     main already pins the target (a person moved it, or the release the pull request pinned was withdrawn): the standing
 #                      pull request is closed with a comment.
-#   no_standing        main, the move, plugin.js rebuilt, the files checked, one commit on main pushed to gp-pin/standing (forced: no open
-#                      pull request reads the branch, and a closed one's branch is replaced), and the pull request opened.
-#   standing_differs   the same move made on main, committed as a merge of main into the standing branch (its head first, then main), pushed
-#   standing_behind    as a fast-forward, never forced: what a reviewer read stays, GitHub drops the approval of the old head, and a branch main
-#                      moved past is brought up to it, so a conflict cannot stop its checks without a word. When the tree is the branch's and main
-#                      is already in it, nothing is pushed. Then its title and body are made again (taking `HOLD:` off once the release is
-#                      promoted, which wakes merge-by-policy).
+#   no_standing        main, the move, plugin.js rebuilt, the files checked; gp-pin/standing put at main (made, or moved: no open pull
+#                      request reads it, and a closed one's branch is replaced), then GitHub makes one commit of the move on it; the pull
+#                      request opened.
+#   standing_differs   main merged into the standing branch by GitHub (its head first, then main) when main is not in it yet, then GitHub
+#   standing_behind    makes one commit of the move on top: the branch only moves forward, never forced, what a reviewer read stays, GitHub
+#                      drops the approval of the old head, and a branch main moved past is brought up to it, so a conflict cannot stop its
+#                      checks without a word. When the tree is the branch's and main is already in it, nothing is made. Then its title and
+#                      body are made again (taking `HOLD:` off once the release is promoted, which wakes merge-by-policy).
+# Every commit is GitHub's (createCommitOnBranch and the merges endpoint), so GitHub signs it: the pin policy takes no other.
 # A main the move cannot apply to (a rule that no longer matches there) fails the run, which says so in the thread.
 set -Eeuo pipefail
 umask 077
@@ -35,11 +37,44 @@ pin() { node "$tool/pin.mjs" "$@"; }
 api() { gh api -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "$@"; }
 say() { [ -z "${POST:-}" ] || printf '%s\n' "$*" >"$POST"; }
 
-# The token reaches git as a header in git's own environment, never on a command line or in .git/config.
+# The token reaches git as a header in git's own environment, never on a command line or in .git/config. git only reads: every commit is
+# made by GitHub (below), so none is pushed from here.
 auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
 git config user.name 0xnfrith
 git config user.email 1100287+0xnfrith@users.noreply.github.com
+
+# GitHub makes every commit of the branch, so GitHub signs each one (committer web-flow): the pin policy that approves a pin bot's pull
+# request takes only commits GitHub made. A commit is made with createCommitOnBranch, on top of the branch's head as read, with the files
+# that differ between that head and the tree the move made; main is brought in with the merges endpoint. After each, the branch is read
+# back: its head must be the commit GitHub said, on the head it was made on, with the tree expected, or the run stops.
+commit_on_branch() { # <head> <tree> <headline> <body>
+  local head=$1 tree=$2 work adds dels input oid
+  work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gp-pin-commit.XXXXXX")
+  echo '[]' >"$work/adds"
+  echo '[]' >"$work/dels"
+  while IFS=$'\t' read -r st path; do
+    if [ "$st" = D ]; then
+      jq -c --arg p "$path" '. + [{path: $p}]' "$work/dels" >"$work/next" && mv "$work/next" "$work/dels"
+    else
+      git cat-file blob "$tree:$path" | base64 -w0 >"$work/blob"
+      jq -c --arg p "$path" --rawfile c "$work/blob" '. + [{path: $p, contents: $c}]' "$work/adds" >"$work/next" && mv "$work/next" "$work/adds"
+    fi
+  done < <(git diff --name-status --no-renames "$head" "$tree")
+  jq -n --arg repo "$GH_REPO" --arg branch "$BRANCH" --arg head "$head" --arg h "$3" --arg b "$4" --slurpfile adds "$work/adds" --slurpfile dels "$work/dels" \
+    '{query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+      variables: {input: {branch: {repositoryNameWithOwner: $repo, branchName: $branch}, expectedHeadOid: $head, message: {headline: $h, body: $b},
+        fileChanges: {additions: $adds[0], deletions: $dels[0]}}}}' >"$work/input"
+  oid=$(api graphql --input "$work/input" --jq '.data.createCommitOnBranch.commit.oid') || { rm -rf "$work"; die "GitHub did not make the commit on $BRANCH"; }
+  rm -rf "$work"
+  [[ $oid =~ ^[0-9a-f]{40}$ ]] || die "GitHub did not answer with the commit it made on $BRANCH"
+  read_back "$oid" "$head" "$tree"
+}
+read_back() { # <commit> <parent> [<tree>]: the branch's head is that commit, on that parent, with that tree
+  git fetch -q origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+  [ "$(git rev-parse "origin/$BRANCH")" = "$1" ] && [ "$(git rev-parse "origin/$BRANCH^")" = "$2" ] || die "$BRANCH is not the commit GitHub made"
+  [ -z "${3:-}" ] || [ "$(git rev-parse "origin/$BRANCH^{tree}")" = "$3" ] || die "the commit GitHub made on $BRANCH is not the move checked here"
+}
 
 if [ "$REASON" = standing_stale ]; then
   [ -n "$STANDING" ] || die "standing_stale without a standing pull request"
@@ -71,8 +106,14 @@ message="GHOST Protocol: pin the v$version image"
 
 if [ -z "$STANDING" ]; then
   tree=$(moved_tree)
-  commit=$(git commit-tree "$tree" -p origin/main -m "$message" -m "Moved by .github/workflows/gp-pin.yml to $TO.")
-  git push -q --force origin "$commit:refs/heads/$BRANCH"
+  main=$(git rev-parse origin/main)
+  # The branch is put at main (no open pull request reads it: a closed one's branch is replaced), then GitHub makes the one commit on it.
+  if git ls-remote --exit-code origin "refs/heads/$BRANCH" >/dev/null 2>&1; then
+    api -X PATCH "repos/$GH_REPO/git/refs/heads/$BRANCH" -f sha="$main" -F force=true >/dev/null
+  else
+    api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$main" >/dev/null
+  fi
+  commit_on_branch "$main" "$tree" "$message" "Moved by .github/workflows/gp-pin.yml to $TO."
   number=$(api -X POST "repos/$GH_REPO/pulls" -f title="$title" -f body="$body" -f head="$BRANCH" -f base=main --jq .number)
   say "opened pin pull request #$number: $title. It needs a reviewer's approval on its head once its checks are green. https://github.com/$GH_REPO/pull/$number"
   exit 0
@@ -83,8 +124,16 @@ head=$(git rev-parse "origin/$BRANCH")
 tree=$(moved_tree)
 what="made its title and body again"
 if [ "$tree" != "$(git rev-parse "$head^{tree}")" ] || ! git merge-base --is-ancestor origin/main "$head"; then
-  commit=$(git commit-tree "$tree" -p "$head" -p origin/main -m "$message" -m "Main merged in, and the pin moved by .github/workflows/gp-pin.yml to $TO.")
-  git push -q origin "$commit:refs/heads/$BRANCH" # a fast-forward: the branch's head is the first parent; never forced
+  # main merged in first, by GitHub (a merge on top of the head: the branch only moves forward, never forced), then the pin's files moved
+  # by one commit of GitHub's, when the merge's tree is not already the move's.
+  if ! git merge-base --is-ancestor origin/main "$head"; then
+    merged=$(api -X POST "repos/$GH_REPO/merges" -f base="$BRANCH" -f head=main -f commit_message="Merge main into $BRANCH (gp-pin)" --jq .sha) ||
+      die "main could not be merged into $BRANCH"
+    [[ $merged =~ ^[0-9a-f]{40}$ ]] || die "the merge of main into $BRANCH did not answer with a commit"
+    read_back "$merged" "$head"
+    head=$merged
+  fi
+  [ "$tree" = "$(git rev-parse "$head^{tree}")" ] || commit_on_branch "$head" "$tree" "$message" "The pin moved by .github/workflows/gp-pin.yml to $TO."
   what="brought it up to main at v$version (a new head: it needs a new approval)"
 fi
 api -X PATCH "repos/$GH_REPO/pulls/$STANDING" -f title="$title" -f body="$body" >/dev/null
