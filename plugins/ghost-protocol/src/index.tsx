@@ -20,11 +20,14 @@ import { bridgedSlug, startKeeper } from "./bridge/keeper";
 import { checkDocker, startOn } from "./docker";
 import { sleep } from "./gp/host";
 import { CreateError } from "./gp/flow";
+import { createWaking, wakeOnOpen, type FocusSource } from "./content/wake";
 
 export const inject = ["react", "pages", "host", "agents", "relay"];
 
 /** The id in manifest.json: Buzz keys an agent type `<plugin id>/<type id>`. A unit test holds the two equal. */
 export const PLUGIN_ID = "megatech.ghost-protocol";
+/** The tab of a personal agent, on this computer or hosted: the brand's name, in capitals. */
+export const TAB_TITLE = "GHOST PROTOCOL";
 
 export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
   provideReact(ctx.react);
@@ -87,7 +90,7 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
     isContent(agent.config) || (typeof agent.pubkey === "string" && content.machine(agent.pubkey) !== undefined);
   ctx.agents.registerTab({
     id: "ghost-protocol",
-    title: "GHOST Protocol",
+    title: TAB_TITLE,
     component: createAgentTab(ctx.host, book, {
       is: (agent) => agent.type === `${PLUGIN_ID}/${BRIDGE_TYPE_ID}`,
       slug: (agent) => bridgedSlug(agent),
@@ -97,9 +100,22 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
     }, folders),
     when: (agent) => ours(agent) && !machine(agent),
   });
-  // A hosted personal agent's tab is the same one, named for what it holds (its machine and Claude): it is no content machine.
-  const personal = (agent: { pubkey: string; config?: unknown }) => machineProduct(agent, content) === "personal";
-  const machineTab = createContentTab({ host: ctx.host, relay: ctx.relay, store: content });
+  // A hosted personal agent's tab is GHOST PROTOCOL too: its machine and Claude, and no Social accounts or Videos. Only a machine this computer
+  // knows to be Ripper's or a content machine's gets the Content machine tab; one whose product nobody says here (Buzz handed no config, and this
+  // computer has no record of it, or one from before the product was kept) is taken for a personal agent, so it is never shown Ripper's tab.
+  const personal = (agent: { pubkey: string; config?: unknown }) => {
+    const product = machineProduct(agent, content);
+    return product !== "ripper" && product !== "content";
+  };
+  // The owner's wake on opening a conversation (src/content/wake.ts): only where Buzz says which conversation is in view (its
+  // `conversationFocus`, block/buzz-app 137f8d9 and later); an older Buzz loads the rest of the plugin without it.
+  const waking = createWaking();
+  if (typeof ctx.inject === "function") {
+    ctx.inject(["conversationFocus"], (scope: { conversationFocus: FocusSource; effect(setup: () => void | (() => void)): void }) => {
+      scope.effect(() => wakeOnOpen({ focus: scope.conversationFocus, host: ctx.host, store: content, waking, now: () => Date.now() }));
+    });
+  }
+  const machineTab = createContentTab({ host: ctx.host, relay: ctx.relay, store: content, waking });
   ctx.agents.registerTab({
     id: "content-machine",
     title: "Content machine",
@@ -108,7 +124,7 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
   });
   ctx.agents.registerTab({
     id: "personal-machine",
-    title: "Machine",
+    title: TAB_TITLE,
     component: machineTab,
     when: (agent) => ours(agent) && machine(agent) && personal(agent),
   });

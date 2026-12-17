@@ -287,6 +287,21 @@ async function interruptMachine(api, token, pubkey, channelId, threadRootId) {
 	if (typeof answer.queued !== "boolean") throw unread("answer");
 	return answer.queued;
 }
+/**
+* `POST /v1/machines/{pubkey}/wake`: the owner opened `channelId`, so a sleeping machine whose agent is in it starts now rather than when the owner's
+* message lands. True when the order service started it, false when it was awake already. The order service refuses a conversation that is not the agent's, and more
+* than one ask a minute or twenty an hour.
+*/
+async function wakeMachine(api, token, pubkey, channelId) {
+	const answer = await api.call({
+		method: "POST",
+		path: `/v1/machines/${pubkey}/wake`,
+		token,
+		body: { channelId }
+	});
+	if (typeof answer.woke !== "boolean") throw unread("answer");
+	return answer.woke;
+}
 /** `POST /v1/machines/{pubkey}/socials`: Zernio's address to connect one platform's account to the machine. */
 async function socialsLink(api, token, pubkey, platform) {
 	const answer = await api.call({
@@ -419,6 +434,7 @@ function createContentStore(storage = defaultStorage$1) {
 		setPurchase: (scope, purchase) => write((data) => void (data.purchases[scope] = purchase)),
 		clearPurchase: (scope) => write((data) => void delete data.purchases[scope]),
 		machine: (pubkey) => read().machines[pubkey],
+		machines: () => read().machines,
 		setMachine: (pubkey, entry) => write((data) => void (data.machines[pubkey] = entry)),
 		deleteMachine: (pubkey) => write((data) => void delete data.machines[pubkey]),
 		subscribe(listener) {
@@ -456,7 +472,7 @@ async function ownerTag(host, owner, value, signal) {
 	return tag;
 }
 /** A minute of margin: a session that ends within it is made again rather than used. */
-var MARGIN_MS = 6e4;
+var MARGIN_MS$1 = 6e4;
 /** A new code, proven for the owner's key; the session it gives is kept. Answers the code, for a buy link. */
 async function signIn$1(deps) {
 	const { host, api, store, community, owner, signal } = deps;
@@ -473,7 +489,7 @@ async function signIn$1(deps) {
 /** The kept session while it lasts, or a new one. */
 async function currentSession(deps) {
 	const kept = deps.store.session(scopeOf(deps.community, deps.owner));
-	if (kept !== void 0 && kept.pubkey === deps.owner && kept.expiresAt - MARGIN_MS > deps.now()) return kept;
+	if (kept !== void 0 && kept.pubkey === deps.owner && kept.expiresAt - MARGIN_MS$1 > deps.now()) return kept;
 	return (await signIn$1(deps)).session;
 }
 /** Runs `call` with a session; when the service says the session is not one (401), signs in again once and runs it again. */
@@ -700,7 +716,7 @@ var manifest_default = {
 			{
 				"id": "pull",
 				"program": "docker",
-				"args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.23.15@sha256:fb9f8df27a0563bf95ee248a6b4dd00808d23e0dd202e46cf046493ebdb067df"]
+				"args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.23.16@sha256:4494f53666cfd676acc9149717c91e6b6bfe526e24f544071173522719f6312c"]
 			},
 			{
 				"id": "run-init",
@@ -1091,7 +1107,7 @@ var PINNED_IMAGE = /^(?!.*\/ghost-protocol:latest@)[a-z0-9]+(?:[.-][a-z0-9]+)*(?
 * tag tells a person which version it is; the digest is what Docker checks, and a tag can be moved after it was tested where a digest
 * cannot. A bare tag and a bare digest are refused: the image is then an empty name, so the pull does not begin with the words the manifest
 * declares and Create stops before it runs anything. The manifest names the public image `ghcr.io/0xnfrith/ghost-protocol` at version
-* 0.23.15 by the digest that release pins. The pin is made after the release is promoted from a pre-release, so the plain `0.23.15` tag
+* 0.23.16 by the digest that release pins. The pin is made after the release is promoted from a pre-release, so the plain `0.23.16` tag
 * exists too, and Docker finds the image by its digest. A new release is a new tag and digest in that one entry.
 */
 var IMAGE = pinnedOrNothing((manifest_default.host.processes.find((process) => process.id === "pull")?.args ?? [])[1]);
@@ -3068,7 +3084,19 @@ function FoldersField({ fh, value, onChange, disabled = false }) {
 		"data-gp": "folder-problem"
 	}, problem)));
 }
+// src/ui/wordmark.ts
+var WORDMARK_SVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-15.00 -85.00 627.20 100.00\" width=\"627\" height=\"100\" role=\"img\" aria-label=\"MEGATECH\"><title>MEGATECH</title><g><path d=\"M6.5 -70H19.1L39.9 -24.8H40.1L61 -70H73.6V0H60.5V-42.6H60.3L44.2 -9.8H35.8L19.8 -42.6H19.6V0H6.5Z\" fill=\"#ffffff\"/><path d=\"M96.6 -70H147.2V-58.5H110.2V-40.8H144.3V-29.5H110.2V-11.5H147.2V0H96.6Z\" fill=\"#ffffff\"/><path d=\"M166.2 -11.5V-58.5L177.7 -70H212.5L223.8 -58.7V-48H210.2V-53.7L205.5 -58.4H184.9L179.8 -53.3V-16.7L184.9 -11.6H205.7L210.6 -16.5V-27.4H195.6V-39H223.8V-11.5L212.3 0H177.7Z\" fill=\"#ffffff\"/><path d=\"M264.4 -70H276.8L302.4 0H288.6L282.9 -15.5H258.3L252.6 0H238.8ZM279.9 -26.7 270.6 -53.3H270.4L261.4 -26.7Z\" fill=\"#ffffff\"/><path d=\"M335.3 -58.5H314.4V-70H369.8V-58.5H348.9V0H335.3Z\" fill=\"#ffffff\"/><path d=\"M387.8 -70H438.4V-58.5H401.4V-40.8H435.5V-29.5H401.4V-11.5H438.4V0H387.8Z\" fill=\"#ffffff\"/><path d=\"M457.4 -11.5V-58.5L468.9 -70H503.1L514.4 -58.7V-48H500.8V-53.7L496.1 -58.4H476.1L471 -53.3V-16.7L476.1 -11.6H496.1L500.8 -16.3V-22H514.4V-11.3L503.1 0H468.9Z\" fill=\"#ffffff\"/><path d=\"M533.9 -70H547.5V-40.7H577.1V-70H590.7V0H577.1V-29.1H547.5V0H533.9Z\" fill=\"#00d4ff\"/></g></svg>";
 // src/ui/CreateForm.tsx
+/** The card's head: the product's wordmark, as the design's file draws it, and the product's name. */
+function Brand() {
+	return /* @__PURE__ */ React.createElement("div", {
+		className: "gp-brand",
+		"data-gp": "brand"
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "gp-wordmark",
+		dangerouslySetInnerHTML: { __html: WORDMARK_SVG }
+	}), /* @__PURE__ */ React.createElement("span", { className: "gp-brand-line" }, "GHOST PROTOCOL"));
+}
 /** A token is one word: it is whatever `claude setup-token` printed, with no space in it. */
 var tokenFit = (token) => token.trim() !== "" && !/\s/.test(token.trim());
 var WAYS = {
@@ -3100,7 +3128,10 @@ function createParts(progress, secrets, ContentForm, folders) {
 		return /* @__PURE__ */ React.createElement("div", {
 			className: "gp-create",
 			"data-gp": "configuration"
-		}, harnessControl, /* @__PURE__ */ React.createElement("fieldset", {
+		}, harnessControl, /* @__PURE__ */ React.createElement("div", {
+			className: "gp-brand-card",
+			"data-gp": "brand-card"
+		}, /* @__PURE__ */ React.createElement(Brand, null), /* @__PURE__ */ React.createElement("fieldset", {
 			className: "gp-create-group",
 			disabled
 		}, /* @__PURE__ */ React.createElement("legend", null, "Agent type"), /* @__PURE__ */ React.createElement("label", { className: "gp-choice" }, /* @__PURE__ */ React.createElement("input", {
@@ -3194,7 +3225,7 @@ function createParts(progress, secrets, ContentForm, folders) {
 				...config,
 				selfUpdate: false
 			})
-		}), /* @__PURE__ */ React.createElement("span", null, "No")))));
+		}), /* @__PURE__ */ React.createElement("span", null, "No"))))));
 	}
 	function Steps({ steps }) {
 		return /* @__PURE__ */ React.createElement("ol", {
@@ -4730,6 +4761,89 @@ async function changeSenders(api, token, pubkey, make) {
 	if (!next.ok) throw new Error(next.problem);
 	return putSenders(api, token, pubkey, next.senders);
 }
+// src/content/wake.ts
+/** How long after an ask that started a machine the tab shows it coming online, unless the machine reports first. */
+var WAKING_MS = 3e5;
+/** A session that ends within this margin is not used. */
+var MARGIN_MS = 6e4;
+function createWaking() {
+	const at = /* @__PURE__ */ new Map();
+	const listeners = /* @__PURE__ */ new Set();
+	return {
+		mark(pubkey, when) {
+			at.set(pubkey, when);
+			for (const listener of [...listeners]) listener();
+		},
+		since: (pubkey) => at.get(pubkey),
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => void listeners.delete(listener);
+		}
+	};
+}
+/** Starts listening; answers the function that stops it. */
+function wakeOnOpen(deps) {
+	const ask = deps.ask ?? ((base, token, pubkey, channelId) => wakeMachine(createApi(deps.host, base), token, pubkey, channelId));
+	let last;
+	const look = () => {
+		const focused = deps.focus.snapshot();
+		const key = focused === void 0 ? void 0 : `${focused.scope.viewer}|${focused.scope.communityOrigin}|${focused.channelId}`;
+		if (key === last) return;
+		last = key;
+		if (focused === void 0 || focused.channelId === "") return;
+		const community = communityOf(focused.scope.communityOrigin);
+		const owner = focused.scope.viewer;
+		const session = deps.store.session(scopeOf(community, owner));
+		if (session === void 0 || session.pubkey !== owner || session.expiresAt - MARGIN_MS <= deps.now()) return;
+		const base = STAGES[stageFor(community, (deps.override ?? readOverride)())].api;
+		for (const [pubkey, entry] of Object.entries(deps.store.machines())) {
+			if (entry.community !== community || entry.product !== "personal") continue;
+			ask(base, session.token, pubkey, focused.channelId).then((woke) => {
+				if (woke) deps.waking.mark(pubkey, deps.now());
+			}).catch(() => void 0);
+		}
+	};
+	const stop = deps.focus.subscribe(look);
+	look();
+	return stop;
+}
+// src/ui/Waking.tsx
+var WAKING_WORDS = {
+	title: "GHOST PROTOCOL",
+	coming: "COMING ONLINE",
+	online: "ONLINE",
+	/** What a screen reader hears. */
+	label: (phase) => phase === "coming" ? "GHOST Protocol is coming online" : "GHOST Protocol is online"
+};
+/**
+* Which card the tab shows, if any, for a machine known to be a personal agent's (`product` "personal"; Ripper's, the content machine's and one
+* whose product nobody says get none): coming online while the machine is starting, or for WAKING_MS after this computer started it and before
+* it reports; online once it has reported since that start, within the same span; none otherwise.
+*/
+function wakingPhase(product, machine, since, now, spanMs) {
+	if (product !== "personal" || machine === void 0) return void 0;
+	if (machine.state === "starting") return "coming";
+	if (machine.state !== "running" || since === void 0 || now - since > spanMs) return void 0;
+	return machine.lastSeenAt !== null && machine.lastSeenAt >= since ? "online" : "coming";
+}
+function WakingCard({ phase }) {
+	return /* @__PURE__ */ React.createElement("div", {
+		className: "gp-waking",
+		"data-gp": "waking",
+		"data-phase": phase,
+		role: "status",
+		"aria-label": WAKING_WORDS.label(phase)
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "gp-waking-title",
+		"aria-hidden": "true"
+	}, WAKING_WORDS.title), /* @__PURE__ */ React.createElement("span", {
+		className: "gp-waking-line",
+		"aria-hidden": "true"
+	}, phase === "coming" ? WAKING_WORDS.coming : WAKING_WORDS.online, phase === "coming" && /* @__PURE__ */ React.createElement("span", { className: "gp-waking-dots" })), /* @__PURE__ */ React.createElement("span", {
+		className: "gp-waking-bar",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("span", null)));
+}
 // src/ui/ContentTab.tsx
 var PLATFORM_NAMES = {
 	instagram: "Instagram",
@@ -4761,13 +4875,15 @@ function machineProduct(agent, store, machine) {
 }
 /**
 * Whether the tab shows Social accounts and Videos: they are Ripper's (and the retired content machine's), and a personal agent has neither,
-* so it keeps Machine and Claude only. A machine whose product nobody says shows them once the service has answered without one, as before.
+* so it keeps Machine and Claude only. A machine whose product nobody says (not the service, not its config, not this computer's record)
+* shows neither: Ripper's sections are shown only to a machine known to be Ripper's or a content machine's.
 */
-var hasMedia = (product, machine) => product === "ripper" || product === "content" || product === void 0 && machine !== void 0 && machine.product === null;
+var hasMedia = (product) => product === "ripper" || product === "content";
 var messageOf = (error) => error instanceof Error ? error.message : String(error);
 var when = (ms) => ms === null || ms <= 0 ? "" : new Date(ms).toLocaleString();
-/** How often the tab looks at the machine again while it is open. */
+/** How often the tab looks at the machine again while it is open, and while it is coming online. */
 var LOOK_MS = 2e4;
+var WAKING_LOOK_MS = 5e3;
 function createContentTab(deps) {
 	const { host, relay, store } = deps;
 	const now = deps.now ?? (() => Date.now());
@@ -4782,6 +4898,14 @@ function createContentTab(deps) {
 		const [look, setLook] = React.useState(0);
 		const [cancelStep, setCancelStep] = React.useState("idle");
 		const [cancelProblem, setCancelProblem] = React.useState("");
+		const [since, setSince] = React.useState(() => deps.waking?.since(agent.pubkey));
+		React.useEffect(() => {
+			const waking = deps.waking;
+			if (waking === void 0) return;
+			setSince(waking.since(agent.pubkey));
+			return waking.subscribe(() => setSince(waking.since(agent.pubkey)));
+		}, [agent.pubkey]);
+		const phase = wakingPhase(machineProduct(agent, store, machine), machine, since, now(), WAKING_MS);
 		const machineDeps = {
 			host,
 			store,
@@ -4815,7 +4939,7 @@ function createContentTab(deps) {
 				setProblem("");
 			}).catch((error) => !gone && setProblem(messageOf(error)));
 			read();
-			const timer = setInterval(() => void read(), LOOK_MS);
+			const timer = setInterval(() => void read(), phase === "coming" ? WAKING_LOOK_MS : LOOK_MS);
 			return () => {
 				gone = true;
 				clearInterval(timer);
@@ -4824,21 +4948,23 @@ function createContentTab(deps) {
 			ownerOk,
 			community,
 			pubkey,
-			look
+			look,
+			phase === "coming",
+			since
 		]);
-		const media = hasMedia(machineProduct(agent, store, machine), machine);
+		const media = hasMedia(machineProduct(agent, store, machine));
 		if (!ownerOk || community === void 0) return /* @__PURE__ */ React.createElement("p", {
 			className: "gp-create gp-hint",
 			role: "status",
 			"data-gp": "content-tab-signed-out"
-		}, "Sign in to this agent’s community as its owner to see its content machine.");
+		}, "Sign in to this agent’s community as its owner to see its machine.");
 		return /* @__PURE__ */ React.createElement("div", {
 			className: "gp-root gp-in-tab",
 			"data-gp": "content-tab"
 		}, /* @__PURE__ */ React.createElement("section", {
 			className: "gp-create",
 			"aria-label": "Machine"
-		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Machine"), /* @__PURE__ */ React.createElement("p", {
+		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Machine"), phase !== void 0 && /* @__PURE__ */ React.createElement(WakingCard, { phase }), /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
 			role: "status",
 			"data-gp": "machine-state"
@@ -5214,6 +5340,65 @@ var CREATE_CSS = `
 .gp-files { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .gp-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .gp-file-name { overflow-wrap: anywhere; min-width: 0; }
+
+/* The create form's own card, in the product's brand (its design system's colours and type, copied, and its wordmark as it is): a dark card in
+   either theme, so it reads the same in Buzz's light and dark modes. Buzz's own harness control stays outside it, on Buzz's surface. Fonts are
+   named, never fetched: a computer without Chakra Petch or Share Tech Mono shows the next font of each stack. */
+.gp-brand-card {
+  --mt-void: #06060a; --mt-surface: #0a0a0f; --mt-gun: #12161c; --mt-rule: #1e242c; --mt-rule-2: #2b333d;
+  --mt-fg: #e9eef4; --mt-fg-2: #a7b2be; --mt-fg-3: #8290a0;
+  --mt-cyan: #00d4ff; --mt-cyan-bright: #4aeaff; --mt-cyan-wash: rgba(0, 212, 255, 0.07); --mt-cyan-line: rgba(0, 212, 255, 0.32); --mt-bad: #ff6b5e;
+  --mt-display: "Chakra Petch", "Segoe UI", Helvetica, sans-serif;
+  --mt-mono: "Share Tech Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --gp-ink: var(--mt-fg); --gp-muted: var(--mt-fg-2); --gp-line: var(--mt-rule-2); --gp-focus: var(--mt-cyan); --gp-hover: var(--mt-cyan-wash);
+  display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px 18px 18px; border: 1px solid var(--mt-rule); border-radius: 4px;
+  background: var(--mt-void); color: var(--mt-fg);
+}
+.gp-brand-card .gp-brand { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding-bottom: 12px; border-bottom: 1px solid var(--mt-cyan-line); }
+.gp-brand-card .gp-wordmark { display: block; line-height: 0; }
+.gp-brand-card .gp-wordmark svg { display: block; height: 18px; width: auto; max-width: 100%; }
+.gp-brand-card .gp-brand-line { font-family: var(--mt-mono); font-size: 11px; letter-spacing: 0.16em; color: var(--mt-cyan); }
+.gp-brand-card .gp-create-group { padding-top: 12px; border-top-color: var(--mt-rule); gap: 8px; }
+.gp-brand-card .gp-create-group legend { font-family: var(--mt-mono); font-weight: 400; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--mt-fg-3); padding-bottom: 2px; }
+.gp-brand-card .gp-question { font-family: var(--mt-display); font-weight: 600; letter-spacing: 0.01em; }
+.gp-brand-card .gp-choice { padding: 8px 10px; border: 1px solid var(--mt-rule); border-radius: 3px; background: var(--mt-surface); transition: border-color 120ms ease, background-color 120ms ease; }
+.gp-brand-card .gp-choice:hover { border-color: var(--mt-cyan-line); }
+.gp-brand-card .gp-choice:has(input:checked) { border-color: var(--mt-cyan); background: var(--mt-cyan-wash); }
+.gp-brand-card .gp-choice:has(input:checked) > span { color: var(--mt-fg); }
+.gp-brand-card .gp-choice > span { font-family: var(--mt-display); font-weight: 500; letter-spacing: 0.02em; }
+.gp-brand-card .gp-choice + .gp-detail { margin: -4px 0 4px 12px; color: var(--mt-fg-2); }
+.gp-brand-card input[type="radio"], .gp-brand-card input[type="checkbox"] { accent-color: var(--mt-cyan); }
+.gp-brand-card .gp-input { height: 32px; background: var(--mt-gun); border-color: var(--mt-rule-2); color: var(--mt-fg); font-family: var(--mt-mono); }
+.gp-brand-card .gp-input:focus { border-color: var(--mt-cyan); outline: none; box-shadow: 0 0 0 1px var(--mt-cyan-line); }
+.gp-brand-card .gp-button { border-color: var(--mt-cyan-line); color: var(--mt-cyan-bright); font-family: var(--mt-display); font-weight: 600; letter-spacing: 0.04em; }
+.gp-brand-card .gp-button:hover:not(:disabled) { background: var(--mt-cyan-wash); border-color: var(--mt-cyan); }
+.gp-brand-card a { color: var(--mt-cyan); }
+.gp-brand-card code { color: var(--mt-cyan-bright); font-family: var(--mt-mono); }
+.gp-brand-card .gp-problem { color: var(--mt-bad); }
+.gp-brand-card .gp-login, .gp-brand-card .gp-refused { border-color: var(--mt-rule-2); background: var(--mt-surface); }
+@media (prefers-reduced-motion: reduce) { .gp-brand-card .gp-choice { transition: none; } }
+/* The waking animation (src/ui/Waking.tsx): the brand card's colours and type, a bar that scans and dots that count while the machine comes
+   up, a steady glow once it is online. With reduced motion on, nothing moves: the bar is whole and the dots are still. */
+.gp-waking {
+  --mt-void: #06060a; --mt-rule: #1e242c; --mt-fg: #e9eef4; --mt-cyan: #00d4ff; --mt-cyan-line: rgba(0, 212, 255, 0.32);
+  --mt-display: "Chakra Petch", "Segoe UI", Helvetica, sans-serif;
+  --mt-mono: "Share Tech Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 14px 18px; border: 1px solid var(--mt-rule); border-radius: 4px;
+  background: var(--mt-void); color: var(--mt-fg);
+}
+.gp-waking-title { font-family: var(--mt-display); font-weight: 600; font-size: 18px; letter-spacing: 0.08em; color: var(--mt-cyan); }
+.gp-waking-line { font-family: var(--mt-mono); font-size: 12px; letter-spacing: 0.16em; }
+.gp-waking-dots::after { content: ""; display: inline-block; width: 3ch; text-align: left; animation: gp-waking-dots 1.2s steps(4, end) infinite; }
+.gp-waking-bar { position: relative; display: block; height: 3px; overflow: hidden; background: var(--mt-rule); }
+.gp-waking-bar > span { position: absolute; top: 0; bottom: 0; left: 0; width: 18%; background: var(--mt-cyan); animation: gp-waking-scan 1.3s ease-in-out infinite alternate; }
+.gp-waking[data-phase="online"] .gp-waking-bar > span { width: 100%; animation: gp-waking-glow 1.6s ease-in-out infinite alternate; }
+@keyframes gp-waking-scan { from { left: 0; } to { left: 82%; } }
+@keyframes gp-waking-glow { from { opacity: 1; } to { opacity: 0.6; } }
+@keyframes gp-waking-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+@media (prefers-reduced-motion: reduce) {
+  .gp-waking-bar > span, .gp-waking[data-phase="online"] .gp-waking-bar > span { animation: none; width: 100%; left: 0; opacity: 1; }
+  .gp-waking-dots::after { animation: none; content: "..."; }
+}
 `;
 // src/ui/icons.ts
 /**
@@ -5965,6 +6150,8 @@ var inject = [
 ];
 /** The id in manifest.json: Buzz keys an agent type `<plugin id>/<type id>`. A unit test holds the two equal. */
 var PLUGIN_ID = "megatech.ghost-protocol";
+/** The tab of a personal agent, on this computer or hosted: the brand's name, in capitals. */
+var TAB_TITLE = "GHOST PROTOCOL";
 function apply(ctx) {
 	provideReact(ctx.react);
 	ctx.effect(() => {
@@ -6031,7 +6218,7 @@ function apply(ctx) {
 	const machine = (agent) => isContent(agent.config) || typeof agent.pubkey === "string" && content.machine(agent.pubkey) !== void 0;
 	ctx.agents.registerTab({
 		id: "ghost-protocol",
-		title: "GHOST Protocol",
+		title: TAB_TITLE,
 		component: createAgentTab(ctx.host, book, {
 			is: (agent) => agent.type === `${PLUGIN_ID}/${BRIDGE_TYPE_ID}`,
 			slug: (agent) => bridgedSlug(agent),
@@ -6041,11 +6228,25 @@ function apply(ctx) {
 		}, folders),
 		when: (agent) => ours(agent) && !machine(agent)
 	});
-	const personal = (agent) => machineProduct(agent, content) === "personal";
+	const personal = (agent) => {
+		const product = machineProduct(agent, content);
+		return product !== "ripper" && product !== "content";
+	};
+	const waking = createWaking();
+	if (typeof ctx.inject === "function") ctx.inject(["conversationFocus"], (scope) => {
+		scope.effect(() => wakeOnOpen({
+			focus: scope.conversationFocus,
+			host: ctx.host,
+			store: content,
+			waking,
+			now: () => Date.now()
+		}));
+	});
 	const machineTab = createContentTab({
 		host: ctx.host,
 		relay: ctx.relay,
-		store: content
+		store: content,
+		waking
 	});
 	ctx.agents.registerTab({
 		id: "content-machine",
@@ -6055,9 +6256,9 @@ function apply(ctx) {
 	});
 	ctx.agents.registerTab({
 		id: "personal-machine",
-		title: "Machine",
+		title: TAB_TITLE,
 		component: machineTab,
 		when: (agent) => ours(agent) && machine(agent) && personal(agent)
 	});
 }
-export { PLUGIN_ID, apply, inject };
+export { PLUGIN_ID, TAB_TITLE, apply, inject };
