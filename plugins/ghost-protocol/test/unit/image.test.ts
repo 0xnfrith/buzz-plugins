@@ -58,8 +58,8 @@ describe("the image the plugin may use is pinned by tag and digest", () => {
     ]) expect(PINNED_IMAGE.test(image), JSON.stringify(image)).toBe(false);
   });
 
-  it("is the public image at v0.23.16, by the digest that release pins (the pin is made once the release is promoted)", () => {
-    expect(IMAGE).toBe("ghcr.io/0xnfrith/ghost-protocol:0.23.16@sha256:4494f53666cfd676acc9149717c91e6b6bfe526e24f544071173522719f6312c");
+  it("is the public image at v0.23.17, by the digest that release pins (the pin is made once the release is promoted)", () => {
+    expect(IMAGE).toBe("ghcr.io/0xnfrith/ghost-protocol:0.23.17@sha256:e9dd79770a7fc8af08453bef9d7c4f551a7e9af747c6e56ecb351dd86a4ec212");
     expect(PINNED_IMAGE.test(IMAGE)).toBe(true);
   });
 });

@@ -716,7 +716,7 @@ var manifest_default = {
 			{
 				"id": "pull",
 				"program": "docker",
-				"args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.23.16@sha256:4494f53666cfd676acc9149717c91e6b6bfe526e24f544071173522719f6312c"]
+				"args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.23.17@sha256:e9dd79770a7fc8af08453bef9d7c4f551a7e9af747c6e56ecb351dd86a4ec212"]
 			},
 			{
 				"id": "run-init",
@@ -1107,7 +1107,7 @@ var PINNED_IMAGE = /^(?!.*\/ghost-protocol:latest@)[a-z0-9]+(?:[.-][a-z0-9]+)*(?
 * tag tells a person which version it is; the digest is what Docker checks, and a tag can be moved after it was tested where a digest
 * cannot. A bare tag and a bare digest are refused: the image is then an empty name, so the pull does not begin with the words the manifest
 * declares and Create stops before it runs anything. The manifest names the public image `ghcr.io/0xnfrith/ghost-protocol` at version
-* 0.23.16 by the digest that release pins. The pin is made after the release is promoted from a pre-release, so the plain `0.23.16` tag
+* 0.23.17 by the digest that release pins. The pin is made after the release is promoted from a pre-release, so the plain `0.23.17` tag
 * exists too, and Docker finds the image by its digest. A new release is a new tag and digest in that one entry.
 */
 var IMAGE = pinnedOrNothing((manifest_default.host.processes.find((process) => process.id === "pull")?.args ?? [])[1]);
