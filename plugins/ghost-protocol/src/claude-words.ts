@@ -32,7 +32,8 @@ export const GUIDE = {
   subscription: "A Claude subscription is a paid Claude plan: Pro, Max, Ultra, Team or Enterprise. The free plan does not include Claude Code, so it is not enough.",
   plans: "See the plans",
   token: {
-    title: "Option 1 (recommended): paste a setup token",
+    title: "Option 2: paste a setup token (no claude.ai connectors)",
+    why: "Use this only if you cannot sign in at an address. Claude does not load your claude.ai connectors for an agent signed in with a setup token.",
     terminal: "Open a terminal on your own computer: Terminal on a Mac or Linux, PowerShell on Windows, or your WSL window. Not a terminal inside Docker.",
     check: "Check whether Claude Code is installed:",
     checkOk: "If it prints a version number, go on to step 2.",
@@ -50,8 +51,8 @@ export const GUIDE = {
     fails: `If Claude refuses the token, you see "Claude did not accept that token" and GHOST Protocol's code ${CODES.token}. The field empties either way. Make a new token and paste it.`,
   },
   login: {
-    title: "Option 2: sign in at an address",
-    why: "Use this if you cannot run the terminal command above.",
+    title: "Option 1 (recommended): sign in at an address",
+    why: "This is Claude's own full sign-in, and the way your claude.ai connectors load in the agent. It needs no terminal.",
     press: "Press Sign in with an address. The agent gives an address.",
     open: "Open the address and sign in to Claude in your browser. Claude then shows a code.",
     code: "Copy the code, paste it into the box under the address, and press Continue.",

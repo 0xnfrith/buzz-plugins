@@ -34,8 +34,8 @@ export type Parts = Readonly<{ CreateConfiguration: ComponentType<ConfigurationP
 export const tokenFit = (token: string): boolean => token.trim() !== "" && !/\s/.test(token.trim());
 
 const WAYS: Readonly<Record<ClaudeWay, { label: string }>> = {
-  token: { label: "Paste a setup token" },
-  login: { label: "Sign in with an address" },
+  token: { label: "Paste a setup token (no claude.ai connectors)" },
+  login: { label: "Sign in with an address (recommended)" },
 };
 /** The two ways to sign in to Claude, the leading one first. */
 export const waysFor = (leads: ClaudeWay): readonly ClaudeWay[] => (leads === "token" ? ["token", "login"] : ["login", "token"]);
@@ -119,7 +119,7 @@ export function createParts(progress: Progress, secrets: Secrets, ContentForm?: 
               {config.claudeWay === "token" ? (
                 <div className="gp-create-fields">
                   <p className="gp-hint">
-                    Run <code>claude setup-token</code> in a terminal and paste the token here. It goes to the agent and nowhere else: this plugin does not store it.
+                    Run <code>claude setup-token</code> in a terminal and paste the token here. It goes to the agent and nowhere else: this plugin does not store it. With a setup token, your claude.ai connectors do not load in the agent: sign in at an address for them.
                   </p>
                   <input
                     className="gp-input"
@@ -133,7 +133,7 @@ export function createParts(progress: Progress, secrets: Secrets, ContentForm?: 
                   />
                 </div>
               ) : (
-                <p className="gp-hint">Once the agent is made, open it and sign in at an address from its GHOST Protocol tab.</p>
+                <p className="gp-hint">Once the agent is made, open it and sign in at an address from its GHOST Protocol tab. This way your claude.ai connectors load in the agent.</p>
               )}
             </fieldset>
 

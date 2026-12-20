@@ -41,10 +41,12 @@ test("an agent that waits for Claude says Claude: not active and shows the guide
   await expect(tokenWay).toContainText("Terminal on a Mac or Linux, PowerShell on Windows, or your WSL window.");
   expect(await claude.evaluate((element) => element.innerText.includes("`"))).toBe(false);
 
-  // The token's way leads, the address's way follows.
-  await expect(tokenWay.getByRole("heading")).toHaveText("Option 1 (recommended): paste a setup token");
-  await expect(loginWay.getByRole("heading")).toHaveText("Option 2: sign in at an address");
-  const [first, second] = await Promise.all([tokenWay.boundingBox(), loginWay.boundingBox()]);
+  // The address's way leads, the token's way follows.
+  await expect(loginWay.getByRole("heading")).toHaveText("Option 1 (recommended): sign in at an address");
+  await expect(tokenWay.getByRole("heading")).toHaveText("Option 2: paste a setup token (no claude.ai connectors)");
+  await expect(loginWay).toContainText("claude.ai connectors load");
+  await expect(tokenWay).toContainText("Use this only if you cannot sign in at an address.");
+  const [first, second] = await Promise.all([loginWay.boundingBox(), tokenWay.boundingBox()]);
   expect(first.y).toBeLessThan(second.y);
 
   // The steps are numbered (the text says "go on to step 2"), though the app's own styles take the numbers off lists.

@@ -10,8 +10,8 @@ import { createProgress, createSecrets } from "../../src/gp/progress";
 // it holds, and a test can say what each value does.
 
 describe("the way Claude leads with", () => {
-  it("is the setup token's, until the sign-in by address is proven (GHOST Protocol's decision)", () => {
-    expect(CLAUDE_LEADS).toBe("token");
+  it("is the sign-in by address, the one way the owner's claude.ai connectors load; the setup token is the fallback", () => {
+    expect(CLAUDE_LEADS).toBe("login");
   });
 
   it("is the starting choice of a new agent, and the first of the two choices on the form", () => {

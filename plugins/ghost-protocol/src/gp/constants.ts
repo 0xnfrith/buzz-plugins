@@ -38,11 +38,13 @@ export const UPDATER_COMMAND: readonly string[] = ["updater"];
 
 /**
  * Which Claude sign-in the form leads with. Both are built; GP says which is the first choice.
- * - "login": the form shows an address from `gp claude login`, the person signs in there and pastes the code back.
- * - "token": the person pastes a setup token they made with `claude setup-token`.
+ * - "login": the form shows an address from `gp claude login`, the person signs in there and pastes the code back. This is Claude Code's
+ *   own full sign-in, and the one way the person's claude.ai connectors load in the agent.
+ * - "token": the person pastes a setup token they made with `claude setup-token`. Claude Code's documentation says such a token cannot
+ *   load claude.ai connectors, so it is the fallback, for someone who cannot sign in at an address.
  */
 export type ClaudeWay = "login" | "token";
-export const CLAUDE_LEADS: ClaudeWay = "token";
+export const CLAUDE_LEADS: ClaudeWay = "login";
 
 /** The words the interface and the brief fix; the three that the status screen shows too are its own constants. */
 export const WORDS = {

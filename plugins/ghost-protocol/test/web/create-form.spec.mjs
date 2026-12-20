@@ -34,15 +34,19 @@ test("the type is in the Harness list as Megatech, and its form asks the three t
   await expect(form(page).getByText(QUESTION, { exact: true })).toBeVisible();
   await expect(form(page).getByRole("radio", { name: "Yes", exact: true })).not.toBeChecked();
   await expect(form(page).getByRole("radio", { name: "No", exact: true })).not.toBeChecked();
-  // Both ways to sign in are offered, and the token's way leads.
-  await expect(form(page).getByRole("radio", { name: "Paste a setup token" })).toBeChecked();
-  await expect(form(page).getByRole("radio", { name: "Sign in with an address" })).not.toBeChecked();
+  // Both ways to sign in are offered, and the address's way leads, first and chosen; the token's says it brings no claude.ai connectors.
+  await expect(form(page).getByRole("radio", { name: "Sign in with an address (recommended)" })).toBeChecked();
+  await expect(form(page).getByRole("radio", { name: "Paste a setup token (no claude.ai connectors)" })).not.toBeChecked();
+  const ways = await form(page).locator('input[name="gp-claude"]').evaluateAll((inputs) => inputs.map((input) => input.value));
+  expect(ways).toEqual(["login", "token"]);
   await shot(page, "form-1-empty");
 
   const submit = dialog.getByRole("button", { name: "Create agent" });
   await dialog.getByPlaceholder("Name").fill("Maple");
   await expect(submit).toBeDisabled();
   await dialog.getByRole("radio", { name: "Yes", exact: true }).check();
+  await expect(submit).toBeEnabled(); // the address's way needs nothing before Create
+  await dialog.getByRole("radio", { name: "Paste a setup token" }).check();
   await expect(submit).toBeDisabled(); // no token yet
   await dialog.getByLabel("Claude setup token").fill("two words");
   await expect(submit).toBeDisabled();
