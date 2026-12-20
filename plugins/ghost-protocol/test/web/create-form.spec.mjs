@@ -343,7 +343,8 @@ test("a new dialog starts clean: no steps and no sign-in carried over from the a
   await expect(progress(page)).toHaveCount(0);
   await second.getByPlaceholder("Name").fill("Birch");
   await second.getByRole("radio", { name: "No", exact: true }).check();
-  // The earlier agent's sign-in is not this one's: without a token, Create is held back.
+  // The earlier agent's sign-in is not this one's: the token's way, with no token, holds Create back.
+  await second.getByRole("radio", { name: "Paste a setup token" }).check();
   await expect(second.getByRole("button", { name: "Create agent" })).toBeDisabled();
 });
 

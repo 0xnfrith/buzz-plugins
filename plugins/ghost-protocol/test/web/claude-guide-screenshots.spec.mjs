@@ -4,7 +4,7 @@
 //
 // An agent called Maple is made through the create form against the fake `docker` (test/fake-docker), with its Claude sign-in left for later,
 // and its GHOST Protocol tab opened:
-//   claude-guide-not-active    the Claude section as it opens: Claude: not active, the guide, down to the step that makes the token.
+//   claude-guide-not-active    the Claude section as it opens: Claude: not active, the guide, down to the end of option 1, the sign-in at an address.
 //   claude-guide-token-refused the paste step, after the fake refused a token: GHOST Protocol's own code and line, and the field empty.
 //   claude-guide-active        the whole tab after the fake took a token: the status screen saying Running, and Claude: active.
 // All of it is the harness's fixture data and the fake's: the agent, the relay and the version are made up, and the token is a made-up string
@@ -69,9 +69,9 @@ test("the Claude guide: not active, a token that is refused, and active", async 
   await page.mouse.move(0, 0);
   await animationsSettled(tab, { subtree: true });
 
-  // Not active, with the guide: from the top of the section down to the end of the step that makes the token.
+  // Not active, with the guide: from the top of the section down to the end of option 1, the sign-in at an address, which leads.
   const section = await claude.boundingBox();
-  const made = await tokenWay.locator("li").nth(1).boundingBox();
+  const made = await claude.locator('[data-gp="guide-login"]').boundingBox();
   await shot(page, "claude-guide-not-active", { clip: crop(section, made.y + made.height + 8) });
 
   // A token that is refused: from the step that takes the token down to GHOST Protocol's own line under it.
@@ -80,9 +80,11 @@ test("the Claude guide: not active, a token that is refused, and active", async 
   const refusal = tokenWay.locator('[data-gp="claude-problem"]');
   await expect(refusal).toContainText("GHOST Protocol said: The Claude token was not accepted. (claude-token-invalid)");
   await expect(tokenWay.getByLabel("Claude setup token")).toHaveValue("");
+  // Option 2 sits under option 1, low in the tab's own scrolling area: its end is brought into view before it is measured.
+  await refusal.scrollIntoViewIfNeeded();
   await page.mouse.move(0, 0);
   await animationsSettled(tab, { subtree: true });
-  // The refusal sits under the list, so the picture is as wide as the whole of option 1, and starts at the paste step's line.
+  // The refusal sits under the list, so the picture is as wide as the whole of option 2, and starts at the paste step's line.
   const way = await tokenWay.boundingBox();
   const paste = await tokenWay.locator("li").nth(2).boundingBox();
   const said = await refusal.boundingBox();
