@@ -1,5 +1,5 @@
-// The guide in the agent's tab for someone whose agent has no Claude sign-in: what a Claude subscription is, the token's way first (install
-// Claude Code, make a token, paste it), and the address's way second. Each command is in a copy block, and each way says what success and
+// The guide in the agent's tab for someone whose agent has no Claude sign-in: what a Claude subscription is, the address's way first (the one that
+// loads the person's claude.ai connectors), and the token's way second (install Claude Code, make a token, paste it). Each command is in a copy block, and each way says what success and
 // what its failure look like. This draws and holds nothing: the field's text, the buttons and the sign-in box come from the panel
 // (src/ui/ClaudePanel.tsx), which runs the commands.
 import type { ReactNode } from "react";
@@ -52,8 +52,35 @@ export function ClaudeGuide({ busy, token, onToken, canSend, onSend, onStartLogi
         {GUIDE.subscription} <Link href={LINKS.plans}>{GUIDE.plans}</Link>
       </p>
 
+      <section className="gp-way" aria-labelledby="gp-way-login" data-gp="guide-login">
+        <h4 id="gp-way-login">{GUIDE.login.title}</h4>
+        <p className="gp-hint">{GUIDE.login.why}</p>
+        <ol>
+          <li>
+            <p>{GUIDE.login.press}</p>
+            <div className="gp-row">
+              <button type="button" className="gp-button" disabled={busy} onClick={onStartLogin}>
+                {GUIDE.login.start}
+              </button>
+            </div>
+          </li>
+          <li>
+            <p>{GUIDE.login.open}</p>
+          </li>
+          <li>
+            <p>{GUIDE.login.code}</p>
+          </li>
+        </ol>
+        {login}
+        <Refusal failure={failure} way="login" />
+        <p className="gp-hint" data-gp="guide-login-expect">
+          {GUIDE.login.works} {GUIDE.login.fails}
+        </p>
+      </section>
+
       <section className="gp-way" aria-labelledby="gp-way-token" data-gp="guide-token">
         <h4 id="gp-way-token">{GUIDE.token.title}</h4>
+        <p className="gp-hint">{GUIDE.token.why}</p>
         <ol>
           <li>
             <p>{GUIDE.token.terminal}</p>
@@ -96,32 +123,6 @@ export function ClaudeGuide({ busy, token, onToken, canSend, onSend, onStartLogi
         <Refusal failure={failure} way="token" />
         <p className="gp-hint" data-gp="guide-token-expect">
           {GUIDE.token.works} {GUIDE.token.fails}
-        </p>
-      </section>
-
-      <section className="gp-way" aria-labelledby="gp-way-login" data-gp="guide-login">
-        <h4 id="gp-way-login">{GUIDE.login.title}</h4>
-        <p className="gp-hint">{GUIDE.login.why}</p>
-        <ol>
-          <li>
-            <p>{GUIDE.login.press}</p>
-            <div className="gp-row">
-              <button type="button" className="gp-button" disabled={busy} onClick={onStartLogin}>
-                {GUIDE.login.start}
-              </button>
-            </div>
-          </li>
-          <li>
-            <p>{GUIDE.login.open}</p>
-          </li>
-          <li>
-            <p>{GUIDE.login.code}</p>
-          </li>
-        </ol>
-        {login}
-        <Refusal failure={failure} way="login" />
-        <p className="gp-hint" data-gp="guide-login-expect">
-          {GUIDE.login.works} {GUIDE.login.fails}
         </p>
       </section>
     </div>

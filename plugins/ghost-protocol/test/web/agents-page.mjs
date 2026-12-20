@@ -90,7 +90,11 @@ export async function fill(dialog, { name = "Maple", update = "Yes", way = "toke
   await dialog.getByPlaceholder("Name").fill(name);
   if (update) await dialog.getByRole("radio", { name: update, exact: true }).check();
   if (way === "login") await dialog.getByRole("radio", { name: "Sign in with an address" }).check();
-  else if (token !== undefined) await dialog.getByLabel("Claude setup token").fill(token);
+  else {
+    // The address's way leads: the token's is chosen first.
+    await dialog.getByRole("radio", { name: "Paste a setup token" }).check();
+    if (token !== undefined) await dialog.getByLabel("Claude setup token").fill(token);
+  }
 }
 
 export const create = async (page, dialog) => {

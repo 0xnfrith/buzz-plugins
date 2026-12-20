@@ -1119,7 +1119,7 @@ function pinnedOrNothing(image) {
 * GHOST Protocol has fixed as `updater --target gp-<slug>`.
 */
 var UPDATER_COMMAND = ["updater"];
-var CLAUDE_LEADS = "token";
+var CLAUDE_LEADS = "login";
 /** The words the interface and the brief fix; the three that the status screen shows too are its own constants. */
 var WORDS = {
 	selfUpdateQuestion: "Let GHOST Protocol update itself? It needs control of Docker to swap in new versions. You can say no and update by hand.",
@@ -2627,7 +2627,8 @@ var GUIDE = {
 	subscription: "A Claude subscription is a paid Claude plan: Pro, Max, Ultra, Team or Enterprise. The free plan does not include Claude Code, so it is not enough.",
 	plans: "See the plans",
 	token: {
-		title: "Option 1 (recommended): paste a setup token",
+		title: "Option 2: paste a setup token (no claude.ai connectors)",
+		why: "Use this only if you cannot sign in at an address. Claude does not load your claude.ai connectors for an agent signed in with a setup token.",
 		terminal: "Open a terminal on your own computer: Terminal on a Mac or Linux, PowerShell on Windows, or your WSL window. Not a terminal inside Docker.",
 		check: "Check whether Claude Code is installed:",
 		checkOk: "If it prints a version number, go on to step 2.",
@@ -2645,8 +2646,8 @@ var GUIDE = {
 		fails: `If Claude refuses the token, you see "Claude did not accept that token" and GHOST Protocol's code ${CODES.token}. The field empties either way. Make a new token and paste it.`
 	},
 	login: {
-		title: "Option 2: sign in at an address",
-		why: "Use this if you cannot run the terminal command above.",
+		title: "Option 1 (recommended): sign in at an address",
+		why: "This is Claude's own full sign-in, and the way your claude.ai connectors load in the agent. It needs no terminal.",
 		press: "Press Sign in with an address. The agent gives an address.",
 		open: "Open the address and sign in to Claude in your browser. Claude then shows a code.",
 		code: "Copy the code, paste it into the box under the address, and press Continue.",
@@ -3100,8 +3101,8 @@ function Brand() {
 /** A token is one word: it is whatever `claude setup-token` printed, with no space in it. */
 var tokenFit = (token) => token.trim() !== "" && !/\s/.test(token.trim());
 var WAYS = {
-	token: { label: "Paste a setup token" },
-	login: { label: "Sign in with an address" }
+	token: { label: "Paste a setup token (no claude.ai connectors)" },
+	login: { label: "Sign in with an address (recommended)" }
 };
 /** The two ways to sign in to Claude, the leading one first. */
 var waysFor = (leads) => leads === "token" ? ["token", "login"] : ["login", "token"];
@@ -3183,7 +3184,7 @@ function createParts(progress, secrets, ContentForm, folders) {
 				...config,
 				claudeWay: way
 			})
-		}), /* @__PURE__ */ React.createElement("span", null, WAYS[way].label))), config.claudeWay === "token" ? /* @__PURE__ */ React.createElement("div", { className: "gp-create-fields" }, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Run ", /* @__PURE__ */ React.createElement("code", null, "claude setup-token"), " in a terminal and paste the token here. It goes to the agent and nowhere else: this plugin does not store it."), /* @__PURE__ */ React.createElement("input", {
+		}), /* @__PURE__ */ React.createElement("span", null, WAYS[way].label))), config.claudeWay === "token" ? /* @__PURE__ */ React.createElement("div", { className: "gp-create-fields" }, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Run ", /* @__PURE__ */ React.createElement("code", null, "claude setup-token"), " in a terminal and paste the token here. It goes to the agent and nowhere else: this plugin does not store it. With a setup token, your claude.ai connectors do not load in the agent: sign in at an address for them."), /* @__PURE__ */ React.createElement("input", {
 			className: "gp-input",
 			type: "password",
 			autoComplete: "off",
@@ -3192,7 +3193,7 @@ function createParts(progress, secrets, ContentForm, folders) {
 			value: token,
 			disabled,
 			onChange: (event) => secrets.setToken(event.target.value)
-		})) : /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Once the agent is made, open it and sign in at an address from its GHOST Protocol tab.")), folders ? /* @__PURE__ */ React.createElement(FoldersField, {
+		})) : /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, "Once the agent is made, open it and sign in at an address from its GHOST Protocol tab. This way your claude.ai connectors load in the agent.")), folders ? /* @__PURE__ */ React.createElement(FoldersField, {
 			fh: folders,
 			value: config.folders ?? [],
 			onChange: (next) => onChange({
@@ -3297,9 +3298,24 @@ function ClaudeGuide({ busy, token, onToken, canSend, onSend, onStartLogin, logi
 		"data-gp": "guide"
 	}, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, GUIDE.intro), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, GUIDE.subscription, " ", /* @__PURE__ */ React.createElement(Link, { href: LINKS.plans }, GUIDE.plans)), /* @__PURE__ */ React.createElement("section", {
 		className: "gp-way",
+		"aria-labelledby": "gp-way-login",
+		"data-gp": "guide-login"
+	}, /* @__PURE__ */ React.createElement("h4", { id: "gp-way-login" }, GUIDE.login.title), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, GUIDE.login.why), /* @__PURE__ */ React.createElement("ol", null, /* @__PURE__ */ React.createElement("li", null, /* @__PURE__ */ React.createElement("p", null, GUIDE.login.press), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "gp-button",
+		disabled: busy,
+		onClick: onStartLogin
+	}, GUIDE.login.start))), /* @__PURE__ */ React.createElement("li", null, /* @__PURE__ */ React.createElement("p", null, GUIDE.login.open)), /* @__PURE__ */ React.createElement("li", null, /* @__PURE__ */ React.createElement("p", null, GUIDE.login.code))), login, /* @__PURE__ */ React.createElement(Refusal, {
+		failure,
+		way: "login"
+	}), /* @__PURE__ */ React.createElement("p", {
+		className: "gp-hint",
+		"data-gp": "guide-login-expect"
+	}, GUIDE.login.works, " ", GUIDE.login.fails)), /* @__PURE__ */ React.createElement("section", {
+		className: "gp-way",
 		"aria-labelledby": "gp-way-token",
 		"data-gp": "guide-token"
-	}, /* @__PURE__ */ React.createElement("h4", { id: "gp-way-token" }, GUIDE.token.title), /* @__PURE__ */ React.createElement("ol", null, /* @__PURE__ */ React.createElement("li", null, /* @__PURE__ */ React.createElement("p", null, GUIDE.token.terminal), /* @__PURE__ */ React.createElement("p", null, GUIDE.token.check), /* @__PURE__ */ React.createElement(CopyBlock, { text: COMMANDS.check }), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, GUIDE.token.checkOk), /* @__PURE__ */ React.createElement("p", null, GUIDE.token.install), /* @__PURE__ */ React.createElement("p", { className: "gp-os" }, GUIDE.token.unix), /* @__PURE__ */ React.createElement(CopyBlock, {
+	}, /* @__PURE__ */ React.createElement("h4", { id: "gp-way-token" }, GUIDE.token.title), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, GUIDE.token.why), /* @__PURE__ */ React.createElement("ol", null, /* @__PURE__ */ React.createElement("li", null, /* @__PURE__ */ React.createElement("p", null, GUIDE.token.terminal), /* @__PURE__ */ React.createElement("p", null, GUIDE.token.check), /* @__PURE__ */ React.createElement(CopyBlock, { text: COMMANDS.check }), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, GUIDE.token.checkOk), /* @__PURE__ */ React.createElement("p", null, GUIDE.token.install), /* @__PURE__ */ React.createElement("p", { className: "gp-os" }, GUIDE.token.unix), /* @__PURE__ */ React.createElement(CopyBlock, {
 		text: COMMANDS.installUnix,
 		label: GUIDE.token.unix
 	}), /* @__PURE__ */ React.createElement("p", { className: "gp-os" }, GUIDE.token.windows), /* @__PURE__ */ React.createElement(CopyBlock, {
@@ -3325,22 +3341,7 @@ function ClaudeGuide({ busy, token, onToken, canSend, onSend, onStartLogin, logi
 	}), /* @__PURE__ */ React.createElement("p", {
 		className: "gp-hint",
 		"data-gp": "guide-token-expect"
-	}, GUIDE.token.works, " ", GUIDE.token.fails)), /* @__PURE__ */ React.createElement("section", {
-		className: "gp-way",
-		"aria-labelledby": "gp-way-login",
-		"data-gp": "guide-login"
-	}, /* @__PURE__ */ React.createElement("h4", { id: "gp-way-login" }, GUIDE.login.title), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, GUIDE.login.why), /* @__PURE__ */ React.createElement("ol", null, /* @__PURE__ */ React.createElement("li", null, /* @__PURE__ */ React.createElement("p", null, GUIDE.login.press), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "gp-button",
-		disabled: busy,
-		onClick: onStartLogin
-	}, GUIDE.login.start))), /* @__PURE__ */ React.createElement("li", null, /* @__PURE__ */ React.createElement("p", null, GUIDE.login.open)), /* @__PURE__ */ React.createElement("li", null, /* @__PURE__ */ React.createElement("p", null, GUIDE.login.code))), login, /* @__PURE__ */ React.createElement(Refusal, {
-		failure,
-		way: "login"
-	}), /* @__PURE__ */ React.createElement("p", {
-		className: "gp-hint",
-		"data-gp": "guide-login-expect"
-	}, GUIDE.login.works, " ", GUIDE.login.fails)));
+	}, GUIDE.token.works, " ", GUIDE.token.fails)));
 }
 // src/ui/ClaudePanel.tsx
 function createClaudePanel(host) {
