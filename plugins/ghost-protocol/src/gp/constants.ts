@@ -52,7 +52,8 @@ export const WORDS = {
   docker: DOCKER_WORDS.unavailable,
   unknownInterface: OTHER_INTERFACE,
   refused: REFUSED_NOT_MEMBER,
-  hostedSoon: "Hosted is coming soon.",
+  /** What Create says of a config saved with the old "hosted" place, from before the hosted personal agent was built. */
+  oldHosted: "This agent was saved with an older Hosted setting, from before hosted agents were made here. Make it again from New agent: choose Personal agent, hosted for one on Megatech's machine, or Personal agent, this computer.",
 } as const;
 
 /** How long each command may take before Create gives up on it. */

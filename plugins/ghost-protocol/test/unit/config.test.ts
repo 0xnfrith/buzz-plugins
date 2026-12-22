@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { WORDS } from "../../src/gp/constants";
 import { CONTENT_NOT_PAID, chosenFrom, contentFrom, isContent, productOf, startingConfig, withProduct, type Config } from "../../src/gp/config";
 
 // The config Buzz keeps with each agent, read the way provision and activate read it: a personal agent on this computer with both
@@ -29,8 +30,10 @@ describe("chosenFrom", () => {
     }
   });
 
-  it("still refuses Hosted and an unanswered question, as it did", () => {
-    expect(chosenFrom({ ...saved, place: "hosted" })).toEqual({ problem: "Hosted is coming soon." });
+  it("answers the old Hosted setting with what to choose instead, and still refuses an unanswered question", () => {
+    expect(chosenFrom({ ...saved, place: "hosted" })).toEqual({ problem: WORDS.oldHosted });
+    expect(WORDS.oldHosted).toContain("choose Personal agent, hosted");
+    expect(WORDS.oldHosted).not.toMatch(/coming soon/i);
     expect(chosenFrom({ ...saved, selfUpdate: null })).toMatchObject({ problem: expect.stringContaining("Answer the question") });
     expect(chosenFrom(undefined)).toMatchObject({ problem: expect.stringContaining("Choose where") });
   });
