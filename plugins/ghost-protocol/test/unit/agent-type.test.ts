@@ -5,7 +5,7 @@ import { NAME_PROBLEM } from "../../src/content/name";
 import { createContentStore, scopeOf } from "../../src/content/store";
 import { createBook } from "../../src/gp/book";
 import { CreateError } from "../../src/gp/flow";
-import { CLAUDE_LEADS } from "../../src/gp/constants";
+import { CLAUDE_LEADS, WORDS } from "../../src/gp/constants";
 import { createProgress, createSecrets } from "../../src/gp/progress";
 import { authOf, hostFrom, OWNER, RELAY, SIGNAL, TOKEN } from "./support";
 import { createFakeDocker, type FakeDocker, type ScenarioInput } from "../fake-docker/index.mjs";
@@ -104,9 +104,12 @@ describe("the type", () => {
     expect(fake.calls()).toEqual([]);
   });
 
-  it("refuses Hosted, and an unanswered question, before it runs anything", async () => {
+  it("answers the old Hosted setting with what to choose instead, and refuses an unanswered question, before it runs anything", async () => {
     const { type, calls } = setup();
-    await expect(type.remote.provision(provisionInput({ config: { ...config, place: "hosted" } }))).rejects.toThrow("Hosted is coming soon.");
+    await expect(type.remote.provision(provisionInput({ config: { ...config, place: "hosted" } }))).rejects.toThrow(WORDS.oldHosted);
+    await expect(type.remote.activate(activateInput("a".repeat(64), { config: { ...config, place: "hosted" } }))).rejects.toThrow(WORDS.oldHosted);
+    // A saved agent with that setting is still listed as what it is.
+    expect(type.summary?.({ config: { ...config, place: "hosted" } })).toBe("On this computer");
     await expect(type.remote.provision(provisionInput({ config: { ...config, selfUpdate: null } }))).rejects.toThrow(/Answer the question about updating itself/);
     await expect(type.remote.provision(provisionInput({ config: undefined }))).rejects.toThrow(/Choose where/);
     await expect(type.remote.provision(provisionInput({ config: { ...config, claudeWay: "email" } }))).rejects.toThrow(/Choose how to sign in/);

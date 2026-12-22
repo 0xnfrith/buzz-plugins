@@ -323,6 +323,15 @@ describe("what the docs say of the Megatech Harness entry and the hand run", () 
     expect(manifest.description).toContain("Also buys and sets up Ripper, hosted by Megatech.");
     expect(manifest.description).not.toMatch(/content machine/i);
   });
+  it("say the hosted personal agent is made from New agent, bought or with a claim code, and never that it makes no agent or is coming soon", () => {
+    expect(rootReadme).toContain("a hosted personal agent there is bought from Megatech or redeemed with a claim code someone bought for you, and runs on Megatech's machine");
+    expect(agents).toContain("**Personal agent, hosted** runs on Megatech's machine and is made from this same form, bought (**Buy it for yourself**) or redeemed with a claim code someone bought for the person (**I have a claim code**)");
+    const manifest = JSON.parse(read(join(folder, "manifest.json"))) as { description: string };
+    expect(manifest.description).toContain("or hosted by Megatech, bought or with a claim code.");
+    for (const [name, text] of [["README", readme], ["AGENTS", agents], ["root README", rootReadme], ["manifest", manifest.description]] as const) {
+      expect(text, name).not.toMatch(/makes no agent yet|hosted is coming soon|not a choice yet/i);
+    }
+  });
   it("say the one Mac hand run was of the form before the Megatech entry, in each doc that gives it", () => {
     expect(readme).toContain("That run was of the form before this version: the Harness entry then said GHOST Protocol and the form had two choices, so the Megatech entry and its three choices have not been seen in the desktop app.");
     const row = readme.split("\n").find((line) => line.startsWith("| **Not covered** |")) ?? "";

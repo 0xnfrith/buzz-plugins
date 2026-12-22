@@ -2,7 +2,7 @@
 // person's choices and nothing secret: a Claude token has its own in-memory holder (progress.ts) and never comes here, and a content
 // machine's Megatech session and buy code live in this computer's storage (src/content/store.ts), not here. Buzz may sync a config to the
 // owner's other devices.
-import { CLAUDE_LEADS, type ClaudeWay } from "./constants";
+import { CLAUDE_LEADS, WORDS, type ClaudeWay } from "./constants";
 
 /** What a hosted machine bought from Megatech is: the content machine, Ripper, or a hosted personal agent. All are bought and made the same way (src/content); they differ in the page they are bought on. A hosted
  * personal agent may also be redeemed from a claim code that someone else bought for its owner. */
@@ -18,7 +18,8 @@ export type Config = Readonly<{
   orderId?: string;
   /** A hosted personal agent made from a claim code rather than an order: `provision` redeems the code this computer holds (src/content/store.ts). The code itself is never here, since Buzz may sync a config. */
   claim?: true;
-  /** Where it runs. "hosted" is not a choice yet: the form shows it disabled, and nothing accepts it. */
+  /** Where it runs: always "local", this computer. A hosted agent is `machine: "content"` instead. The form once showed a disabled "hosted" here, from
+   * before the hosted personal agent was built: a saved config that still says it is read, and Create (or Buzz's Finish setup) answers it with `WORDS.oldHosted`, which says what to choose in New agent instead. */
   place: "local";
   /** The answer to "Let GHOST Protocol update itself?"; null until the person answers, and Create waits for an answer. */
   selfUpdate: boolean | null;
@@ -79,7 +80,7 @@ export function chosenFrom(config: unknown): Chosen | { problem: string } {
   const value = typeof config === "object" && config !== null ? (config as Record<string, unknown>) : {};
   // First, before anything else is read: whatever else the config holds, a content machine runs no docker command.
   if (value.machine !== undefined) return { problem: value.machine === "content" ? "A content machine is not made on this computer." : "Choose which agent to make." };
-  if (value.place === "hosted") return { problem: "Hosted is coming soon." };
+  if (value.place === "hosted") return { problem: WORDS.oldHosted };
   if (value.place !== "local") return { problem: "Choose where the agent runs." };
   if (typeof value.selfUpdate !== "boolean") return { problem: "Answer the question about updating itself." };
   if (value.claudeWay !== "login" && value.claudeWay !== "token") return { problem: "Choose how to sign in to Claude." };

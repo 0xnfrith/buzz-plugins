@@ -693,7 +693,7 @@ var manifest_default = {
 	id: "megatech.ghost-protocol",
 	name: "GHOST Protocol",
 	apiVersion: 1,
-	description: "Makes a GHOST Protocol agent in Docker on your computer from New agent, and shows how it is doing: its state, version and relay, with Update, Roll back, Restart and Stop. Needs Docker Desktop. Also buys and sets up Ripper, hosted by Megatech.",
+	description: "Makes a GHOST Protocol agent from New agent: in Docker on your computer (needs Docker Desktop), or hosted by Megatech, bought or with a claim code. Shows its state, version and relay, with Update, Roll back, Restart and Stop. Also buys and sets up Ripper, hosted by Megatech.",
 	discovery: {
 		"category": "agents",
 		"tags": [
@@ -1126,7 +1126,8 @@ var WORDS = {
 	docker: WORDS$2.unavailable,
 	unknownInterface: OTHER_INTERFACE,
 	refused: REFUSED_NOT_MEMBER,
-	hostedSoon: "Hosted is coming soon."
+	/** What Create says of a config saved with the old "hosted" place, from before the hosted personal agent was built. */
+	oldHosted: "This agent was saved with an older Hosted setting, from before hosted agents were made here. Make it again from New agent: choose Personal agent, hosted for one on Megatech's machine, or Personal agent, this computer."
 };
 /** How long each command may take before Create gives up on it. */
 var LIMITS = {
@@ -1193,7 +1194,7 @@ function contentFrom(config) {
 function chosenFrom(config) {
 	const value = typeof config === "object" && config !== null ? config : {};
 	if (value.machine !== void 0) return { problem: value.machine === "content" ? "A content machine is not made on this computer." : "Choose which agent to make." };
-	if (value.place === "hosted") return { problem: "Hosted is coming soon." };
+	if (value.place === "hosted") return { problem: WORDS.oldHosted };
 	if (value.place !== "local") return { problem: "Choose where the agent runs." };
 	if (typeof value.selfUpdate !== "boolean") return { problem: "Answer the question about updating itself." };
 	if (value.claudeWay !== "login" && value.claudeWay !== "token") return { problem: "Choose how to sign in to Claude." };
