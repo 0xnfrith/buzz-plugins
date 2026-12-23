@@ -19,7 +19,10 @@
 #                      body are made again (taking `HOLD:` off once the release is promoted, which wakes merge-by-policy).
 # Every commit is GitHub's (createCommitOnBranch and the merges endpoint), so GitHub signs it: the pin policy takes no other.
 # A main the move cannot apply to (a rule that no longer matches there) fails the run, which says so in the thread.
+# A step that fails inside $(...) stops the run too: without inherit_errexit bash turns `set -e` off there, and a failed move, build or file
+# check in moved_tree would be committed all the same.
 set -Eeuo pipefail
+shopt -s inherit_errexit
 umask 077
 
 die() { echo "::error title=gp-pin::$*"; exit 1; }
@@ -70,8 +73,11 @@ commit_on_branch() { # <head> <tree> <headline> <body>
   [[ $oid =~ ^[0-9a-f]{40}$ ]] || die "GitHub did not answer with the commit it made on $BRANCH"
   read_back "$oid" "$head" "$tree"
 }
+# The branch as GitHub has it now. The `+` takes it even when it does not follow from the copy this clone holds: a merged pull request's
+# branch stays, the checkout brings it, and the next release puts it at main again.
+fetch_branch() { git fetch -q origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" || die "$BRANCH could not be read from GitHub"; }
 read_back() { # <commit> <parent> [<tree>]: the branch's head is that commit, on that parent, with that tree
-  git fetch -q origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+  fetch_branch
   [ "$(git rev-parse "origin/$BRANCH")" = "$1" ] && [ "$(git rev-parse "origin/$BRANCH^")" = "$2" ] || die "$BRANCH is not the commit GitHub made"
   [ -z "${3:-}" ] || [ "$(git rev-parse "origin/$BRANCH^{tree}")" = "$3" ] || die "the commit GitHub made on $BRANCH is not the move checked here"
 }
@@ -89,10 +95,10 @@ parseRef "$TO"
 version=${BASH_REMATCH[1]}
 
 # The move is always made on main's tree: main, then the move, then plugin.js rebuilt, then the check that exactly the pin's files changed.
-# Prints the tree. With no standing pull request it is committed on main; with one, it is committed as a MERGE of main into the
+# Prints the tree, or stops the run. With no standing pull request it is committed on main; with one, it is committed as a MERGE of main into the
 # standing branch (parents: the branch's head, then main), so the branch is brought up to main and only ever moves forward.
 moved_tree() {
-  git checkout -q --detach origin/main
+  git checkout -q -f --detach origin/main
   pin move --root "$PWD" --to "$TO" >&2
   (cd plugins/ghost-protocol && pnpm install --frozen-lockfile && pnpm run build) >&2
   pin files --root "$PWD" --base origin/main >&2
@@ -119,7 +125,7 @@ if [ -z "$STANDING" ]; then
   exit 0
 fi
 
-git fetch -q origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+fetch_branch
 head=$(git rev-parse "origin/$BRANCH")
 tree=$(moved_tree)
 what="made its title and body again"
