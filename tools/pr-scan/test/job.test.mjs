@@ -112,6 +112,23 @@ test('main\'s copy is the one main has now: a rule that main made stricter after
   assert.match(after.out, STOPPED);
 });
 
+test('a tag with the name of main is not main: not on the pull request\'s own head, and not on a commit whose scan is empty', (t) => {
+  for (const name of ['origin/main', 'refs/remotes/origin/main']) {
+    const r = withJob(t);
+    r.git('checkout', '-q', '--detach');
+    r.commit({ [`${FOLDER}/scan.mjs`]: '' });
+    const empty = r.git('rev-parse', 'HEAD');
+    r.git('checkout', '-q', 'work');
+    r.commit(KEY);
+    for (const at of ['HEAD', empty]) {
+      r.git('tag', '-f', name, at);
+      const ran = r.job();
+      assert.equal(ran.code, 1, `${name}: ${ran.out}`);
+      assert.match(ran.out, STOPPED);
+    }
+  }
+});
+
 test('a line in allowed.json counts in the pull request that brings it', (t) => {
   const r = withJob(t);
   r.commit({ ...KEY, [`${FOLDER}/allowed.json`]: JSON.stringify([{ check: 'keys', rule: 'buzz-private-key', file: 'docs/guide.txt', why: 'made up' }]) });

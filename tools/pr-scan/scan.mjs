@@ -24,7 +24,8 @@ import { scanWorkflows } from './lib/workflows.mjs';
 export const HOME = dirname(fileURLToPath(import.meta.url));
 
 const commitOf = (root, ref) => gitText(root, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`]);
-export function range(root, { base = 'origin/main', head = 'HEAD' }) {
+// The whole name of main: git takes a tag called origin/main before the branch, and a checkout brings all tags along.
+export function range(root, { base = 'refs/remotes/origin/main', head = 'HEAD' }) {
   const to = commitOf(root, head);
   const main = commitOf(root, base);
   const from = git(root, ['merge-base', main, to], { allowFail: true });

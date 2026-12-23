@@ -38,7 +38,8 @@ jobs:
       - name: Take the scan out of main
         run: |
           set -euo pipefail
-          from="$(git rev-parse --verify 'origin/main^{commit}')"
+          # the whole name: a tag called origin/main would come first
+          from="$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')"
           if [ -z "$(git ls-tree --name-only "$from" tools/pr-scan/scan.mjs)" ]; then from="$HEAD_SHA"; fi
           mkdir "$RUNNER_TEMP/main"
           GIT_INDEX_FILE="$RUNNER_TEMP/main.index" git --work-tree="$RUNNER_TEMP/main" checkout --quiet "$from" -- tools/pr-scan
