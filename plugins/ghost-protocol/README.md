@@ -223,13 +223,13 @@ Then read the review (above), press **Install plugin**, and open the page (next)
 
 The same steps, with the screens (the pictures are in the light theme; [how they were made](#the-pictures)):
 
-**1. Open Settings, then Plugins, then Manage plugins, and press Add.**
+**1. Open the profile menu (your picture at the top right), choose Plugins, and press Add.** Settings, Plugins, Manage plugins opens the same page.
 
-![Settings open on Manage plugins, with the Add button at the top right](../../assets/install/1-manage-plugins.png)
+![The Plugins page, headed Make Buzz your own, with the Add button at the top right](../../assets/install/1-plugins.png)
 
 **2. Choose how to load it.** The Add a plugin window has a folder on the left and a Git or GitHub repository on the right. Use the repository: there is nothing to download first.
 
-![The Add a plugin window: on the left a drop area with a Browse button for a folder, on the right a box for a Git or GitHub repository with a Find button](../../assets/install/2-add-a-plugin.png)
+![The Add a plugin window: on the left a drop area with a Browse button for a folder, on the right the boxes for a Git or GitHub repository, a branch or tag and a folder, with a Find button](../../assets/install/2-add-a-plugin.png)
 
 **3. Type the address above and press Find** (it may read **Find plugins**). Leave **Branch or tag** empty, or fill it with the tag above.
 
@@ -326,7 +326,7 @@ The install check also needs a Rust toolchain (the checkout's `rust-toolchain.to
 
 ## The pictures
 
-The pictures are in `screenshots/`, in the light theme, and each is a small PNG. Steps 1 to 3 of the install are pictures of the Buzz desktop app that every plugin in this repository uses (`assets/install/`); they come from an older desktop build than the pinned web build, so a button may be worded a little differently (step 3's **Find** reads **Find plugins** in the pinned build). The others are made from Buzz's own production web build, at the commit `BUZZ_APP_REF` pins, in headless Chromium, with the app's own made-up community: none holds a real key, relay, person or path. `test/web/screenshots.spec.mjs` and `test/web/claude-guide-screenshots.spec.mjs` make them, and `test/run.sh` runs it in CI. A text that changed (the Docker panel's two messages, a row of the review, the dialogs' titles), a row of the review that is missing, or a picture that is missing, extra, not a PNG or not small fails the suite. A change of look (a layout, an icon, a colour) does not, and CI does not compare the committed files with what the spec makes, because fonts and anti-aliasing differ from one machine to the next. So whenever `BUZZ_APP_REF` moves, run `test/screenshots.sh` and read the pictures.
+The pictures are in `screenshots/`, in the light theme, and each is a small PNG. Steps 1 to 3 of the install are pictures of the Buzz desktop app that every plugin in this repository uses (`assets/install/`); they were taken in Buzz 1.0.22, a newer build than the pinned web build, so a button may be worded a little differently (step 3's **Find** reads **Find plugins** in the pinned build). The others are made from Buzz's own production web build, at the commit `BUZZ_APP_REF` pins, in headless Chromium, with the app's own made-up community: none holds a real key, relay, person or path. `test/web/screenshots.spec.mjs` and `test/web/claude-guide-screenshots.spec.mjs` make them, and `test/run.sh` runs it in CI. A text that changed (the Docker panel's two messages, a row of the review, the dialogs' titles), a row of the review that is missing, or a picture that is missing, extra, not a PNG or not small fails the suite. A change of look (a layout, an icon, a colour) does not, and CI does not compare the committed files with what the spec makes, because fonts and anti-aliasing differ from one machine to the next. So whenever `BUZZ_APP_REF` moves, run `test/screenshots.sh` and read the pictures.
 
 - **Choose a plugin and Review plugin access:** Buzz's own dialogs. The web build has no installer (it is desktop only, and shows no Add button), so the page says it is the desktop app and the installer's answer is scripted, the way Buzz's own tests do it: one row for each plugin folder of this repository, from its own `manifest.json`. Buzz draws the review from this plugin's real `manifest.json`; nothing of it is written in the test. The commit under the title is an example, not a real one. The picture of the list stops at this plugin's row.
 - **Search and the Messages sidebar:** the built `plugin.js`, registered the way the web build registers an installed plugin. The other pages in the sidebar picture (Delayed fixture, Legacy) are the test build's own.

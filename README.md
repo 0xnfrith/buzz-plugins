@@ -61,7 +61,7 @@
 
 In the Buzz **desktop** app (the browser build cannot install plugins):
 
-1. Open **Settings → Plugins → Manage plugins** and press **Add**.
+1. Open the profile menu (your picture at the top right), choose **Plugins** and press **Add**.
 2. Enter `https://github.com/0xnfrith/buzz-plugins` as the **Git or GitHub repository** and press **Find**. Or load a plugin's **folder**, such as `plugins/vim`, from a clone.
 3. Pick the plugin, press **Continue**, review what it asks for, and press **Install plugin**.
 

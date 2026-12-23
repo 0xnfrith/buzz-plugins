@@ -25,7 +25,7 @@ const PICTURES = [
 describe("README.md's pictures", () => {
   it("every image it points at is a file of the repository, the install steps' shared ones included", () => {
     expect(imageProblems(root, "plugins/ghost-protocol/README.md", readme)).toEqual([]);
-    expect(imageTargets(readme)).toEqual(expect.arrayContaining(["../../assets/install/1-manage-plugins.png", "../../assets/install/2-add-a-plugin.png", "../../assets/install/3-git-address.png"]));
+    expect(imageTargets(readme)).toEqual(expect.arrayContaining(["../../assets/install/1-plugins.png", "../../assets/install/2-add-a-plugin.png", "../../assets/install/3-git-address.png"]));
   });
 
   it("shows each of the nine pictures once, in the order of the journey, and screenshots/ holds those and no other file", () => {

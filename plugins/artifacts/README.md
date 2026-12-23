@@ -59,17 +59,17 @@ Then add your pages: open **Settings**, find the **Artifacts** card, type a name
 <details>
 <summary>Step-by-step with screenshots</summary>
 
-The screenshots are from the Buzz desktop app on Linux, in the light theme, in a new profile with nothing in it. macOS and Windows look a little different and are not shown. Steps 1 to 4 are the same for every plugin in this repository. The picture in step 4 is from Buzz's own web build, given this repository's plugins and a made-up commit.
+The screenshots are from the Buzz desktop app on Linux, in the light theme, in a test profile. macOS and Windows look a little different and are not shown. Steps 1 to 4 are the same for every plugin in this repository. The picture in step 4 is from Buzz's own web build, given this repository's plugins and a made-up commit.
 
-**1. Open Settings, then Plugins, then Manage plugins, and press Add.**
+**1. Open the profile menu (your picture at the top right), choose Plugins, and press Add.** Settings, Plugins, Manage plugins opens the same page.
 
-![Settings open on Manage plugins, with the Add button at the top right](../../assets/install/1-manage-plugins.png)
+![The Plugins page, headed Make Buzz your own, with the Add button at the top right](../../assets/install/1-plugins.png)
 
 **2. Choose how to load it.** The Add a plugin window has a folder on the left (drop one in, or press **Browse**) and a Git or GitHub repository on the right. The repository is the easier way: there is nothing to download first.
 
-![The Add a plugin window: on the left a drop area with a Browse button for a folder, on the right a box for a Git or GitHub repository with a Find button](../../assets/install/2-add-a-plugin.png)
+![The Add a plugin window: on the left a drop area with a Browse button for a folder, on the right the boxes for a Git or GitHub repository, a branch or tag and a folder, with a Find button](../../assets/install/2-add-a-plugin.png)
 
-**3. Type `https://github.com/0xnfrith/buzz-plugins` and press Find.** Leave Branch or tag empty. If you have cloned this repository, use **Browse** instead and choose the folder `plugins/artifacts`. With **Browse** there is no step 4: the review in step 5 opens straight away.
+**3. Type `https://github.com/0xnfrith/buzz-plugins` and press Find.** Leave Branch or tag and Folder empty. If you have cloned this repository, use **Browse** instead and choose the folder `plugins/artifacts`. With **Browse** there is no step 4: the review in step 5 opens straight away.
 
 ![The repository address typed into the Git or GitHub repository box, with Find ready to press](../../assets/install/3-git-address.png)
 
@@ -79,15 +79,15 @@ The screenshots are from the Buzz desktop app on Linux, in the light theme, in a
 
 **5. Read the review and press Install plugin.** Artifacts declares no commands and no network addresses, so the review lists nothing beyond what every plugin gets: "No additional capabilities declared". **Enable plugin** is on, so it is turned on as it is installed.
 
-![The Review plugin access window for a plugin that declares nothing: Computer access, no additional capabilities declared, Enable plugin switched on, and the Install plugin button](../../assets/install/review-no-capabilities.png)
+![The review of Artifacts: Computer access, no additional capabilities declared, Enable plugin switched on, and the Install plugin button](screenshots/install/1-review.png)
 
 Open **Computer access** to read what the review means by it: plugins are not sandboxed, so the list says what a plugin asks Buzz to do, not what its code can do. Install only plugins you trust.
 
 ![The Computer access row opened: Plugins aren't sandboxed, they can access your computer beyond these declarations, even when no additional capabilities are listed](../../assets/install/5-review-not-sandboxed.png)
 
-**6. It is installed and turned on.** Search Manage plugins for it: **Disable** on its row means it is on, and it now has a page in the sidebar and a card in Settings.
+**6. It is installed and turned on.** Press **Installed** on the Plugins page: **Disable** on its row means it is on, and it now has a page in the sidebar and a card in Settings.
 
-![Manage plugins searched for artifacts: Artifacts is listed with a Disable button, which means it is on, and Artifacts has an entry in the Settings list](screenshots/install/1-installed.png)
+![The Installed page: under Added by you, Artifacts, Beeper, Linear and Vim mode, each with a Disable button, which means it is on](../../assets/install/6-installed.png)
 
 **7. Add a page.** Open Settings, then **Artifacts**. Type a name and an `https://` address (this one is only an example) and press **Add page**.
 
