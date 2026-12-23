@@ -1,7 +1,7 @@
 # Megatech UI
 
 > [!NOTE]
-> 🍳 **Cooking.** This plugin is a work in progress: it runs and is tested in Buzz's web build, and it has not been run in the desktop app yet. It will still change.
+> 🍳 **Cooking.** This plugin is a work in progress: it runs and is tested in Buzz's web build, and it was run once by hand in the desktop app on macOS. It will still change.
 
 ## What it is
 
@@ -63,9 +63,9 @@ Each part runs by itself. Switched off, it leaves nothing behind: the rows are B
 
 | macOS | Linux | Windows |
 | --- | --- | --- |
-| should work, untested | should work, untested | should work, untested |
+| **works, tested** by hand, once | should work, untested | should work, untested |
 
-The plugin has run only in Buzz's own web build, in headless Chromium. It uses nothing that is specific to an operating system. [What was and was not checked](NOTES.md#what-was-and-was-not-checked).
+On macOS the numbers on unread direct messages were seen in the desktop app, and that one goes when its conversation is opened. Everything else was tested in Buzz's own web build, in headless Chromium. The plugin uses nothing that is specific to an operating system. [What was and was not checked](NOTES.md#what-was-and-was-not-checked).
 
 ## Tests
 
