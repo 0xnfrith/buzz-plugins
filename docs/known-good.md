@@ -8,7 +8,7 @@ In the desktop app's **Settings → Plugins → Manage plugins → Add**, enter 
 
 ## What the check does
 
-The workflow [`after-merge.yml`](../.github/workflows/after-merge.yml) runs on every push to `main`, and on nothing else. At the pushed commit it checks each installable plugin (a folder under `plugins/` with a `manifest.json` and a built `plugin.js` beside it, the importer's own rule, so that includes `key-probe`) that
+The workflow [`after-merge.yml`](../.github/workflows/after-merge.yml) runs on every push to `main`, and on nothing else. At the pushed commit it checks each installable plugin (a folder under `plugins/` with a `manifest.json` and a built `plugin.js` beside it, the importer's own rule) that
 
 - has no `good/` tag yet, so the first run checks and tags them all, or
 - differs from its own tag: `git diff good/<plugin> <pushed commit> -- plugins/<plugin>` shows a change.

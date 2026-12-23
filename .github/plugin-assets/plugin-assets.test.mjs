@@ -1,12 +1,12 @@
 // Tests of check.mjs: a vector for every rule (one that passes, and one for each way to fail), the check over a made-up repository, and the
 // check over this one. Run: node --test .github/plugin-assets/plugin-assets.test.mjs
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
-import { check, codeBlocks, ICON_SIZE, imageProblems, imageTargets, installable, manifestProblems, pngProblems, readmeProblems, REPOSITORY, validId } from "./check.mjs";
+import { cardProblems, cards, check, codeBlocks, ICON_SIZE, imageProblems, imageTargets, importerView, installable, listProblems, manifestProblems, pngProblems, readmeProblems, REPOSITORY, tableFolders, validId } from "./check.mjs";
 
 const repo = join(import.meta.dirname, "../..");
 const has = (problems, text) => problems.some((problem) => problem.includes(text));
@@ -192,7 +192,10 @@ test("a README is UTF-8 and at most 256 KiB", () => {
 // ---- a made-up repository --------------------------------------------------------------------------------------------------------------
 
 const installBlocks = (name) => `## How to install\n\n\`\`\`text\n${REPOSITORY}\n\`\`\`\n\n\`\`\`text\ngood/${name}\n\`\`\`\n`;
-/** The smallest repository that passes: one plugin, one exempt plugin, the top README and docs/install.md. `then` may change it. */
+const table = (...folders) => `<summary><b>Every plugin in one table</b></summary>\n\n| Plugin | What it does | Folder | Status |\n| --- | --- | --- | --- |\n${folders.map((folder) => `| A | Does \`x\` | [\`${folder}\`](${folder}) | Fine |\n`).join("")}\n</details>\n`;
+const card = (name) => `<img src="assets/cards/${name}.svg" width="100%">\n`;
+const numbered = (d) => `<svg xmlns="http://www.w3.org/2000/svg"><path d="${d}" fill="#0099cc"/></svg>`;
+/** The smallest repository that passes: one plugin, one folder with no build, the top README and docs/install.md. `then` may change it. */
 function made(then = () => {}) {
   const root = mkdtempSync(join(tmpdir(), "plugin-assets-"));
   const put = (path, content) => {
@@ -204,11 +207,8 @@ function made(then = () => {}) {
   put("plugins/example/icon.png", png());
   put("plugins/example/README.md", installBlocks("example"));
   put("assets/icons/example.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>");
-  put("plugins/key-probe/manifest.json", JSON.stringify({ id: "megatech.key-probe", name: "Key probe", apiVersion: 1 }));
-  put("plugins/key-probe/plugin.js", "export const apply = () => {};");
-  put("plugins/key-probe/README.md", "Do not install it.\n");
   put("plugins/draft/manifest.json", JSON.stringify({ id: "megatech.draft", name: "Draft", apiVersion: 1 })); // no plugin.js: not listed by the importer
-  put("README.md", installBlocks("x"));
+  put("README.md", installBlocks("x") + table("plugins/example"));
   put("docs/install.md", installBlocks("x"));
   then({ root, put });
   return root;
@@ -223,25 +223,23 @@ const withRepo = (then, run) => {
 };
 
 test("the importer lists a folder with a manifest.json and a plugin.js, and the check covers those", () => {
-  withRepo(undefined, (root) => assert.deepEqual(installable(root), ["example", "key-probe"]));
+  withRepo(undefined, (root) => assert.deepEqual(installable(root), ["example"]));
   withRepo(undefined, (root) => assert.deepEqual(check(root), []));
 });
 
-test("a plugin with no icon, a bad icon or no source art is a problem; the exempt plugin needs none", () => {
+test("a plugin with no icon, a bad icon or no source art is a problem", () => {
   withRepo(({ root }) => rmSync(join(root, "plugins/example/icon.png")), (root) => assert.ok(has(check(root), "plugins/example/icon.png: is missing")));
   withRepo(({ put }) => put("plugins/example/icon.png", png({ width: 64, height: 64 })), (root) => assert.ok(has(check(root), "must be 376 by 376")));
   withRepo(({ root }) => rmSync(join(root, "assets/icons/example.svg")), (root) => assert.ok(has(check(root), "assets/icons/example.svg: is missing")));
   withRepo(({ root }) => { rmSync(join(root, "plugins/example/icon.png")); symlinkSync(join(root, "README.md"), join(root, "plugins/example/icon.png")); }, (root) => assert.ok(has(check(root), "is missing, or is not a regular file")), "a symlink is not a regular file");
-  withRepo(({ put }) => put("plugins/key-probe/icon.png", Buffer.from("x")), (root) => assert.deepEqual(check(root), []));
 });
 
-test("a manifest Buzz would refuse is a problem, for the exempt plugin too", () => {
+test("a manifest Buzz would refuse is a problem", () => {
   withRepo(({ put }) => put("plugins/example/manifest.json", JSON.stringify(manifest({ description: "d".repeat(300) }))), (root) => assert.ok(has(check(root), "plugins/example/manifest.json: the description must")));
-  withRepo(({ put }) => put("plugins/key-probe/manifest.json", JSON.stringify({ id: "megatech.key-probe", name: "K", apiVersion: 1, icon: "x" })), (root) => assert.ok(has(check(root), 'plugins/key-probe/manifest.json: manifest.json has the key "icon"')));
   withRepo(({ put }) => put("plugins/example/manifest.json", "{ not json"), (root) => assert.ok(has(check(root), "is not JSON")));
 });
 
-test("a plugin's README needs the address and its tag in code blocks; the exempt plugin's does not", () => {
+test("a plugin's README needs the address and its tag in code blocks", () => {
   withRepo(({ put }) => put("plugins/example/README.md", `Enter ${REPOSITORY} in the box.\n`), (root) => assert.equal(check(root).filter((p) => p.startsWith("plugins/example/README.md")).length, 2));
   withRepo(({ put }) => put("plugins/example/README.md", installBlocks("other")), (root) => assert.ok(has(check(root), '"good/example"')));
   withRepo(({ root }) => rmSync(join(root, "plugins/example/README.md")), (root) => assert.ok(has(check(root), "plugins/example/README.md: is missing")));
@@ -329,12 +327,54 @@ test("the check reads every .md file for its images, and reports the file; not d
     assert.ok(problems[0].startsWith("plugins/example/README.md: the image screenshots/gone.png is not a file in the repository"));
   });
   withRepo(({ put }) => put("docs/install.md", `${installBlocks("x")}\n<img src="../assets/gone.png">\n`), (root) => assert.ok(has(check(root), "docs/install.md: the image ../assets/gone.png")));
-  withRepo(({ put }) => put("README.md", `${installBlocks("x")}\n<picture><source srcset="assets/gone-dark.svg"><img src="assets/gone.svg"></picture>\n`), (root) => assert.equal(check(root).filter((p) => p.startsWith("README.md: the image")).length, 2));
+  withRepo(({ put }) => put("README.md", `${installBlocks("x")}${table("plugins/example")}\n<picture><source srcset="assets/gone-dark.svg"><img src="assets/gone.svg"></picture>\n`), (root) => assert.equal(check(root).filter((p) => p.startsWith("README.md: the image")).length, 2));
   withRepo(({ put }) => put("plugins/example/NOTES.md", "![A](gone.png)\n"), (root) => assert.ok(has(check(root), "plugins/example/NOTES.md: the image gone.png")));
   withRepo(({ put }) => put("node_modules/x/README.md", "![A](gone.png)"), (root) => assert.deepEqual(check(root), []), "dependencies are not scanned");
   withRepo(({ put }) => put(".github/plugin-assets/notes.md", "![A](gone.png)"), (root) => assert.deepEqual(check(root), []), "the check's own folder is not scanned");
   withRepo(({ put }) => { put("plugins/example/README.md", `${installBlocks("example")}\n![A](screenshots/here.png)\n`); put("plugins/example/screenshots/here.png", "x"); }, (root) => assert.deepEqual(check(root), []));
   withRepo(({ put }) => put("assets/card.svg", "<svg xmlns='http://www.w3.org/2000/svg'><!-- ![A](gone.png) --></svg>"), (root) => assert.deepEqual(check(root), []), "an .svg is not read for images, only a .md is");
+});
+
+// ---- the list: what Buzz offers, the README's table and its cards ----------------------------------------------------------------------
+
+test("importerView finds a manifest.json at any depth, as Buzz does, but not in a hidden folder, node_modules or target", () => {
+  withRepo(({ put }) => {
+    for (const folder of ["plugins/example/test/tool", ".hidden/a", "node_modules/b", "plugins/example/target/c", "plugins/example/dist"]) {
+      put(`${folder}/manifest.json`, "{}");
+      put(`${folder}/plugin.js`, "");
+    }
+  }, (root) => assert.deepEqual(importerView(root), { offered: ["plugins/example", "plugins/example/test/tool"], skipped: ["plugins/draft"] }));
+});
+
+test("the plugins Buzz offers and the README's table are the same folders, each once", () => {
+  const readme = (...folders) => installBlocks("x") + table(...folders);
+  withRepo(undefined, (root) => {
+    assert.deepEqual(listProblems(root, readme("plugins/example")), []);
+    assert.ok(has(listProblems(root, readme()), "offers plugins/example, which the table of every plugin does not list"));
+    assert.ok(has(listProblems(root, "No table: `plugins/example`\n"), "does not list"));
+    assert.ok(has(listProblems(root, readme("plugins/example", "plugins/gone")), "lists plugins/gone, which Buzz's install window does not offer"));
+    assert.ok(has(listProblems(root, readme("plugins/example", "plugins/draft")), "lists plugins/draft, which Buzz's install window does not offer"));
+    assert.ok(has(listProblems(root, readme("plugins/example", "plugins/example")), "more than once"));
+  });
+  withRepo(({ put }) => put("plugins/example/test/tool/manifest.json", "{}"), (root) => assert.ok(has(check(root), "README.md: plugins/example/test/tool has a manifest.json")), "shown under Folders skipped");
+});
+
+test("each card's picture is there and has the number of its place drawn in it", () => {
+  const readme = installBlocks("x") + table("plugins/example") + card("one") + card("two");
+  const numbers = JSON.stringify({ "01": "M1Z", "02": "M2Z" });
+  const problems = (one, two, text = readme) =>
+    withRepo(({ put }) => {
+      put("README.md", text);
+      put("assets/cards/numbers.json", numbers);
+      if (one) put("assets/cards/one.svg", numbered(one));
+      if (two) put("assets/cards/two.svg", numbered(two));
+      put("assets/cards/three.svg", numbered("M3Z"));
+    }, (root) => check(root));
+  assert.deepEqual(problems("M1Z", "M2Z"), []);
+  assert.ok(has(problems("M1Z", "M1Z"), "assets/cards/two.svg: is card 02 of the README, and has 01 drawn in it"));
+  assert.ok(has(problems("M1Z", "M9Z"), "has no number drawn in it"));
+  assert.ok(has(problems("M1Z", null), "assets/cards/two.svg: is missing"));
+  assert.ok(has(problems("M1Z", "M2Z", readme + card("three")), "has no outline for 03"));
 });
 
 // ---- this repository -------------------------------------------------------------------------------------------------------------------
@@ -343,7 +383,57 @@ test("every plugin folder of this repository passes", () => {
   assert.deepEqual(check(repo), []);
 });
 
-test("the exempt plugins are real folders, so a rename cannot leave an exemption behind", async () => {
-  const { EXEMPT } = await import("./check.mjs");
-  for (const name of Object.keys(EXEMPT)) assert.ok(installable(repo).includes(name), `${name} is not an installable plugin folder`);
+const top = readFileSync(join(repo, "README.md"), "utf8");
+const between = (from, to) => {
+  const start = top.indexOf(from);
+  assert.ok(start >= 0, `README.md has ${from}`);
+  return top.slice(start, top.indexOf(to, start + from.length));
+};
+
+test("Buzz offers exactly the plugins of the README's table, and neither the key probe nor the support plugin", () => {
+  const { offered, skipped } = importerView(repo);
+  assert.deepEqual(tableFolders(top).sort(), offered);
+  const ids = [...offered, ...skipped].map((folder) => JSON.parse(readFileSync(join(repo, folder, "manifest.json"), "utf8")).id);
+  assert.deepEqual(ids.filter((id) => /probe|support/.test(id)), [], "neither offered nor under Folders skipped");
+  assert.deepEqual([...offered, ...skipped].filter((folder) => /probe|support/.test(folder)), []);
+});
+
+test("GHOST Protocol comes first: its card, what runs where, the table of every plugin and the folder map", () => {
+  assert.equal(cards(top)[0], "ghost-protocol");
+  assert.equal(tableFolders(top)[0], "plugins/ghost-protocol");
+  assert.match(between("## What runs where", "\n## ").split("\n").filter((line) => line.startsWith("| ["))[0], /^\| \[GHOST Protocol\]/);
+  assert.match(between("<b>Folder map</b>", "</details>").split("\n").filter((line) => /^ {2}\S/.test(line))[0], /^ {2}ghost-protocol\/ /);
+});
+
+test("what runs where and the folder map name the plugins of the table, in its order", () => {
+  const names = tableFolders(top).map((folder) => folder.slice("plugins/".length));
+  assert.deepEqual([...between("## What runs where", "\n## ").matchAll(/^\| \[[^\]]+\]\(plugins\/([^)]+)\)/gm)].map((match) => match[1]), names);
+  assert.deepEqual([...between("plugins/    ", "docs/").matchAll(/^ {2}([a-z-]+)\/ /gm)].map((match) => match[1]), names);
+});
+
+test("the badge counts the plugins of the table, and the ones still cooking", () => {
+  const rows = between("<b>Every plugin in one table</b>", "</details>").split("\n").filter((line) => line.includes("`plugins/"));
+  const cooking = rows.filter((line) => line.split("|")[1].includes("🍳")).length;
+  assert.ok(top.includes(`alt="${rows.length - cooking} plugins, ${cooking} cooking" src="https://img.shields.io/badge/plugins-${rows.length - cooking}%20%2B%20${cooking}%20cooking-`));
+});
+
+test("every card's picture is there, and the numbers drawn in them run from 01 without a gap", () => {
+  assert.ok(cards(top).length > 0);
+  assert.deepEqual(cardProblems(repo, top), []);
+  assert.deepEqual(readdirSync(join(repo, "assets/cards")).filter((name) => name.endsWith(".svg")).sort(), cards(top).map((name) => `${name}.svg`).sort(), "no picture without a card");
+});
+
+test("no file of the repository names the support plugin, which is gone", () => {
+  const named = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if ([".git", "node_modules", "dist", "buzz-app"].includes(entry.name)) continue;
+      const path = join(dir, entry.name);
+      if (/megatech[ ._-]?support/i.test(entry.name)) named.push(relative(repo, path));
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile() && /megatech[ ._-]?support/i.test(readFileSync(path, "latin1"))) named.push(relative(repo, path));
+    }
+  };
+  walk(repo);
+  assert.deepEqual(named, []);
 });
