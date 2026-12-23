@@ -634,8 +634,8 @@ async function provisionClaim(deps, input) {
 	});
 	return machine;
 }
-/** The words for a machine the service will not start again (it failed, or was removed). */
-var NOT_STARTED_AGAIN = "Megatech could not start this machine, and it cannot be started again from here. Contact Megatech with the agent's public key; your order is kept.";
+/** The words for a machine that failed to start. The order is not spent by it: made again for the same order or claim code, the agent gets a new machine with a new key. */
+var NOT_STARTED = "Megatech could not start this machine. While your order runs, you can make the agent again from New agent, with the same order number or claim code, and Megatech starts a new machine for it. If that fails too, contact Megatech with your order number.";
 /** `POST /v1/machines/{pubkey}/activate` with the owner's attestation Buzz signed. */
 async function activateContent(deps, input) {
 	const session = sessionDeps(deps, input.community, input.signal);
@@ -650,8 +650,8 @@ async function activateContent(deps, input) {
 		if (deps.store.purchase(scope)?.orderId === machine.orderId) deps.store.clearPurchase(scope);
 		return machine;
 	} catch (error) {
-		if (error instanceof ContentError && error.code === "conflict") throw new ContentError("conflict", error.status, NOT_STARTED_AGAIN);
-		if (error instanceof ContentError && error.code === "provisioner_unavailable") throw new ContentError(error.code, error.status, `${error.message} ${NOT_STARTED_AGAIN}`);
+		if (error instanceof ContentError && error.code === "conflict") throw new ContentError("conflict", error.status, NOT_STARTED);
+		if (error instanceof ContentError && error.code === "provisioner_unavailable") throw new ContentError(error.code, error.status, NOT_STARTED);
 		throw error;
 	}
 }
@@ -4865,7 +4865,7 @@ function stateText(machine) {
 		case "starting": return "Starting. The machine boots and connects; this takes a few minutes.";
 		case "running": return "Running.";
 		case "removed": return "Removed.";
-		case "failed": return NOT_STARTED_AGAIN;
+		case "failed": return NOT_STARTED;
 	}
 }
 /**
