@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { agentType } from "../../src/agent-type";
-import { NOT_STARTED, START_RUNNING, STOP_NOT_HERE } from "../../src/content/machine";
+import { NOT_AGAIN, NOT_STARTED, START_RUNNING, STOP_NOT_HERE } from "../../src/content/machine";
 import { NAME_PROBLEM } from "../../src/content/name";
 import { createContentStore, scopeOf } from "../../src/content/store";
 import { createBook } from "../../src/gp/book";
@@ -267,32 +267,33 @@ describe("the type, for a content machine", () => {
     expect(activations.every((s) => s.timeoutMs === 180_000)).toBe(true);
   });
 
-  it("a second try after a failed start: the same order gets the new machine the order service made, and that one starts", async () => {
-    const second = "c".repeat(64);
-    const { type, content } = contentSetup({
-      "POST /v1/machines": [cm.json(201, cm.machineBody()), cm.json(201, { ...cm.machineBody(), machine: { ...cm.machineBody().machine, agentPubkey: second } })],
-      [`POST /v1/machines/${cm.AGENT}/activate`]: cm.fail(502, "provisioner_unavailable"),
-      [`POST /v1/machines/${second}/activate`]: cm.json(200, { ...cm.machineBody("starting"), machine: { ...cm.machineBody("starting").machine, agentPubkey: second } }),
+  it("Finish setup is the second try: Buzz calls activate again for the same agent, with no new provision, and it starts", async () => {
+    const { type, content, sent } = contentSetup({
+      "POST /v1/machines": cm.json(201, cm.machineBody()),
+      [`POST /v1/machines/${cm.AGENT}/activate`]: [cm.fail(502, "provisioner_unavailable"), cm.json(200, cm.machineBody("starting"))],
     });
     const scope = scopeOf(cm.COMMUNITY, cm.OWNER);
     content.setPurchase(scope, { orderId: cm.ORDER });
-    const start = (pubkey: string) => type.remote.activate({ pubkey, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL });
-    expect((await type.remote.provision(input())).pubkey).toBe(cm.AGENT);
-    await expect(start(cm.AGENT)).rejects.toThrow(NOT_STARTED);
-    expect(NOT_STARTED).toMatch(/While your order runs, you can make the agent again/);
-    expect(NOT_STARTED).not.toMatch(/cannot be started|refund/i);
+    const start = () => type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL });
+    await type.remote.provision(input());
+    await expect(start()).rejects.toThrow(NOT_STARTED);
     expect(content.purchase(scope)).toEqual({ orderId: cm.ORDER });
-    expect((await type.remote.provision(input())).pubkey).toBe(second);
-    await start(second);
+    await start();
     expect(content.purchase(scope)).toBeUndefined();
+    expect(sent.filter((s) => s.url.endsWith("/v1/machines"))).toHaveLength(1);
+    for (const words of [NOT_STARTED, NOT_AGAIN]) {
+      expect(words).toMatch(/Finish setup/);
+      expect(words).toMatch(/[Dd]o not delete the agent first, since that ends its order/);
+      expect(words).not.toMatch(/refund|New agent|order number/i);
+    }
   });
 
-  it("says plainly when the machine did not start and that the order can be used again, and when a removal meets a start still running", async () => {
+  it("says plainly when the service will not start the machine now, and when a removal meets a start still running", async () => {
     const { type, content } = contentSetup({
       [`POST /v1/machines/${cm.AGENT}/activate`]: cm.fail(409, "conflict"),
       [`DELETE /v1/machines/${cm.AGENT}`]: cm.fail(409, "conflict"),
     });
-    await expect(type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL })).rejects.toThrow(NOT_STARTED);
+    await expect(type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL })).rejects.toThrow(NOT_AGAIN);
     content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
     await expect(type.remote.remove({ pubkey: cm.AGENT, community: cm.COMMUNITY, signal: SIGNAL })).rejects.toThrow(START_RUNNING);
     expect(content.machine(cm.AGENT)).toBeDefined();
