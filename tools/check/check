@@ -106,8 +106,8 @@ app_reason() {
 KNOWN="changes after-merge/test after-merge/load-check agent-skills-highlighter/unit agent-skills-highlighter/browser agent-stats/unit
 agent-stats/browser agent-vouch/test agent-vouch-browser/browser ai-sorter/test artifacts/test artifacts-browser/browser beeper/test beeper/browser
 ghost-protocol/test ghost-protocol/fake-docker-macos ghost-protocol/browser ghost-protocol/install ghostty-terminal/test ghostty-terminal/browser
-linear/test linear/secret-service linear/browser megatech-support/test megatech-support-browser/browser megatech-ui/unit megatech-ui/browser megatech-ui/browser-newest
-merge-by-policy/test plugin-assets/check vim-tests/build vim-tests/functional vim-latency"
+linear/test linear/secret-service linear/browser megatech-ui/unit megatech-ui/browser megatech-ui/browser-newest merge-by-policy/test plugin-assets/check
+vim-tests/build vim-tests/functional vim-latency"
 is_browser() {
   case "$1" in
     after-merge/load-check | */browser | megatech-ui/browser-newest | vim-tests/functional) return 0 ;;
@@ -153,7 +153,7 @@ built_is_committed() {
     return 1
   fi
 }
-# The type check, unit tests and build of a plugin built with pnpm (beeper, agent-vouch, megatech-support).
+# The type check, unit tests and build of a plugin built with pnpm (beeper, agent-vouch).
 pnpm_plugin() {
   (cd "plugins/$1" && pnpm install --frozen-lockfile && pnpm exec tsc && vitest_json && built_is_committed "$1")
 }
@@ -194,8 +194,6 @@ run_browser() {
         plugins/ghostty-terminal/test/run.sh "$app" ;;
     linear/browser)
       corepack "pnpm@$PNPM_VERSION" --dir plugins/linear install --frozen-lockfile && plugins/linear/test/run.sh "$app" ;;
-    megatech-support-browser/browser)
-      corepack "pnpm@$PNPM_VERSION" --dir plugins/megatech-support install --frozen-lockfile && plugins/megatech-support/test/run.sh "$app" ;;
     megatech-ui/browser | megatech-ui/browser-newest) plugins/megatech-ui/test/run.sh "$app" ;;
     vim-tests/functional) plugins/vim/test/run.sh "$app" ;;
     *) echo "check: no browser job $2"; return 2 ;;
@@ -246,11 +244,10 @@ run_job() {
         jq -e '.numTotalTests > 0 and .numPassedTests == .numTotalTests and .numFailedTests == 0 and .numPendingTests == 0' "$RUNNER_TEMP/real.json" &&
         jq '{tests: .numTotalTests, passed: .numPassedTests, failed: .numFailedTests, skipped: .numPendingTests}' "$RUNNER_TEMP/real.json")
       ;;
-    megatech-support/test) pnpm_plugin megatech-support ;;
-    megatech-ui/unit) node --test plugins/megatech-ui/test/*.test.mjs ;;
     merge-by-policy/test) python3 -I .github/merge-by-policy/test_merge_by_policy.py ;;
     plugin-assets/check) node --test .github/plugin-assets/plugin-assets.test.mjs && node .github/plugin-assets/check.mjs ;;
-    vim-tests/build) (cd plugins/vim && pnpm install --frozen-lockfile && pnpm exec tsc && built_is_committed vim) ;;
+    megatech-ui/unit) node --test plugins/megatech-ui/test/*.test.mjs ;;
+    vim-tests/build) (cd plugins/vim && pnpm install --frozen-lockfile && pnpm exec tsc && built_is_committed vim) && node --test plugins/vim/test/real-app/install-probe.test.mjs ;;
     *) echo "check: no job $1"; return 2 ;;
   esac
 }

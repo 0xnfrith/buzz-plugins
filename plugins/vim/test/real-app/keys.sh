@@ -1,5 +1,5 @@
 #!/bin/bash
-# keys.sh OUTDIR LABEL SCENARIO...: key -> paint in the real app, measured by the probe plugin (plugins/key-probe/), one JSON per scenario.
+# keys.sh OUTDIR LABEL SCENARIO...: key -> paint in the real app, measured by the probe plugin (key-probe.js), one JSON per scenario.
 #   first-j      Vim mode on.  Restart the app, enter the long channel ([ then ], by key), gg, then j x100, one key per 120 ms;
 #                FIRST_J_RUNS times (3), one file each.
 #   first-scroll   Vim mode off or on.  The control for first-j, over the same rows: restart the app, enter the long channel (a

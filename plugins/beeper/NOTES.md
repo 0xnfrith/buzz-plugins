@@ -119,7 +119,7 @@ The test fails above a p99 of 50 ms over all the keys (`PERF_P99_MS` raises it o
 
 ### Real desktop app
 
-The real Buzz desktop app on Linux (WebKitGTK with software rendering, on Xvfb, on a VM with two CPUs), with the key-probe plugin from this repository and `plugins/vim/test/real-app/lib.sh` to drive and read it, 200 chats in the fake, one key every 120 ms (typing: every 100 ms). Key to paint, ms:
+The real Buzz desktop app on Linux (WebKitGTK with software rendering, on Xvfb, on a VM with two CPUs), with the key probe (`plugins/vim/test/real-app/key-probe.js`) and the `lib.sh` beside it to drive and read it, 200 chats in the fake, one key every 120 ms (typing: every 100 ms). Key to paint, ms:
 
 | | n | median | p95 | p99 | max |
 | --- | --- | --- | --- | --- | --- |

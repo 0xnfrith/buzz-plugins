@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "tests-to-run.sh");
-const ROWS = ["after-merge", "agent-skills-highlighter", "agent-stats", "agent-vouch", "agent-vouch-browser", "ai-sorter", "artifacts", "artifacts-browser", "beeper", "ghost-protocol", "ghostty-terminal", "linear", "megatech-support", "megatech-support-browser", "megatech-ui", "merge-by-policy", "plugin-assets", "vim-tests", "vim-latency"];
+const ROWS = ["after-merge", "agent-skills-highlighter", "agent-stats", "agent-vouch", "agent-vouch-browser", "ai-sorter", "artifacts", "artifacts-browser", "beeper", "ghost-protocol", "ghostty-terminal", "linear", "megatech-ui", "merge-by-policy", "plugin-assets", "vim-tests", "vim-latency"];
 const ZERO = "0".repeat(40);
 
 // A throwaway repository. `commit(files, deleted)` writes and deletes files and returns the new commit.
@@ -54,7 +54,7 @@ const running = (result) => {
   return ROWS.filter((name) => result.outputs[name] === "true");
 };
 
-const base = { "README.md": "readme\n", "plugins/vim/plugin.js": "vim\n", "plugins/linear/plugin.js": "linear\n", "plugins/artifacts/plugin.js": "artifacts\n", "plugins/beeper/plugin.js": "beeper\n", "plugins/key-probe/plugin.js": "probe\n", ".github/workflows/tests.yml": "name: Tests\n" };
+const base = { "README.md": "readme\n", "plugins/vim/plugin.js": "vim\n", "plugins/linear/plugin.js": "linear\n", "plugins/artifacts/plugin.js": "artifacts\n", "plugins/beeper/plugin.js": "beeper\n", ".github/workflows/tests.yml": "name: Tests\n" };
 
 // One pull request: a base commit with `base`, then a head commit with `files` and `deleted`. Returns the rows that run (or the result).
 const pullRequest = (files, deleted = [], raw = false) => {
@@ -108,12 +108,11 @@ test("a moved file calls the tests of the folder it left (no rename detection)",
   assert.deepEqual(pullRequest({ "docs/plugin.js": "vim\n" }, ["plugins/vim/plugin.js"]), ["plugin-assets", "vim-tests", "vim-latency"]);
 });
 
-test("a plugin folder with no row fails, and says which; a plugin without tests on purpose does not", () => {
+test("a plugin folder with no row fails, and says which; deleting one does not", () => {
   const result = pullRequest({ "plugins/new-plugin/plugin.js": "x\n", "plugins/vim/x.js": "x\n" }, [], true);
   assert.notEqual(result.status, 0, result.log);
   assert.match(result.log, /::error::plugins\/new-plugin\/ changed, but no test workflow runs for it/);
   assert.deepEqual(result.outputs, {}, "no output when it fails");
-  assert.deepEqual(pullRequest({ "plugins/key-probe/plugin.js": "changed\n" }), ["plugin-assets"]);
   // Deleting a plugin that has no row is not a change to test.
   const repo = repository();
   try {
@@ -153,6 +152,21 @@ test("a push and a merge group are read from their base to their commit; a base 
   } finally {
     repo.done();
   }
+});
+
+test("the rows, the outputs of the `changes` job, the jobs of tests.yml and the list all-tests waits for are the same names", () => {
+  const text = readFileSync(join(dirname(script), "workflows/tests.yml"), "utf8");
+  const jobs = text.slice(text.indexOf("\njobs:\n"));
+  const names = [...jobs.matchAll(/^ {2}([a-z-]+):$/gm)].map((match) => match[1]).filter((name) => name !== "changes" && name !== "all-tests");
+  const outputs = [...jobs.matchAll(/^ {6}([a-z-]+): \$\{\{ steps\.match\.outputs\.([a-z-]+) \}\}$/gm)].filter((match) => match[1] !== "rows");
+  const needs = /^ {4}needs: \[changes, ([a-z, -]+)\]$/m.exec(jobs)[1].split(", ");
+  const sorted = [...ROWS].sort();
+  assert.deepEqual(names.sort(), sorted, "a job for each row");
+  assert.deepEqual(outputs.map((match) => match[1]).sort(), sorted, "an output for each row");
+  for (const [, name, from] of outputs) assert.equal(name, from);
+  assert.deepEqual(needs.sort(), sorted, "all-tests waits for each row");
+  for (const name of ROWS) assert.match(jobs, new RegExp(`needs\\.changes\\.outputs\\.${name} == 'true'`));
+  for (const [, file] of jobs.matchAll(/uses: \.\/(\.github\/workflows\/\S+)/g)) assert.ok(readFileSync(join(dirname(script), "..", file), "utf8").includes("workflow_call:"), file);
 });
 
 test("a run by hand calls every test workflow", () => {

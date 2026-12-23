@@ -42,7 +42,8 @@ jobs:
           corepack prepare pnpm@12.16.1 --activate
       - name: Install, type check, and plugin.js is the build of the source
         # The same command a builder runs (tools/check/check vim-tests/build), in plugins/vim: pnpm install --frozen-lockfile; pnpm exec
-        # tsc; then plugin.js is the build of the source. Buzz loads the committed plugin.js and never runs a build: it has to be what this
+        # tsc; then plugin.js is the build of the source; then the test of how the key probe is installed
+        # (plugins/vim/test/real-app/install-probe.test.mjs). Buzz loads the committed plugin.js and never runs a build: it has to be what this
         # source builds to. The file is removed first, so a build that does not write it leaves it missing, and `git status --ignored` also
         # catches a plugin.js that is missing from the commit, not tracked or ignored.
         working-directory: .

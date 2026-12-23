@@ -10,7 +10,7 @@ keys take after entering a list, with the Vim plugin on and off. The browser spe
   `BUZZ_SESSION_ENV` (optional) a file to source that sets `DISPLAY` and the session bus. Signed in, with two channels in the sidebar: a short one first and a long one (hundreds of
   messages) second. The window at 0,0, 1200x800, nothing else on screen, no dialog open.
 - `xdotool`, `xclip`, `scrot`, `python3`.
-- The Vim plugin installed from `plugins/vim/` (Settings → Plugins → Add → Browse), and the key probe: `./plugin.sh install-probe`.
+- The Vim plugin installed from `plugins/vim/` (Settings → Plugins → Add → Browse), and the key probe: `./plugin.sh install-probe` ([below](#the-key-probe)).
 - Nothing else running on the machine during a run (2 CPUs: a test run or a build changes the numbers).
 - No secrets: the scripts read no key or token and never print a process's arguments; the app's command line holds the signing key.
 
@@ -31,7 +31,7 @@ or the pieces: `plugin.sh update|toggle|install-probe`, `keys.sh OUTDIR LABEL fi
 
 | File | What | How |
 | --- | --- | --- |
-| `plugins/key-probe/` | key → paint: from `keydown` reaching the window to the frame after it | A separate plugin, so it works with Vim mode off and does not change when Vim mode is refactored. Ctrl+Alt+Shift+D copies the samples as JSON, Ctrl+Alt+Shift+X resets |
+| `key-probe.js` | key → paint: from `keydown` reaching the window to the frame after it | A separate plugin, so it works with Vim mode off and does not change when Vim mode is refactored. Ctrl+Alt+Shift+D copies the samples as JSON, Ctrl+Alt+Shift+X resets |
 | `keys.sh first-j` | the first `j` presses in a list that has just been entered | Restart the app (a list is coldest right after launch), `[` then `]` (a channel away and back), `gg`, then `j` ×100 at one key per 120 ms; three restarts, one file each. Only the rows the page has mounted (20 or 21 on the channel it was written on; 6 once the newest messages were tall) are list moves: the next `j` goes past the newest message and focuses the message box, and the rest are caret moves in the empty box. `summary.py` reports the first 35 keys against the rest, and the list moves, the step into the box and the box keys apart |
 | `keys.sh first-scroll` | the control: the host's own scrolling over the same rows, plugin on or off | Restart the app (three times, one file each), a click on each channel, a click in the list, Home (the top of the loaded history, where `gg` goes), then the Down arrow ×100 at one key per 120 ms |
 | `keys.sh typing` | typing 73 characters in the message box | One key per 100 ms. The editor's cost, with and without the plugin |
@@ -41,6 +41,19 @@ or the pieces: `plugin.sh update|toggle|install-probe`, `keys.sh OUTDIR LABEL fi
 
 The Vim plugin's own trace (`Performance trace` on its page) stays **Off** during these runs: it wraps DOM calls and would be
 measured too. Turn it on only to find where a slow key spends its time.
+
+## The key probe
+
+`key-probe.js` is a measuring tool, not a feature. For every key it records the time from the `keydown` reaching the window to the next frame on
+screen. It reads no page content, keeps at most 5,000 keys, and sends and writes nothing. Nobody needs it to use a plugin.
+
+- **Ctrl+Alt+Shift+D** copies what was recorded, as JSON, to the clipboard.
+- **Ctrl+Alt+Shift+X** starts over.
+
+It is not offered to anybody who adds this repository in Buzz, because Buzz's install window lists every folder that has a `manifest.json`. So
+there is none here: `plugin.sh install-probe` puts the code (as `plugin.js`) and a manifest into a temporary folder, installs from there,
+and removes the folder. Buzz keeps its own copy. To remove the probe: the profile menu → Plugins → Installed, open **Key probe**, and choose
+**Delete** from its **⋯** menu. It has run in the Buzz desktop app on Linux only.
 
 ## Notes
 
