@@ -130,7 +130,8 @@ for pair in "tests.yml:changes" "after-merge-tests.yml:after-merge/test" "after-
   "ghost-protocol-tests.yml:ghost-protocol/test" "ghost-protocol-tests.yml:ghost-protocol/browser" "ghostty-terminal-tests.yml:ghostty-terminal/test" \
   "ghostty-terminal-tests.yml:ghostty-terminal/browser" "linear-tests.yml:linear/test" "linear-tests.yml:linear/secret-service" \
   "linear-tests.yml:linear/browser" "megatech-support-tests.yml:megatech-support/test" \
-  "megatech-support-browser-tests.yml:megatech-support-browser/browser" "merge-by-policy-tests.yml:merge-by-policy/test" \
+  "megatech-support-browser-tests.yml:megatech-support-browser/browser" "megatech-ui-tests.yml:megatech-ui/unit" \
+  "megatech-ui-tests.yml:megatech-ui/browser" "megatech-ui-tests.yml:megatech-ui/browser-newest" "merge-by-policy-tests.yml:merge-by-policy/test" \
   "plugin-assets-tests.yml:plugin-assets/check" "vim-tests.yml:vim-tests/build" "vim-tests.yml:vim-tests/functional"; do
   f="${pair%%:*}"; want="tools/check/check ${pair#*:}"
   grep -qE "^ +(- )?run: $want\$" "$here/.github/workflows/$f" || { bad "$f runs: $want"; wf_bad=1; }

@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "tests-to-run.sh");
-const ROWS = ["after-merge", "agent-skills-highlighter", "agent-stats", "agent-vouch", "agent-vouch-browser", "ai-sorter", "artifacts", "artifacts-browser", "beeper", "ghost-protocol", "ghostty-terminal", "linear", "megatech-support", "megatech-support-browser", "merge-by-policy", "plugin-assets", "vim-tests", "vim-latency"];
+const ROWS = ["after-merge", "agent-skills-highlighter", "agent-stats", "agent-vouch", "agent-vouch-browser", "ai-sorter", "artifacts", "artifacts-browser", "beeper", "ghost-protocol", "ghostty-terminal", "linear", "megatech-support", "megatech-support-browser", "megatech-ui", "merge-by-policy", "plugin-assets", "vim-tests", "vim-latency"];
 const ZERO = "0".repeat(40);
 
 // A throwaway repository. `commit(files, deleted)` writes and deletes files and returns the new commit.
@@ -80,6 +80,7 @@ test("a change to one plugin calls only that plugin's tests, and the plugin-asse
   assert.deepEqual(pullRequest({ "plugins/beeper/plugin.js": "changed\n" }), ["beeper", "plugin-assets"]);
   assert.deepEqual(pullRequest({ "plugins/linear/plugin.js": "changed\n" }), ["linear", "plugin-assets"]);
   assert.deepEqual(pullRequest({ "plugins/agent-stats/plugin.js": "changed\n" }), ["agent-stats", "plugin-assets"]);
+  assert.deepEqual(pullRequest({ "plugins/megatech-ui/plugin.js": "changed\n" }), ["megatech-ui", "plugin-assets"]);
 });
 
 test("a change to the README or docs/ calls the plugin-assets check, the README and AGENTS.md the GHOST Protocol tests; any other change outside plugins/, docs/, assets/ and .github/ calls none", () => {
