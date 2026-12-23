@@ -1,0 +1,33 @@
+# The scan of a pull request: keys in its commits, actions that are not pinned, text from outside in a command, hidden characters in the
+# files agents read, known holes that it brings in, and the Scorecard mark of each new package. The program is tools/pr-scan; its README
+# says what each part does, which rules block and how that was measured.
+#
+# No secret, and the token is read-only. The log and the summary name a found key by its file, its line and its kind, never by its value.
+name: Scan of the pull request
+
+on:
+  # Called by tests.yml for every pull request (the `pr-scan` row of .github/tests-to-run.sh), and `all-tests` waits for it. A push to main
+  # and a merge group have no run of it: both bring only commits that a pull request's run has read.
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Keys, actions, hidden characters and packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the commits of the pull request, and main to compare with
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .github/check/node-version
+      - name: The scan's own tests, then the scan
+        # The same command a builder runs (tools/check/check pr-scan/scan).
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: tools/check/check pr-scan/scan

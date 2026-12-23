@@ -11,6 +11,9 @@ import { fileURLToPath } from "node:url";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "tests-to-run.sh");
 const ROWS = ["after-merge", "agent-skills-highlighter", "agent-stats", "agent-vouch", "agent-vouch-browser", "ai-sorter", "artifacts", "artifacts-browser", "beeper", "ghost-protocol", "ghostty-terminal", "linear", "megatech-ui", "merge-by-policy", "plugin-assets", "vim-tests", "vim-latency"];
+// pr-scan follows the event alone, and `running` checks it for each run: every pull request and every run by hand calls it, and no push
+// and no merge group does.
+const ALL_ROWS = [...ROWS, "pr-scan"];
 const ZERO = "0".repeat(40);
 
 // A throwaway repository. `commit(files, deleted)` writes and deletes files and returns the new commit.
@@ -42,14 +45,15 @@ const run = (dir, EVENT, BASE, HEAD) => {
   const result = spawnSync("bash", [script], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, HOME: process.env.HOME, EVENT, BASE, HEAD, GITHUB_OUTPUT: out } });
   const outputs = Object.fromEntries(readFileSync(out, "utf8").split("\n").filter(Boolean).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
   rmSync(out, { force: true });
-  return { status: result.status, log: result.stdout + result.stderr, outputs };
+  return { status: result.status, log: result.stdout + result.stderr, outputs, event: EVENT };
 };
 
 // The rows that run, from a successful run; also checks every row is there, once, as true or false, and `rows` names them all.
 const running = (result) => {
   assert.equal(result.status, 0, result.log);
-  assert.deepEqual(Object.keys(result.outputs).sort(), [...ROWS, "rows"].sort(), result.log);
-  assert.deepEqual(result.outputs.rows.split(" "), ROWS);
+  assert.deepEqual(Object.keys(result.outputs).sort(), [...ALL_ROWS, "rows"].sort(), result.log);
+  assert.deepEqual(result.outputs.rows.split(" "), ALL_ROWS);
+  assert.equal(result.outputs["pr-scan"], String(!["push", "merge_group"].includes(result.event)), result.log);
   for (const name of ROWS) assert.match(result.outputs[name], /^(true|false)$/);
   return ROWS.filter((name) => result.outputs[name] === "true");
 };
@@ -160,12 +164,12 @@ test("the rows, the outputs of the `changes` job, the jobs of tests.yml and the 
   const names = [...jobs.matchAll(/^ {2}([a-z-]+):$/gm)].map((match) => match[1]).filter((name) => name !== "changes" && name !== "all-tests");
   const outputs = [...jobs.matchAll(/^ {6}([a-z-]+): \$\{\{ steps\.match\.outputs\.([a-z-]+) \}\}$/gm)].filter((match) => match[1] !== "rows");
   const needs = /^ {4}needs: \[changes, ([a-z, -]+)\]$/m.exec(jobs)[1].split(", ");
-  const sorted = [...ROWS].sort();
+  const sorted = [...ALL_ROWS].sort();
   assert.deepEqual(names.sort(), sorted, "a job for each row");
   assert.deepEqual(outputs.map((match) => match[1]).sort(), sorted, "an output for each row");
   for (const [, name, from] of outputs) assert.equal(name, from);
   assert.deepEqual(needs.sort(), sorted, "all-tests waits for each row");
-  for (const name of ROWS) assert.match(jobs, new RegExp(`needs\\.changes\\.outputs\\.${name} == 'true'`));
+  for (const name of ALL_ROWS) assert.match(jobs, new RegExp(`needs\\.changes\\.outputs\\.${name} == 'true'`));
   for (const [, file] of jobs.matchAll(/uses: \.\/(\.github\/workflows\/\S+)/g)) assert.ok(readFileSync(join(dirname(script), "..", file), "utf8").includes("workflow_call:"), file);
 });
 
