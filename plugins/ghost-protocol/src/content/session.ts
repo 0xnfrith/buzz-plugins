@@ -1,10 +1,11 @@
 // Proving the Buzz key to Megatech's order service. The service hands out a code; Buzz signs its owner's NIP-OA tag over
 // N = sha256("megatech-content:v1:" + code) (lowercase hex), which is no agent's key and so authorises nothing; the service checks the tag
 // and answers a session of two hours for that key. The same code is the one the buy link carries: the website spends it on the order,
-// and the order is for the key the code was proven for. A session is kept per community and owner (src/content/store.ts) and made again,
+// and the order is for the key the code was proven for. A session is kept per community, owner and stage (src/content/store.ts) and made again,
 // without asking the person, when it has ended or the service says it has.
 import type { Host, OwnerAuthorization } from "../buzz";
 import { challenge, ContentError, verify, type Api, type Challenge, type Session } from "./api";
+import { STAGES, stageFor } from "./stage";
 import { scopeOf, type ContentStore } from "./store";
 
 export const DOMAIN = "megatech-content:v1:";
@@ -31,6 +32,9 @@ export async function ownerTag(host: Host, owner: string, value: string, signal?
 
 export type SessionDeps = Readonly<{ host: Host; api: Api; store: ContentStore; community: string; owner: string; now: () => number; signal?: AbortSignal }>;
 
+/** What a session is kept under: its community and owner, and its order service when that is not the community's own (a session of one stage is nothing to the other). */
+export const sessionScope = (community: string, owner: string, base: string): string => (base === STAGES[stageFor(community)].api ? scopeOf(community, owner) : `${scopeOf(community, owner)}|${base}`);
+
 /** A minute of margin: a session that ends within it is made again rather than used. */
 const MARGIN_MS = 60_000;
 
@@ -41,13 +45,13 @@ export async function signIn(deps: SessionDeps): Promise<Readonly<{ challenge: C
   const tag = await ownerTag(host, owner, await challengeDigest(code.code), signal);
   const session = await verify(api, code.code, tag);
   if (session.pubkey !== owner) throw new ContentError("sign", 0, "Megatech proved another key than the one signed in here.");
-  store.setSession(scopeOf(community, owner), session);
+  store.setSession(sessionScope(community, owner, api.base), session);
   return { challenge: code, session };
 }
 
 /** The kept session while it lasts, or a new one. */
 export async function currentSession(deps: SessionDeps): Promise<Session> {
-  const kept = deps.store.session(scopeOf(deps.community, deps.owner));
+  const kept = deps.store.session(sessionScope(deps.community, deps.owner, deps.api.base));
   if (kept !== undefined && kept.pubkey === deps.owner && kept.expiresAt - MARGIN_MS > deps.now()) return kept;
   return (await signIn(deps)).session;
 }
@@ -59,7 +63,7 @@ export async function withSession<T>(deps: SessionDeps, call: (token: string) =>
     return await call(session.token);
   } catch (error) {
     if (!(error instanceof ContentError) || error.status !== 401) throw error;
-    deps.store.clearSession(scopeOf(deps.community, deps.owner));
+    deps.store.clearSession(sessionScope(deps.community, deps.owner, deps.api.base));
     const fresh = (await signIn(deps)).session;
     return call(fresh.token);
   }

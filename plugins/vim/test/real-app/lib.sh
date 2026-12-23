@@ -10,7 +10,7 @@ window() { xdotool search --name '^Buzz$' | head -1; }
 focus_app() { xdotool windowfocus "$(window)"; xdotool mousemove "$PARK_X" "$PARK_Y"; }
 # repeat WORD N -> "WORD WORD ..." for xdotool key
 repeat() { local out="" i; for ((i = 0; i < $2; i++)); do out="$out $1"; done; echo $out; }
-# The probe's chords (plugins/key-probe/plugin.js).
+# The probe's chords (key-probe.js).
 probe_reset() { xdotool key ctrl+alt+shift+x; sleep 0.5; }
 probe_dump() {  # probe_dump FILE
   xclip -selection clipboard < /dev/null

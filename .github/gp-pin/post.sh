@@ -47,5 +47,9 @@ for option in --channel --reply-to --mention --content; do
 done
 if [ "$check" = 1 ]; then echo "post.sh: buzz $BUZZ_VERSION is the pinned file and its messages send takes --channel, --reply-to, --mention and --content"; exit 0; fi
 
-"$buzz" messages send --channel "$ROOM" --reply-to "$THREAD" "${mentions[@]}" --content - <"$file" >/dev/null || { echo "post.sh: the post could not be sent" >&2; exit 1; }
+# Nothing the program prints reaches the log, which is public. The log hides a secret only where its exact text stands, and an error can name the
+# relay in another form: a proxy's error page, which the program prints whole, holds the bare host. Its exit code says what kind of failure it was.
+code=0
+"$buzz" messages send --channel "$ROOM" --reply-to "$THREAD" "${mentions[@]}" --content - <"$file" >/dev/null 2>&1 || code=$?
+[ "$code" = 0 ] || { echo "post.sh: the post could not be sent (buzz ended with $code; 1: bad input, 2: the relay or the network, 3: the key or its rights)" >&2; exit 1; }
 echo "post.sh: posted to the release thread"

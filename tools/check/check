@@ -21,6 +21,7 @@
 #   linear/secret-service             needs_secret_service, when dbus-run-session, gnome-keyring-daemon or secret-tool is missing (CI installs them)
 #   every browser job                 needs_buzz_app (no checkout of block/buzz-app here, see below), app_not_at_BUZZ_APP_REF (the checkout
 #                                     is not at the workflows' BUZZ_APP_REF), or app_checkout_has_changes
+#   megatech-ui/browser-newest        the same reasons, at the newest Buzz release its workflow names (app_not_at_MEGATECH_UI_NEWEST_REF)
 # Named on the command line (as CI names them), a job that cannot run is refused (exit 2), never passed.
 #
 # A browser job's app is BUZZ_APP_DIR, else buzz-app/ in the repository root when CI checked it out there, else the checkout that
@@ -73,6 +74,8 @@ pinned_pnpm() {
 
 # The pins the workflows hold: BUZZ_APP_REF (the same in every workflow, .github/check-app-ref.sh) and the AI sorter's Bun.
 app_ref() { sed -n 's/^  BUZZ_APP_REF: \([0-9a-f]\{40\}\).*$/\1/p' .github/workflows/vim-tests.yml | head -n 1; }
+# The newest Buzz release that Megatech UI is tested against as well, named in its own workflow.
+newest_ref() { sed -n 's/^  MEGATECH_UI_NEWEST_REF: \([0-9a-f]\{40\}\).*$/\1/p' .github/workflows/megatech-ui-tests.yml | head -n 1; }
 bun_sha() { sed -n 's/^ *BUN_SHA256: \([0-9a-f]\{64\}\)$/\1/p' .github/workflows/ai-sorter-tests.yml | head -n 1; }
 bun_version() { sed -n 's/^ *bun-download-url: .*\/bun-v\([0-9.]*\)\/.*$/\1/p' .github/workflows/ai-sorter-tests.yml | head -n 1; }
 
@@ -89,10 +92,12 @@ find_app() {
     if [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ] && [ -d "$state/browsers" ]; then export PLAYWRIGHT_BROWSERS_PATH="$state/browsers"; fi
   fi
 }
+# The commit of block/buzz-app a browser job needs.
+app_wanted() { case "$1" in megatech-ui/browser-newest) newest_ref ;; *) app_ref ;; esac; }
 app_reason() {
   find_app
   [ -n "$APP" ] && [ -d "$APP" ] || { echo needs_buzz_app; return; }
-  [ "$(git -C "$APP" rev-parse HEAD 2>/dev/null)" = "$(app_ref)" ] || { echo app_not_at_BUZZ_APP_REF; return; }
+  [ "$(git -C "$APP" rev-parse HEAD 2>/dev/null)" = "$(app_wanted "$1")" ] || { case "$1" in megatech-ui/browser-newest) echo app_not_at_MEGATECH_UI_NEWEST_REF ;; *) echo app_not_at_BUZZ_APP_REF ;; esac; return; }
   [ "$APP_FROM" = ci ] || [ -z "$(git -C "$APP" status --porcelain 2>/dev/null)" ] || { echo app_checkout_has_changes; return; }
   echo ""
 }
@@ -101,11 +106,11 @@ app_reason() {
 KNOWN="changes after-merge/test after-merge/load-check agent-skills-highlighter/unit agent-skills-highlighter/browser agent-stats/unit
 agent-stats/browser agent-vouch/test agent-vouch-browser/browser ai-sorter/test artifacts/test artifacts-browser/browser beeper/test beeper/browser
 ghost-protocol/test ghost-protocol/fake-docker-macos ghost-protocol/browser ghost-protocol/install ghostty-terminal/test ghostty-terminal/browser
-linear/test linear/secret-service linear/browser megatech-support/test megatech-support-browser/browser merge-by-policy/test plugin-assets/check
+linear/test linear/secret-service linear/browser megatech-ui/unit megatech-ui/browser megatech-ui/browser-newest merge-by-policy/test plugin-assets/check
 vim-tests/build vim-tests/functional vim-latency"
 is_browser() {
   case "$1" in
-    after-merge/load-check | */browser | vim-tests/functional) return 0 ;;
+    after-merge/load-check | */browser | megatech-ui/browser-newest | vim-tests/functional) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -118,7 +123,7 @@ skip_reason() {
       if command -v bun >/dev/null 2>&1 && [ "$(sha256sum "$(command -v bun)" | cut -d' ' -f1)" = "$(bun_sha)" ]; then echo ""; else echo bun_not_pinned_build; fi ;;
     linear/secret-service)
       if command -v dbus-run-session >/dev/null 2>&1 && command -v gnome-keyring-daemon >/dev/null 2>&1 && command -v secret-tool >/dev/null 2>&1; then echo ""; else echo needs_secret_service; fi ;;
-    *) if is_browser "$1"; then app_reason; else echo ""; fi ;;
+    *) if is_browser "$1"; then app_reason "$1"; else echo ""; fi ;;
   esac
 }
 # The jobs that run Node, and so need the pinned one. merge-by-policy/test runs the runner's own Python and ai-sorter/test the pinned Bun, as
@@ -148,7 +153,7 @@ built_is_committed() {
     return 1
   fi
 }
-# The type check, unit tests and build of a plugin built with pnpm (beeper, agent-vouch, megatech-support).
+# The type check, unit tests and build of a plugin built with pnpm (beeper, agent-vouch).
 pnpm_plugin() {
   (cd "plugins/$1" && pnpm install --frozen-lockfile && pnpm exec tsc && vitest_json && built_is_committed "$1")
 }
@@ -189,8 +194,7 @@ run_browser() {
         plugins/ghostty-terminal/test/run.sh "$app" ;;
     linear/browser)
       corepack "pnpm@$PNPM_VERSION" --dir plugins/linear install --frozen-lockfile && plugins/linear/test/run.sh "$app" ;;
-    megatech-support-browser/browser)
-      corepack "pnpm@$PNPM_VERSION" --dir plugins/megatech-support install --frozen-lockfile && plugins/megatech-support/test/run.sh "$app" ;;
+    megatech-ui/browser | megatech-ui/browser-newest) plugins/megatech-ui/test/run.sh "$app" ;;
     vim-tests/functional) plugins/vim/test/run.sh "$app" ;;
     *) echo "check: no browser job $2"; return 2 ;;
   esac
@@ -240,10 +244,10 @@ run_job() {
         jq -e '.numTotalTests > 0 and .numPassedTests == .numTotalTests and .numFailedTests == 0 and .numPendingTests == 0' "$RUNNER_TEMP/real.json" &&
         jq '{tests: .numTotalTests, passed: .numPassedTests, failed: .numFailedTests, skipped: .numPendingTests}' "$RUNNER_TEMP/real.json")
       ;;
-    megatech-support/test) pnpm_plugin megatech-support ;;
     merge-by-policy/test) python3 -I .github/merge-by-policy/test_merge_by_policy.py ;;
     plugin-assets/check) node --test .github/plugin-assets/plugin-assets.test.mjs && node .github/plugin-assets/check.mjs ;;
-    vim-tests/build) (cd plugins/vim && pnpm install --frozen-lockfile && pnpm exec tsc && built_is_committed vim) ;;
+    megatech-ui/unit) node --test plugins/megatech-ui/test/*.test.mjs ;;
+    vim-tests/build) (cd plugins/vim && pnpm install --frozen-lockfile && pnpm exec tsc && built_is_committed vim) && node --test plugins/vim/test/real-app/install-probe.test.mjs ;;
     *) echo "check: no job $1"; return 2 ;;
   esac
 }
@@ -300,10 +304,10 @@ for j in "${jobs[@]}"; do
   git worktree add -q --detach "$tree_dir" "$commit" >>"$log" 2>&1 || die "could not check out $commit in $tree_dir"
   if (cd "$tree_dir" && ./tools/check/check "$j") >>"$log" 2>&1; then ran+=("$j"); echo "PASS $j"; else rc=1; echo "FAIL $j (log: $log)"; fi
   git worktree remove --force "$tree_dir" >/dev/null 2>&1 || { rm -rf "$tree_dir"; git worktree prune; }
-  if is_browser "$j"; then browsed=1; fi
+  if is_browser "$j"; then browsed="$(app_wanted "$j")"; fi
   if [ "$j" = ai-sorter/test ]; then tc="$tc bun=$(bun_version)"; fi
 done
-[ -z "$browsed" ] || tc="$tc buzz-app=$(app_ref)"
+[ -z "$browsed" ] || tc="$tc buzz-app=$browsed"
 ended="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 [ "$rc" -eq 0 ] || die "a job failed: no record is written" 1
 [ "$(git rev-parse HEAD)" = "$commit" ] && [ -z "$(git status --porcelain)" ] || die "the worktree changed while the check ran: no record is written" 1

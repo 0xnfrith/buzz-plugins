@@ -445,9 +445,9 @@ test("a Buzz that cannot start a program says so, and runs nothing", async ({ pa
 });
 
 // The plugin deletes the agent's data volume when Buzz removes the agent (`remote.remove`), which is covered against the fake in the unit
-// tests. The whole Delete cannot be driven here: in the web build Buzz archives the agent first, and the harness's fixture relay answers
-// that request with a 500. What this test holds is the reason it is acceptable to delete the volume: Buzz's own confirmation, which says
-// the key goes and that it can't be undone, comes first, and until the person presses Delete the plugin has removed nothing.
+// tests; hosted.spec.mjs drives the whole Delete, of a hosted agent. What this test holds is the reason it is acceptable to delete the
+// volume: Buzz's own confirmation, which says the key goes and that it can't be undone, comes first, and until the person presses Delete the
+// plugin has removed nothing.
 test("Buzz's own Delete warns before anything is removed, and Cancel removes nothing", async ({ page, app }) => {
   const fake = await arrange(page, app);
   const dialog = await openForm(page);

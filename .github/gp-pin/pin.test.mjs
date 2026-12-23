@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, cpSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   ROOT, RULES, PIN_FILES, parseRef, compareVersions, moveTexts, pinOfManifest, pinOfGetSh, pickTarget, decide, prText, holdTitle, readyTitle,
 } from "./pin.mjs";
@@ -310,6 +310,39 @@ for (const [what, extra, says] of [
     stops(clone(), { REASON: "standing_behind", STANDING: "5" });
   });
 }
+
+// post.sh with stand-ins for the download, its checksum and the unpacking, so no network and no key: the `buzz` it then runs is a script that
+// prints a made-up relay in the forms an error can hold, on both outputs, and ends with the code it is given.
+test("post.sh: nothing the chat program prints reaches the log, and a post that fails is said in the script's own words", () => {
+  const POST = join(dirname(PIN), "post.sh");
+  const sha = /^BUZZ_SHA256=([0-9a-f]{64})$/m.exec(readFileSync(POST, "utf8"))[1];
+  const bin = mkdtempSync(join(tmpdir(), "gp-pin-post-"));
+  const standIn = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  standIn("curl", `while [ $# -gt 1 ]; do if [ "$1" = -o ]; then echo deb >"$2"; fi; shift; done`);
+  standIn("sha256sum", `echo "${sha}  $1"`);
+  standIn("dpkg-deb", `mkdir -p "$3/usr/bin" && cp ${JSON.stringify(join(bin, "chat"))} "$3/usr/bin/buzz"`);
+  standIn("chat", `case "$*" in *--help*) echo "--channel --reply-to --mention --content"; exit 0 ;; esac
+cat >/dev/null
+for line in "error sending request for url (https://relay.example.test/query)" "wss://relay.example.test" "<title>relay.example.test | 502: Bad gateway</title>"; do
+  echo "$line"
+  echo "$line" >&2
+done
+exit "$STAND_IN_ENDS"`);
+  const line = join(bin, "line.md");
+  writeFileSync(line, "a line\n");
+  const post = (ends) => {
+    const r = spawnSync("bash", [POST, line], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, RUNNER_TEMP: bin, BUZZ_RELAY_URL: "https://relay.example.test",
+      ROOM: "00000000-0000-4000-8000-000000000000", THREAD: "ab".repeat(32), MENTIONS: "cd".repeat(32), STAND_IN_ENDS: String(ends) } });
+    return { code: r.status, log: r.stdout + r.stderr };
+  };
+  assert.deepEqual(post(0), { code: 0, log: "post.sh: posted to the release thread\n" });
+  for (const ends of [1, 2, 3, 4]) {
+    const r = post(ends);
+    assert.equal(r.code, 1, `the program ended with ${ends}`);
+    // the whole log is that one line: the program's text is not in it, in any form
+    assert.match(r.log, new RegExp(`^post\\.sh: the post could not be sent \\(buzz ended with ${ends}; [^\\n]*\\)\\n$`));
+  }
+});
 
 // ---------------------------------------------------------------- the workflow's shape
 

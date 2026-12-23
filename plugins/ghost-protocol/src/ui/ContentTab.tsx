@@ -100,7 +100,7 @@ export function createContentTab(deps: ContentTabDeps) {
     const phase = wakingPhase(machineProduct(agent, store, machine), machine, since, now(), WAKING_MS);
 
     const machineDeps: MachineDeps = { host, store, owner: () => viewer ?? "", now };
-    const session = () => sessionDeps(machineDeps, community ?? "", undefined, viewer ?? "");
+    const session = () => sessionDeps(machineDeps, community ?? "", undefined, viewer ?? "", store.machine(pubkey)?.stage);
     const call = <T,>(run: (token: string, api: ReturnType<typeof session>["api"]) => Promise<T>) => {
       const deps = session();
       return withSession(deps, (token) => run(token, deps.api));
@@ -218,7 +218,7 @@ export function createContentTab(deps: ContentTabDeps) {
         </section>
 
         {media && <Socials call={call} pubkey={pubkey} started={machine?.state === "starting" || machine?.state === "running"} />}
-        {media && <Videos call={call} pubkey={pubkey} mediaOrigin={() => mediaOrigin(machineDeps, community ?? "")} />}
+        {media && <Videos call={call} pubkey={pubkey} mediaOrigin={() => mediaOrigin(machineDeps, community ?? "", store.machine(pubkey)?.stage)} />}
       </div>
     );
   };

@@ -287,8 +287,8 @@ describe("the repository's README and AGENTS.md", () => {
   });
   it("README: says one hand run on a Mac worked, and what is still not run", () => {
     const row = rootReadme.split("\n").find((l) => l.startsWith("| [GHOST Protocol](plugins/ghost-protocol) |")) ?? "";
-    expect(row).toContain("| one hand run worked ⁸ |");
-    const note = rootReadme.split("\n").find((l) => l.includes("⁸ It checks that Docker is running")) ?? "";
+    expect(row).toContain("| one hand run worked ⁷ |");
+    const note = rootReadme.split("\n").find((l) => l.includes("⁷ It checks that Docker is running")) ?? "";
     expect(note).toContain("One hand run on a Mac worked: an agent made in the desktop app ran, with Claude active and the relay connected, and answered a direct message");
     expect(note).toContain(`Not run yet: ${STILL_NOT_RUN}`);
     expect(note).toContain(ENGINES);

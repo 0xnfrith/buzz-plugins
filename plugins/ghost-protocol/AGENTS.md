@@ -23,7 +23,7 @@ The plugin is screens and `docker` commands only. GHOST Protocol itself is one c
 
 **When Claude is connected.** With a setup token pasted in the form, **Create agent** signs the agent in itself, at step 7, after the attestation and before the wait. With **Sign in with an address**, or with no token held (Buzz's **Finish setup**, or after Buzz restarts), step 7 is skipped and the agent waits at `needs-claude`. The person then signs in on the agent's **GHOST Protocol** tab. The plugin never stores the token. The sign-in lives in the agent's data volume.
 
-**Names in Docker.** The container is `gp-<name>`, the volume `gp-<name>-data` and the helper `gp-<name>.updater`, where `<name>` is the agent's name in lower case with dashes. **Delete agent** removes all three, the agent's memory included, unless Buzz has lost the name (its storage was cleared). Then nothing is touched.
+**Names in Docker.** The container is `gp-<name>`, the volume `gp-<name>-data` and the helper `gp-<name>.updater`, where `<name>` is the agent's name in lower case with dashes. **Delete agent** removes all three, the agent's memory included, on the computer it runs on. Anywhere else, or once Buzz has lost the name (its storage was cleared), it removes nothing, says so, and the agent stays in Buzz's list. An agent Megatech hosts is deleted from any computer.
 
 ## The other way
 

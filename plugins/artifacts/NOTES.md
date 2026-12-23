@@ -42,7 +42,7 @@ An SVG in an `<img>` is its own document, so `currentColor` in it does not inher
 ## Choices
 
 - **The page renders the View itself**, rather than registering a panel. The documented panel route (`ctx.panels.register` with `matches`) opens when a link is clicked in a message, and the API gives a page no documented way to open a panel for a target of its own; the docs say other pages "can use these same contracts with their own layout". If Block adds a page-to-panel opener, switch to it so the page is only the list.
-- **No build step.** The plugin is small enough to be one hand-written `plugin.js`, like `key-probe`. The list logic is exported (`createLinkStore`, `checkUrl`) so the tests import it; the host reads only `inject` and `apply`.
+- **No build step.** The plugin is small enough to be one hand-written `plugin.js`. The list logic is exported (`createLinkStore`, `checkUrl`) so the tests import it; the host reads only `inject` and `apply`.
 - **Storage name `claude`** is fixed, as asked. See the README on what that shares.
 - **Plugin storage**: "Plugin-specific persistent data has no host API yet" (docs/building.md §1), so `localStorage` under the plugin id.
 - **The default page** is a second key, `megatech.artifacts.default`, holding only the page's id. The list's own JSON is untouched, so old data reads as it did, and the first page is the default until one is saved. The store writes the default that applies at every change (so a stale id is repaired on the next save), and reads it as "the saved id if that page exists, else the first page".
