@@ -10,9 +10,11 @@
     "(^|/)\\.claude/",
     "(^|/)skills?/"
   ],
+  "scanStart": ["^\\.github/workflows/(pr-scan|tests)\\.yml$"],
   "scanFiles": [
-    "(^|/)pr-scan/(scan\\.mjs|settings\\.json|allowed\\.json|tools\\.json|gitleaks\\.toml|lib/|govulncheck/)",
-    "^\\.github/workflows/pr-scan\\.yml$"
+    "(^|/)pr-scan/(?!README\\.md$|known-holes[^/]*\\.json$)",
+    "^\\.github/tests-to-run\\.sh$",
+    "^tools/check/check$"
   ],
   "blocks": {
     "keys": [
@@ -24,9 +26,9 @@
       "slack-bot-token", "slack-user-token", "slack-app-token", "slack-webhook-url",
       "1password-service-account-token", "linear-api-key", "sendgrid-api-token", "flyio-access-token", "vault-service-token"
     ],
-    "workflows": ["unpinned-uses", "template-injection"],
+    "workflows": ["unpinned-uses", "template-injection", "unread-action"],
     "hidden": ["agent-file"],
-    "holes": ["called-hole"]
+    "holes": ["called-hole", "unread-go"]
   },
   "never": {
     "holes": ["new-hole"],

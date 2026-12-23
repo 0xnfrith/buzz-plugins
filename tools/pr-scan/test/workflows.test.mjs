@@ -74,12 +74,23 @@ test('a step that uses an image without its digest stops the pull request, and a
   assert.deepEqual(s.reports.map((l) => l.split(' ').slice(1, 3).join(' ')), ['workflows/unpinned-image .github/workflows/a.yml:9:', 'workflows/unpinned-image .github/workflows/a.yml:12:']);
 });
 
-test('a link to an action file is read as the action it is, and a file that runs nothing hinders nobody', async (t) => {
+test('an action file is read in every folder, a link to one is read as the action it is, and a file that runs nothing hinders nobody', async (t) => {
   const r = repo(t);
   const action = `name: x\ndescription: x\nruns:\n  using: composite\n  steps:\n    - ${MOVABLE}\n`;
   mkdirSync(join(r.root, '.github/actions/x'), { recursive: true });
   symlinkSync('../../../real.yml', join(r.root, '.github/actions/x/action.yml'));
-  r.commit({ 'real.yml': action, 'testdata/bad/action.yml': action, 'src/x/action.yml': 'kind: button\n', '.github/workflows/off.yml': '# later\n\n# more\n', '.github/workflows/empty.yml': '' });
+  r.commit({ 'real.yml': action, 'testdata/x/action.yml': action, 'src/x/action.yml': 'kind: button\n', 'src/y/action.yaml': '# later\n', '.github/workflows/off.yml': '# later\n\n# more\n', '.github/workflows/empty.yml': '' });
   const s = await scanned(r);
-  assert.deepEqual(s.blocks.map((l) => l.split(' ')[2]), ['.github/actions/x/action.yml:6:']);
+  assert.deepEqual(s.blocks.map((l) => l.split(' ')[2]), ['.github/actions/x/action.yml:6:', 'testdata/x/action.yml:6:']);
+  assert.deepEqual(s.reports, ["REPORT workflows/no-action src/x/action.yml: a file with an action's name that the scan does not know as one"]);
+});
+
+test('an action that is written so that the scanner cannot read it stops the pull request, and hides no other file', async (t) => {
+  const r = repo(t);
+  const action = (runs, uses = 'uses') => `name: &k runs\ndescription: x\n${runs}:\n  using: composite\n  steps:\n    - ${uses}: actions/checkout@v7\n`;
+  r.commit({ 'a/action.yml': action('"r\\u0075ns"'), 'b/action.yml': action('*k '), 'c/action.yml': action('runs', '"\\u0075ses"'), 'd/action.yml': action('runs'), 'e/action.yml': action('"ru\\\n  ns"') });
+  const s = await scanned(r);
+  assert.equal(s.code, 1);
+  assert.deepEqual(s.blocks.map((l) => l.split(' ').slice(1, 3).join(' ')), ['workflows/unpinned-uses d/action.yml:6:', 'workflows/unread-action a/action.yml:', 'workflows/unread-action b/action.yml:', 'workflows/unread-action c/action.yml:']);
+  assert.deepEqual(s.reports.map((l) => l.split(' ').slice(1, 3).join(' ')), ['workflows/no-action e/action.yml:']);
 });

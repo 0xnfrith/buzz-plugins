@@ -8,6 +8,7 @@
 # request itself, which every pull request calls and no push and no merge group does. The `plugin-assets` row is broad on purpose: it reads every plugin folder, so a change
 # to plugins/, assets/, docs/ or the top README.md calls it. A change to any file under .github/ or tools/check/ calls every one, and so
 # does running this workflow by hand. Each test workflow runs its tests through tools/check/check <row>/<job>, the command a builder runs.
+# Only pr-scan does not: a pull request must not choose what judges it, so its job takes the scan out of main.
 # `all-tests` waits for all of them and fails unless the list was made and each test workflow did what the list said: passed when
 # it was called, was skipped when it was not.
 #

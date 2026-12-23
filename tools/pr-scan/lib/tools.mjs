@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { run, ScanError } from './run.mjs';
+import { failed, run, ScanError } from './run.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 // a pin is written as `sha256:<the checksum>`, so that nobody takes it for a key
@@ -52,12 +52,12 @@ export async function tool(home, name) {
 // govulncheck has no release file: its maker publishes it as a Go module, so its pin is a module of its own (govulncheck/go.mod, with every checksum in go.sum), built here.
 export function govulncheck(home) {
   const src = join(home, 'govulncheck');
-  const go = run('go', ['env', 'GOVERSION'], { cwd: src });
+  const go = run('go', ['env', 'GOVERSION'], { cwd: src, env: { GOWORK: 'off' } });
   if (go.code !== 0) throw new ScanError('Go is needed to see which known holes our Go code calls');
   const key = sha256(`${readFileSync(join(src, 'go.mod'))}${readFileSync(join(src, 'go.sum'))}${go.stdout}`).slice(0, 16);
   const program = join(cacheDir(), `govulncheck-${key}`, 'govulncheck');
   if (existsSync(program)) return program;
-  const r = run('go', ['build', '-mod=readonly', '-o', program, 'golang.org/x/vuln/cmd/govulncheck'], { cwd: src, env: { GOFLAGS: '', GOENV: 'off' } });
-  if (r.code !== 0) throw new ScanError(`govulncheck did not build (exit ${r.code})`);
+  const r = run('go', ['build', '-mod=readonly', '-o', program, 'golang.org/x/vuln/cmd/govulncheck'], { cwd: src, env: { GOFLAGS: '', GOENV: 'off', GOWORK: 'off' } });
+  if (r.code !== 0) throw failed('govulncheck did not build', r);
   return program;
 }

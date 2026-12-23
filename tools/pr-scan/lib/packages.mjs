@@ -1,26 +1,51 @@
 // Packages: what the lock files bring in. OSV-Scanner reads the lock files as main has them and as the pull request leaves them, and only what is new is said. For Go, govulncheck says whether our code really
 // calls the part with the hole. Of each package that no lock file had before, the report gives its OpenSSF Scorecard mark.
-import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-import { blob, GIT_ENV, git, run, ScanError, treeOf, withTemp, writeFiles } from './run.mjs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { blob, failed, jsonOf, reasonOf, run, ScanError, treeOf, withTemp, writeCommit } from './run.mjs';
 
 const isLock = (p) => /(^|\/)(pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lock|go\.mod|requirements[^/]*\.txt|uv\.lock|poetry\.lock|Cargo\.lock)$/.test(p) && !/(^|\/)(node_modules|testdata)\//.test(p);
 
+// --- names and versions that may be shown, and sent to a service
+
+// A lock file can name a package by an address, and an address can hold a password or a token. OSV-Scanner sends each version it reads to osv.dev, so it gets the lock files with every address taken out but the ones of a
+// public registry and of a commit at GitHub, which it knows holes by. The number in its place is the same each time in one run, so that a new address is still a new version. An
+// address ends before the marks that YAML and JSON may put after it.
+const ADDRESS = /[a-z][a-z0-9+.-]{0,30}:(?:\\?\/){2}[^\s"'`<>()]*[^\s"'`<>(),:;}\]\\]/gi;
+const PUBLIC = /^(?:(?:registry\+)?https:\/\/(?:registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org|files\.pythonhosted\.org|static\.crates\.io|index\.crates\.io|github\.com\/rust-lang\/crates\.io-index)(?:\/[\w@.+/-]*)?|(?:git\+)?(?:https|ssh|git):\/\/(?:git@)?github\.com\/[\w.-]+\/[\w.-]+(?:#[0-9a-f]{40})?|https:\/\/codeload\.github\.com\/[\w.-]+\/[\w.-]+\/tar\.gz\/[0-9a-f]{40})$/;
+const numbers = new Map();
+export const withoutAddresses = (text) => text.replace(ADDRESS, (a) => {
+  if (PUBLIC.test(a) && !LONG.test(a.replace(/[0-9a-f]{40}$/, ''))) return a;
+  if (!numbers.has(a)) numbers.set(a, numbers.size + 1);
+  return `https://address.invalid/${numbers.get(a)}`;
+});
+// Only what looks like a version, or like a package's name, is shown or asked about. A long run of letters and digits is in neither, and may be a key.
+const LONG = /[A-Za-z0-9_]{30,}/;
+const isVersion = (v) => /^v?\d[\w.+!~-]{0,99}$/.test(v) && !/[A-Za-z0-9_]{20,}/.test(v);
+const isName = (n) => (/^@?[\w.~-]+(?:\/[\w.~!+-]+)*$/.test(n) || /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(n)) && !LONG.test(n);
+const sayVersion = (v) => (isVersion(v) ? v : !v ? '(no exact version)' : /[/:@]/.test(v) ? '(a version that is an address)' : '(a version that is no number)');
+const sayName = (n) => (isName(n) ? n : '(a package without a plain name)');
+const sayable = (p) => ({ ...p, name: sayName(p.name), version: sayVersion(p.version) });
+
+// --- the lock files
+
 // Every package of a commit's lock files, and every known hole of them.
 export function readLocks({ root, commit, program }) {
-  const tree = treeOf(root, commit);
+  const tree = treeOf(root, commit, { links: true });
   const locks = [...tree.keys()].filter(isLock);
   const packages = new Map();
   const holes = [];
   if (locks.length === 0) return { packages, holes };
   return withTemp((dir) => {
-    writeFiles(root, tree, locks, dir);
+    for (const p of locks) {
+      mkdirSync(dirname(join(dir, p)), { recursive: true });
+      writeFileSync(join(dir, p), withoutAddresses(blob(root, tree.get(p)).toString('utf8')));
+    }
     const r = run(program, ['scan', 'source', '--recursive', '--no-ignore', '--no-call-analysis=all', '--all-packages', '--format=json', dir], { cwd: dir });
     // 0: nothing found; 1: holes found; 128: no package in any file
-    if (r.code !== 0 && r.code !== 1 && r.code !== 128) throw new ScanError(`OSV-Scanner could not read the lock files (exit ${r.code})`);
+    if (r.code !== 0 && r.code !== 1 && r.code !== 128) throw failed('OSV-Scanner could not read the lock files', r);
     if (r.code === 128) return { packages, holes };
-    for (const { source, packages: list } of JSON.parse(r.stdout.toString('utf8')).results ?? []) {
+    for (const { source, packages: list } of jsonOf(r.stdout.toString('utf8'), 'OSV-Scanner').results ?? []) {
       const file = source.path.startsWith(`${dir}/`) ? source.path.slice(dir.length + 1) : source.path;
       for (const p of list) {
         const { ecosystem, name, version } = p.package;
@@ -39,7 +64,7 @@ export function readLocks({ root, commit, program }) {
 export const sameHole = (a, b) => a.name === b.name && a.ids.some((id) => b.ids.includes(id));
 
 const nameOf = (h) => h.ids.find((id) => id.startsWith('GO-')) ?? h.ids.find((id) => id.startsWith('GHSA-')) ?? h.ids[0];
-export const sayHole = (h) => `${h.name} ${h.version}: ${nameOf(h)}${h.severity ? `, severity ${h.severity} of 10` : ''}${h.fixed?.length ? `, fixed in ${h.fixed.join(' and ')}` : ', no fixed version yet'}`;
+export const sayHole = (h) => `${sayName(h.name)} ${sayVersion(h.version)}: ${nameOf(h)}${h.severity ? `, severity ${h.severity} of 10` : ''}${h.fixed?.length ? `, fixed in ${h.fixed.join(' and ')}` : ', no fixed version yet'}`;
 
 // --- Go: which holes our code calls
 
@@ -47,8 +72,8 @@ const importsOf = (text) => new Set([...text.matchAll(/^\s*(?:import\s+)?(?:[\w.
 
 // Whether a pull request can bring in a call of a hole: it changes go.mod or go.sum, or a Go file of ours that is no test imports a package of somebody else that it did not import before.
 export function goMatters({ root, base, head }) {
-  const before = treeOf(root, base);
-  const after = treeOf(root, head);
+  const before = treeOf(root, base, { links: true });
+  const after = treeOf(root, head, { links: true });
   if (!after.has('go.mod')) return false;
   if (['go.mod', 'go.sum'].some((p) => before.get(p) !== after.get(p))) return true;
   const own = /^module\s+(\S+)/m.exec(blob(root, after.get('go.mod')).toString('utf8'))?.[1] ?? '';
@@ -65,11 +90,10 @@ export function calledHoles({ root, commit, program }) {
   return withTemp((dir) => {
     const src = join(dir, 'src');
     mkdirSync(src);
-    const tar = git(root, ['archive', '--format=tar', commit]).stdout;
-    if (spawnSync('tar', ['-x', '-C', src], { input: tar, env: { ...process.env, ...GIT_ENV } }).status !== 0) throw new ScanError('the tree could not be written out for govulncheck');
+    writeCommit(root, commit, src);
     // the memory limit is for the small machines of the fast lane, which have less than 2 GB: without it govulncheck takes all of that
-    const r = run(program, ['-format=json', './...'], { cwd: src, env: { GOFLAGS: '-mod=readonly -buildvcs=false', GOGC: '50', GOMEMLIMIT: '1100MiB' } });
-    if (r.code !== 0) throw new ScanError(`govulncheck could not read our Go code (exit ${r.code})`);
+    const r = run(program, ['-format=json', './...'], { cwd: src, env: { GOFLAGS: '-mod=readonly -buildvcs=false', GOWORK: 'off', GOGC: '50', GOMEMLIMIT: '1100MiB' } });
+    if (r.code !== 0) throw failed('govulncheck could not read our Go code', r);
     const called = new Map();
     const aliases = new Map();
     for (const m of objects(r.stdout.toString('utf8'))) {
@@ -83,13 +107,13 @@ export function calledHoles({ root, commit, program }) {
 }
 
 // govulncheck writes one JSON object after the other, and the last brace of each stands alone in the first column.
-const objects = (text) => text.split(/^\}$/m).filter((t) => t.trim() !== '').map((t) => JSON.parse(`${t}}`));
+const objects = (text) => text.split(/^\}$/m).filter((t) => t.trim() !== '').map((t) => jsonOf(`${t}}`, 'govulncheck'));
 
 // --- what is said of a new package
 
 const SYSTEMS = { npm: 'npm', PyPI: 'pypi', Go: 'go', 'crates.io': 'cargo' };
 const DAY = 86_400_000;
-// null when deps.dev does not know it, or does not answer
+// null when deps.dev does not know it, or does not answer. Nothing but a plain name and a plain version is asked about.
 async function ask(path) {
   try {
     const r = await fetch(`https://api.deps.dev/v3/${path}`, { signal: AbortSignal.timeout(10_000) });
@@ -99,7 +123,7 @@ async function ask(path) {
   }
 }
 async function about(p, now) {
-  const system = SYSTEMS[p.ecosystem];
+  const system = isName(p.name) && isVersion(p.version) ? SYSTEMS[p.ecosystem] : undefined;
   const version = system === 'go' && !p.version.startsWith('v') ? `v${p.version}` : p.version;
   const v = system ? await ask(`systems/${system}/packages/${encodeURIComponent(p.name)}/versions/${encodeURIComponent(version)}`) : null;
   const project = v?.relatedProjects?.find((x) => x.relationType === 'SOURCE_REPO')?.projectKey?.id;
@@ -119,26 +143,49 @@ export async function aboutAll(list, now) {
 const MOST = 150;
 
 // What a pull request brings in: the new holes, the versions that are less than a day old, and the packages no lock file had before. What a program or a service could not say is in `unread`: the daily read of main
-// sees it, and no pull request waits for somebody else's service.
+// sees it, and no pull request waits for somebody else's service. What this change itself keeps from being read is a finding, which stops it.
 export async function scanPackages({ root, base, head, osv, vulncheck, look = aboutAll, now = Date.now() }) {
-  const before = treeOf(root, base);
-  const after = treeOf(root, head);
+  const before = treeOf(root, base, { links: true });
+  const after = treeOf(root, head, { links: true });
   const found = [];
   const unread = [];
+  const broken = [];
   const attempt = async (what, fn) => {
     try {
       await fn();
     } catch (e) {
-      if (!(e instanceof ScanError)) throw e;
-      unread.push(`${what}: ${e.message}`);
+      // an error of our own is no pass: only somebody else's service hinders nobody
+      (e instanceof ScanError ? unread : broken).push(`${what}: ${reasonOf(e)}`);
     }
   };
   let called = [];
+  // The check reads the module in the root. With a go.work our builds may take other code than that, and with no go.mod in the root it reads nothing.
+  if (before.has('go.mod') || after.has('go.mod')) {
+    for (const [file, id] of after) if (/(^|\/)go\.work$/.test(file) && before.get(file) !== id) found.push({ check: 'holes', rule: 'unread-go', file });
+    if (!after.has('go.mod')) found.push({ check: 'holes', rule: 'unread-go', file: 'go.mod' });
+  }
   if (goMatters({ root, base, head })) {
     await attempt('which known holes our Go code calls', async () => {
       const program = await vulncheck();
-      const holes = calledHoles({ root, commit: head, program });
-      const old = holes.length > 0 ? calledHoles({ root, commit: base, program }) : [];
+      const at = (commit) => calledHoles({ root, commit, program });
+      const main = () => (before.has('go.mod') ? at(base) : []);
+      let holes;
+      let old;
+      try {
+        holes = at(head);
+      } catch (e) {
+        if (e.killed || !before.has('go.mod')) throw e;
+        // Whose doing is it? When main's code can't be read either, it is the service or the machine, and that error goes on. When main's can be read, and this branch's can't a second time, it is this change.
+        old = main();
+        try {
+          holes = at(head);
+        } catch (again) {
+          if (again.killed) throw again;
+          found.push({ check: 'holes', rule: 'unread-go', file: 'go.mod', note: again.message });
+          return;
+        }
+      }
+      old ??= holes.length > 0 ? main() : [];
       called = holes.filter((h) => !old.some((o) => sameHole(o, h)));
       for (const h of called) found.push({ check: 'holes', rule: 'called-hole', file: h.file, note: sayHole(h) });
     });
@@ -162,12 +209,12 @@ export async function scanPackages({ root, base, head, osv, vulncheck, look = ab
       fresh.sort((a, b) => Number(b.isNew) - Number(a.isNew) || (a.name < b.name ? -1 : 1));
       left = Math.max(0, fresh.length - MOST);
       const looked = await look(fresh.slice(0, MOST), now);
-      for (const p of looked) if (p.days !== null && p.days < 1) found.push({ check: 'packages', rule: 'young-version', file: p.file, note: `${p.name} ${p.version}` });
+      for (const p of looked) if (p.days !== null && p.days < 1) found.push({ check: 'packages', rule: 'young-version', file: p.file, note: `${sayName(p.name)} ${sayVersion(p.version)}` });
       // a version of today may be one that deps.dev does not know yet
-      const ageless = looked.filter((p) => p.days === null && SYSTEMS[p.ecosystem] && p.name !== 'stdlib').map((p) => `${p.name} ${p.version}`);
+      const ageless = looked.filter((p) => p.days === null && SYSTEMS[p.ecosystem] && p.name !== 'stdlib').map((p) => `${sayName(p.name)} ${sayVersion(p.version)}`);
       if (ageless.length > 0) unread.push(`the age of ${ageless.length} new version${ageless.length === 1 ? '' : 's'}, which deps.dev did not give: ${ageless.slice(0, 5).join(', ')}${ageless.length > 5 ? ' and others' : ''}`);
-      news = [...new Map(looked.filter((p) => p.isNew).map((p) => [nameOfPackage(p), p])).values()];
+      news = [...new Map(looked.filter((p) => p.isNew).map((p) => [nameOfPackage(p), p])).values()].map(sayable);
     });
   }
-  return { found, news, left, unread };
+  return { found, news, left, unread, broken };
 }

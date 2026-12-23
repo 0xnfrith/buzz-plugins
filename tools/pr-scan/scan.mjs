@@ -2,21 +2,21 @@
 // The scan of a pull request: keys, workflow files, hidden characters, known holes and new packages. It is the same program in each of our repositories; settings.json, allowed.json and known-holes.json are the
 // repository's own. The README beside it says what each part does. It holds no key and prints no found value.
 //
-//   scan.mjs [--base <ref>] [--head <commit>]   what this branch brings, against main (origin/main and HEAD when nothing is given). Exit 1: something to fix. Exit 2: it could not check.
-//                                               A branch that changes the scan itself is judged by main's copy of it; --own: by its own
+//   scan.mjs [--base <ref>] [--head <commit>]   what this branch brings, against main (origin/main and HEAD when nothing is given). Exit 1: something to fix. Exit 2: it could not check everything, and
+//                                               has said what it did find. Main's copy of the scan judges: the job starts that one, and a branch's own copy hands over to it; --own: it does not
 //   scan.mjs needs-go [--base ...] [--head ...] prints go=true when the branch can bring in a call of a known hole, so that the job gets Go only then
 //   scan.mjs main [--record]                    the known holes of the commit that is checked out, against known-holes.json, and with GitHub's token the reviewers' marks of the last 100 merges. Exit 1: a hole that
 //                                               is not in the file, or a rule that the marks say must change. --record writes the file. For a repository that is checked out elsewhere, with its list here:
 //                                               main --root <folder> --repository <owner/name> --list <file>
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanHidden } from './lib/hidden.mjs';
 import { scanKeys } from './lib/keys.mjs';
 import { countMarks, dueOf, reviewsOf } from './lib/marks.mjs';
 import { calledHoles, goMatters, readLocks, sameHole, sayHole, scanPackages } from './lib/packages.mjs';
-import { say } from './lib/report.mjs';
-import { git, gitText, run, ScanError, treeOf, withTemp, writeFiles } from './lib/run.mjs';
+import { couldNot, say } from './lib/report.mjs';
+import { blob, failed, git, gitText, reasonOf, run, ScanError, treeOf, withTemp, writeFiles } from './lib/run.mjs';
 import { judge, settingsOf } from './lib/settings.mjs';
 import { govulncheck, tool } from './lib/tools.mjs';
 import { scanWorkflows } from './lib/workflows.mjs';
@@ -32,43 +32,73 @@ export function range(root, { base = 'origin/main', head = 'HEAD' }) {
   return { root, main, base: from.stdout.toString('utf8').trim(), head: to };
 }
 
-// The files of the scan itself that this branch changes: nobody else would say that a pull request changes its own judge.
-function scanChanged({ root, base, head, scanFiles }) {
+// The folder of the scan in a commit: main says where it is, and the branch only when main has none yet.
+const folderOf = (...trees) => trees.map((tree) => [...tree.keys()].filter((p) => /(^|\/)pr-scan\/scan\.mjs$/.test(p)).map((p) => posix.dirname(p)).sort((a, b) => a.length - b.length)[0]).find(Boolean);
+
+// The files of the scan itself, and of what starts it, that this branch changes: nobody else would say that a pull request changes its own judge. The files that start it come first: no program can say whether the scan
+// still runs as it should when one of them is another one.
+function scanChanged({ root, main, base, head, scanFiles, scanStart }) {
+  if (!folderOf(treeOf(root, main))) return [];
   const before = treeOf(root, base);
   const after = treeOf(root, head);
-  if (![...before.keys()].some((p) => p.endsWith('pr-scan/scan.mjs'))) return [];
-  return [...new Set([...before.keys(), ...after.keys()])].filter((p) => scanFiles.test(p) && before.get(p) !== after.get(p)).map((file) => ({ check: 'scan', rule: 'changed', file }));
+  return [...new Set([...before.keys(), ...after.keys()])].filter((p) => scanFiles.test(p) && before.get(p) !== after.get(p)).map((file) => ({ check: 'scan', rule: 'changed', file, ...(scanStart.test(file) ? { first: true } : {}) }));
 }
 
-// A branch that changes the scan can't be judged by its own copy: main's copy does it, with the branch's allowed.json, whose lines are in the diff and in the report. null when there is nothing to hand over.
-export function judgedByMain({ root, main, base, head }, home = HOME) {
+// On a builder's machine the branch's own copy is started. When main has another one, main's judges, as in the job. null when there is nothing to hand over.
+export function judgedByMain({ root, main, head }, home = HOME) {
   const own = relative(root, home);
-  const before = treeOf(root, base);
+  const theirs = treeOf(root, main);
+  if (!theirs.has(`${own}/scan.mjs`)) return null;
   const after = treeOf(root, head);
-  const mine = [...before.keys()].filter((p) => p.startsWith(`${own}/`));
-  const counts = (p) => p.startsWith(`${own}/`) && !p.startsWith(`${own}/test/`) && !/(README\.md|allowed\.json|known-holes[^/]*\.json)$/.test(p);
-  if (!before.has(`${own}/scan.mjs`) || ![...new Set([...mine, ...after.keys()])].some((p) => counts(p) && before.get(p) !== after.get(p))) return null;
+  const counts = (p) => p.startsWith(`${own}/`) && !/^test\/|^README\.md$|^allowed\.json$|^known-holes[^/]*\.json$/.test(p.slice(own.length + 1));
+  if (![...theirs.keys(), ...after.keys()].some((p) => counts(p) && theirs.get(p) !== after.get(p))) return null;
   return withTemp((dir) => {
-    writeFiles(root, before, mine, dir);
-    const allowed = `${own}/allowed.json`;
-    if (after.has(allowed)) writeFiles(root, after, [allowed], dir);
-    console.log("This branch changes the scan itself: main's copy of it judges.");
-    return run(process.execPath, [join(dir, own, 'scan.mjs'), '--own', '--root', root, '--base', main, '--head', head], { cwd: root, stdio: 'inherit' }).code;
+    writeFiles(root, theirs, [...theirs.keys()].filter((p) => p.startsWith(`${own}/`)), dir);
+    console.log("Main has another copy of the scan than this branch: main's judges.");
+    const r = run(process.execPath, [join(dir, own, 'scan.mjs'), '--own', '--root', root, '--base', main, '--head', head], { cwd: root, stdio: 'inherit' });
+    if (r.code === -1) throw failed("main's copy of the scan did not end", r);
+    return r.code;
   });
 }
 
-// `home` holds the settings and the rules, and is this program's own folder but in a test.
-export async function scan({ root, home = HOME, base, head, ...out }) {
+// `home` holds the settings and the rules, and is this program's own folder but in a test. Its allowed.json is the branch's, whose lines are in the diff and in the report. Each part is on its own: what one could not check
+// is said, and what the others found too.
+export async function scan({ root, home = HOME, base, head, tools = (name) => tool(HOME, name), ...out }) {
   const at = range(root, { base, head });
-  const settings = settingsOf(home);
-  const [gitleaks, zizmor] = await Promise.all([tool(HOME, 'gitleaks'), tool(HOME, 'zizmor')]);
-  const keys = scanKeys({ ...at, home: HOME, program: gitleaks });
-  const found = [...keys.found, ...scanWorkflows({ ...at, ...settings, program: zizmor }), ...scanHidden({ ...at, ...settings }), ...scanChanged({ ...at, ...settings })];
-  const packages = await scanPackages({ ...at, osv: () => tool(HOME, 'osv-scanner'), vulncheck: () => govulncheck(HOME) });
-  // a file whose own name holds a key is not named
-  const sayable = (f) => (keys.named.has(f.file) ? { ...f, file: f.file.replace(/[^/]{12,}/g, '[a name that holds a key]') } : f);
-  const judged = judge([...found, ...packages.found], settings).map(sayable);
-  return say({ judged, news: packages.news.map(sayable), left: packages.left, unread: packages.unread, passed: `${gitText(root, ['rev-list', '--count', at.head, `^${at.main}`])} commits` }, out) > 0 ? 1 : 0;
+  const after = treeOf(root, at.head);
+  const folder = folderOf(treeOf(root, at.main), after);
+  const allowed = folder && `${folder}/allowed.json`;
+  const settings = settingsOf(home, folder && (after.has(allowed) ? blob(root, after.get(allowed)).toString('utf8') : '[]'));
+  const found = [];
+  const broken = [];
+  const part = async (fn) => {
+    try {
+      for (const f of await fn()) found.push(f);
+    } catch (e) {
+      broken.push(reasonOf(e));
+    }
+  };
+  let named = null;
+  await part(async () => {
+    const keys = scanKeys({ ...at, home: HOME, program: await tools('gitleaks') });
+    named = keys.named;
+    return keys.found;
+  });
+  await part(async () => scanWorkflows({ ...at, ...settings, program: await tools('zizmor') }));
+  await part(() => scanHidden({ ...at, ...settings }));
+  await part(() => scanChanged({ ...at, ...settings }));
+  let packages = { news: [], left: 0, unread: [], broken: [] };
+  await part(async () => {
+    packages = await scanPackages({ ...at, osv: () => tools('osv-scanner'), vulncheck: () => govulncheck(HOME) });
+    return packages.found;
+  });
+  // A file whose own name holds a key is not named. When the keys could not be read, no long run of letters and digits in a name is shown.
+  const sayable = (f) => (!named ? { ...f, file: f.file.replace(/[A-Za-z0-9_]{30,}/g, '[a long name]') } : named.has(f.file) ? { ...f, file: f.file.replace(/[^/]{12,}/g, '[a name that holds a key]') } : f);
+  // and a reason in allowed.json is not shown when a key is in that file
+  const quiet = (f) => (f.why && (!named || found.some((k) => k.check === 'keys' && k.file === allowed)) ? { ...f, why: 'its reason is not shown, since allowed.json may hold a key' } : f);
+  const judged = judge(found, settings).map(sayable).map(quiet);
+  const blocks = say({ judged, news: packages.news.map(sayable), left: packages.left, unread: packages.unread, broken: [...broken, ...packages.broken], passed: `${gitText(root, ['rev-list', '--count', at.head, `^${at.main}`])} commits` }, out);
+  return broken.length + packages.broken.length > 0 ? 2 : blocks > 0 ? 1 : 0;
 }
 
 // The known holes of a commit of main. One is new when known-holes.json does not have it.
@@ -148,11 +178,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     else if (command === 'main') process.exitCode = await scanMain({ root, record: o.record, list: o.list, repository: o.repository });
     else throw new ScanError(`unknown command ${command.slice(0, 40)}`);
   } catch (e) {
-    if (!(e instanceof ScanError)) throw e;
     // what needs-go prints is a step's output, so its reason goes to the log beside it
     const log = process.argv[2] === 'needs-go' ? console.error : console.log;
-    log(`pr-scan could not check this: ${e.message}`);
-    if (process.env.GITHUB_ACTIONS === 'true') log(`::error title=pr-scan::could not check this pull request: ${e.message.replace(/[\r\n%]/g, ' ')}`);
+    couldNot([reasonOf(e)], { log });
     process.exitCode = 2;
   }
+  // nothing that still waits, as for a service that never answers, holds the job
+  process.exit();
 }

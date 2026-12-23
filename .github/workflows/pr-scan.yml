@@ -2,6 +2,10 @@
 # files agents read, known holes that it brings in, and the Scorecard mark of each new package. The program is tools/pr-scan; its README
 # says what each part does, which rules block and how that was measured.
 #
+# A pull request does not judge itself: the first step takes the scan out of main, and that copy reads the pull request. This file and
+# tests.yml are what no program can guard, since a pull request runs its own copy of them. The scan names them first when they change, and
+# the reviewer reads them before all else.
+#
 # No secret, and the token is read-only. The log and the summary name a found key by its file, its line and its kind, never by its value.
 name: Scan of the pull request
 
@@ -18,6 +22,9 @@ jobs:
     name: Keys, actions, hidden characters and packages
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      # the branch's own head, never the merge commit GitHub makes for the run
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -26,8 +33,21 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .github/check/node-version
-      - name: The scan's own tests, then the scan
-        # The same command a builder runs (tools/check/check pr-scan/scan).
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: tools/check/check pr-scan/scan
+      # What judges is the scan as main has it now, in a folder of its own, and nothing of the pull request runs before it has ended. Only
+      # the pull request that brings the scan is judged by its own copy.
+      - name: Take the scan out of main
+        run: |
+          set -euo pipefail
+          from="$(git rev-parse --verify 'origin/main^{commit}')"
+          if [ -z "$(git ls-tree --name-only "$from" tools/pr-scan/scan.mjs)" ]; then from="$HEAD_SHA"; fi
+          mkdir "$RUNNER_TEMP/main"
+          GIT_INDEX_FILE="$RUNNER_TEMP/main.index" git --work-tree="$RUNNER_TEMP/main" checkout --quiet "$from" -- tools/pr-scan
+      - name: Scan
+        run: node "$RUNNER_TEMP/main/tools/pr-scan/scan.mjs" --head "$HEAD_SHA"
+      # Last, since these are the pull request's own code. They run in a folder of their own too, with the workflows, which one of them reads.
+      - name: The tests of this branch's copy of the scan
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/branch"
+          GIT_INDEX_FILE="$RUNNER_TEMP/branch.index" git --work-tree="$RUNNER_TEMP/branch" checkout --quiet "$HEAD_SHA" -- tools/pr-scan .github/workflows
+          node --test "$RUNNER_TEMP"/branch/tools/pr-scan/test/*.test.mjs

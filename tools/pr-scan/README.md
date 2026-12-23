@@ -3,7 +3,7 @@
 Every pull request is read for keys, for actions that are not pinned, for text from outside in a command, for hidden characters in the files agents read, and for the known holes and new packages it brings in. The rule for all of them: **report first, block only on what was never wrong.**
 
 ```bash
-node tools/pr-scan/scan.mjs              # this branch against origin/main: exit 1 is something to fix, exit 2 is "could not check"
+node tools/pr-scan/scan.mjs              # this branch against origin/main: exit 1 is something to fix, exit 2 is "could not check everything"
 node tools/pr-scan/scan.mjs main         # the known holes of the commit that is checked out
 node --test tools/pr-scan/test/*.test.mjs
 ```
@@ -18,19 +18,19 @@ The program is the same in each of our repositories. `settings.json` and `allowe
 | Part | With | Blocks | Reports |
 |---|---|---|---|
 | Keys, in what each commit of the branch wrote: its files, its message, and of a merge what a person wrote into it | gitleaks, its rules and ours (`gitleaks.toml`) | a key of a known kind outside a test file: the list under `blocks.keys` in `settings.json` | the other kinds, and every key in a test file (`keys-in-tests/...`) |
-| Workflow files (`.github/workflows/`, `action.yml`) | zizmor, three of its rules | an action that is not named by the full id of a commit, or an image used as one without its digest (`unpinned-uses`); text that somebody outside can set, inside a command (`template-injection`) | a value inside a command that somebody outside may set (`template-injection-unclear`); an image that a job runs in or beside, without its digest (`unpinned-image`) |
+| Workflow files (`.github/workflows/`, and `action.yml` in every folder, a test's too) | zizmor, three of its rules | an action that is not named by the full id of a commit, or an image used as one without its digest (`unpinned-uses`); text that somebody outside can set, inside a command (`template-injection`); an action written so that zizmor can't read it (`unread-action`) | a value inside a command that somebody outside may set (`template-injection-unclear`); an image that a job runs in or beside, without its digest (`unpinned-image`); a file with an action's name that is none to zizmor (`no-action`) |
 | Hidden characters, control characters among them | `lib/hidden.mjs` | in a file that agents read (`agentFiles` in `settings.json`) | in another file that is no test (`other-file`); a file that agents read and that is no text (`unread-file`) |
-| Known holes in packages | OSV-Scanner on the lock files, govulncheck on our Go code | a hole that this branch brings in and our Go code really calls (`called-hole`) | another hole that it brings in (`new-hole`) |
+| Known holes in packages | OSV-Scanner on the lock files, govulncheck on our Go code | a hole that this branch brings in and our Go code really calls (`called-hole`); a change after which our Go code can't be read whole, such as a `go.work` (`unread-go`) | another hole that it brings in (`new-hole`) |
 | New packages | the lock files, deps.dev | nothing | a version that is less than a day old (`young-version`), and of each new package its OpenSSF Scorecard mark and its age |
-| The scan itself | `scanFiles` in `settings.json` | nothing | each file of it that the branch changes (`scan/changed`) |
+| The scan itself | `scanStart` and `scanFiles` in `settings.json` | nothing | each file of it, and of what starts it, that the branch changes (`scan/changed`), the workflow files before every other line |
 
 **Only what the branch adds counts.** What main has already stops nobody, also when its file is renamed or split.
 
-**A found key is never shown.** gitleaks writes its report with every value taken out, and of that report only the rule, the file, the line and the commit are used. A key that was pushed is known to others from then on, also when a later commit takes it out: have it replaced where it was made. That is why a builder runs the scan before the first push (`tools/check/check` does).
+**A found key is never shown.** gitleaks writes its report with every value taken out, and of that report only the rule, the file, the line and the commit are used. A lock file may name a package by an address, and an address can hold a token: it is neither shown nor sent to osv.dev or deps.dev, and the report says `(a version that is an address)` in its place. A key that was pushed is known to others from then on, also when a later commit takes it out: have it replaced where it was made. That is why a builder runs the scan before the first push (`tools/check/check` does).
 
-**A pull request does not judge itself.** When it changes the scan, main's copy reads it, with main's settings, and the change counts from the next pull request on. Each changed file of the scan is a line in the report, and the reviewer reads those first. One thing is left to the reviewer alone: a pull request that changes the workflow file, or `scan.mjs`, so that main's copy is not started.
+**A pull request does not judge itself.** The job takes the scan out of main, as main is at that moment, and that copy reads the pull request before any code of the pull request runs. A change of the scan counts from the next pull request on; its tests run last. Each changed file of the scan, of its tests and of what decides whether it runs is a line in the report, and the reviewer reads those first. One thing is left to the reviewer alone: what starts the scan, since GitHub runs the pull request's own copy of the workflow files (`scanStart`). When one of them changes, that line stands before all others; and a pull request whose run has no log of this scan was not scanned, whatever else is green. `test/job.test.mjs` runs the steps of the workflow against pull requests that try it. On a builder's machine the branch's own copy is started, and hands over to main's when the two differ.
 
-**Nothing else in a pull request turns a check off:** no `gitleaks:allow`, no `.gitleaksignore`, no `zizmor: ignore`, no settings file of a scanner, no `.gitattributes`. The one way past a block is a line in `allowed.json`, which the reviewer sees in the diff and the scan goes on to report with its reason:
+**Nothing else in a pull request turns a check off:** no `gitleaks:allow`, no `.gitleaksignore`, no `zizmor: ignore`, no settings file of a scanner, no `.gitattributes`, no `go.work`. The one way past a block is a line in `allowed.json`, which the reviewer sees in the diff and the scan goes on to report with its reason:
 
 ```json
 { "check": "keys", "rule": "buzz-private-key", "file": "docs/guide.md", "why": "a made-up key, which the guide shows" }
@@ -38,7 +38,9 @@ The program is the same in each of our repositories. `settings.json` and `allowe
 
 It counts in the pull request that brings it. Use it for a made-up value that is in an earlier commit of the branch already. A made-up value belongs in a test file, put together from two parts.
 
-**What it does not see.** A key inside a picture, a font, a sound, a PDF or a packed file, and a key that is encoded or cut in parts. A key of no known kind (below). The Go part runs when `go.mod` or `go.sum` changes, or when a file that is no test imports a package of somebody else that it did not import before: a new call into a package that the file imports already is seen by the daily read of main. A scanner or a service that does not answer is a line `NOT CHECKED`, for the packages alone, and stops nobody: the daily read sees what it missed. So is a version whose age nobody gives yet.
+**What it does not see.** A key inside a picture, a font, a sound, a PDF or a packed file, and a key that is encoded or cut in parts. A key of no known kind (below). The Go part runs when `go.mod` or `go.sum` changes, or when a file that is no test imports a package of somebody else that it did not import before: a new call into a package that the file imports already is seen by the daily read of main. It reads the module in the root; of another module only the lock files are read.
+
+**When a part can't do its work.** Each part is on its own, so what the others found is still named. A part that breaks off stops the pull request, and the line `could not check` says why: a scanner that the machine ended was `killed, probably out of memory`. Only the packages hinder nobody: a scanner or a service that does not answer there is a line `NOT CHECKED`, and so is a version whose age nobody gives yet. The daily read sees what was missed. A report shows 500 lines and counts the rest, and a branch with more than 100,000 doubtful values is not compared with main at all: the scan says so.
 
 ## Which rules block, and how that was measured
 
@@ -81,4 +83,4 @@ To take a newer version: change the version and both checksums (the maker's publ
 
 ## In CI
 
-`.github/workflows/pr-scan.yml` is called by `tests.yml` for every pull request, and `all-tests` waits for it. It holds no secret and its token is read-only. A merge group and a push to main have no run of it: they bring only commits that a pull request's run has read.
+`.github/workflows/pr-scan.yml` is called by `tests.yml` for every pull request, and `all-tests` waits for it. It runs main's copy first and the tests of the branch's copy last. It holds no secret and its token is read-only. A merge group and a push to main have no run of it: they bring only commits that a pull request's run has read.

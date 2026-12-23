@@ -7,7 +7,8 @@ import { test } from 'node:test';
 import { lineOf, say } from '../lib/report.mjs';
 import { judge, settingsOf } from '../lib/settings.mjs';
 import { tool } from '../lib/tools.mjs';
-import { buzzKey, cli, HOME, repo, scanned } from './kit.mjs';
+import { reasonOf, ScanError } from '../lib/run.mjs';
+import { buzzKey, cli, HOME, program, repo, scanned } from './kit.mjs';
 
 const homeWith = (r, files) => {
   const home = join(r.root, '.git', 'home');
@@ -29,7 +30,8 @@ test('what allowed.json names is still said, with its reason, and does not block
 
 test('settings that say nothing clear are "could not check", never a pass', (t) => {
   const r = repo(t);
-  const cases = [{ 'settings.json': '{' }, { 'settings.json': { testFiles: [], agentFiles: [] } }, { 'settings.json': { testFiles: 'x', agentFiles: [], scanFiles: [] } }, { 'settings.json': { testFiles: [], agentFiles: [], scanFiles: [], blocks: { key: ['x'] } } }, { 'settings.json': { testFiles: [], agentFiles: [], scanFiles: [], dropped: { keys: 'x' } } }, { 'allowed.json': [{ check: 'keys', rule: 'x', file: 'y' }] }, { 'allowed.json': {} }];
+  const lists = { testFiles: [], agentFiles: [], scanFiles: [], scanStart: [] };
+  const cases = [{ 'settings.json': '{' }, { 'settings.json': { testFiles: [], agentFiles: [] } }, { 'settings.json': { ...lists, testFiles: 'x' } }, { 'settings.json': { ...lists, scanStart: undefined } }, { 'settings.json': { ...lists, blocks: { key: ['x'] } } }, { 'settings.json': { ...lists, dropped: { keys: 'x' } } }, { 'allowed.json': [{ check: 'keys', rule: 'x', file: 'y' }] }, { 'allowed.json': {} }, { 'allowed.json': [null] }];
   for (const files of cases) assert.throws(() => settingsOf(homeWith(r, files)), /^Error: (settings|allowed)\.json/, JSON.stringify(files));
 });
 
@@ -112,7 +114,7 @@ const withScan = (t) => {
   return { ...r, start };
 };
 
-test('a pull request cannot switch the scan off: main\'s copy judges it, and says which files of the scan it changes', (t) => {
+test('a builder\'s own run is judged by main\'s copy too, and says which files of the scan the branch changes', (t) => {
   const r = withScan(t);
   const settings = JSON.parse(readFileSync(join(HOME, 'settings.json'), 'utf8'));
   settings.testFiles.push('^config/');
@@ -121,22 +123,93 @@ test('a pull request cannot switch the scan off: main\'s copy judges it, and say
   r.commit({ 'config/prod.env': `${buzzKey(5)}\n`, 'tools/pr-scan/settings.json': JSON.stringify(settings), 'tools/pr-scan/lib/keys.mjs': 'export const scanKeys = () => ({ found: [], named: new Set() });\n' });
   const ran = r.start();
   assert.equal(ran.status, 1, ran.stdout + ran.stderr);
-  assert.match(ran.stdout, /^This branch changes the scan itself: main's copy of it judges\.$/m);
+  assert.match(ran.stdout, /^Main has another copy of the scan than this branch: main's judges\.$/m);
   assert.match(ran.stdout, /^BLOCKS keys\/buzz-private-key config\/prod\.env:1 /m);
   assert.deepEqual([...ran.stdout.matchAll(/^REPORT scan\/changed (\S+): a file of this scan$/gm)].map((m) => m[1]), ['tools/pr-scan/lib/keys.mjs', 'tools/pr-scan/settings.json']);
   assert.equal(r.start('--own').status, 0, 'its own copy would have let it through');
 });
 
-test('a line in allowed.json counts in the pull request that brings it, and is reported itself; a change of the scan\'s tests alone is no change of the scan', (t) => {
+test('a builder\'s own run takes the rules main has now, also when the branch changes nothing of the scan', (t) => {
+  const r = withScan(t);
+  r.git('checkout', '-q', 'main');
+  const now = JSON.parse(readFileSync(join(HOME, 'settings.json'), 'utf8'));
+  const then = { ...now, blocks: { ...now.blocks, keys: [] } };
+  r.commit({ 'tools/pr-scan/settings.json': JSON.stringify(then) });
+  r.toMain();
+  r.git('checkout', '-q', '-B', 'work');
+  r.commit({ 'docs/guide.txt': `${buzzKey(6)}\n` });
+  assert.equal(r.start().status, 0);
+  r.git('checkout', '-q', 'main');
+  r.commit({ 'tools/pr-scan/settings.json': JSON.stringify(now) });
+  r.toMain();
+  r.git('checkout', '-q', 'work');
+  const ran = r.start();
+  assert.equal(ran.status, 1, ran.stdout + ran.stderr);
+  assert.match(ran.stdout, /main's judges\.\nBLOCKS keys\/buzz-private-key docs\/guide\.txt:1 /);
+});
+
+test('a line in allowed.json counts in the pull request that brings it, and is reported itself; a change of the scan\'s tests alone is named and hands nothing over', (t) => {
   const r = withScan(t);
   r.commit({ 'docs/guide.txt': `${buzzKey(6)}\n`, 'tools/pr-scan/allowed.json': JSON.stringify([{ check: 'keys', rule: 'buzz-private-key', file: 'docs/guide.txt', why: 'made up' }]), 'tools/pr-scan/test/x.mjs': 'x\n' });
   const one = r.start();
   assert.equal(one.status, 0, one.stdout + one.stderr);
-  assert.doesNotMatch(one.stdout, /main's copy/);
+  assert.doesNotMatch(one.stdout, /main's judges/);
+  assert.match(one.stdout, /^REPORT scan\/changed tools\/pr-scan\/test\/x\.mjs: /m);
   assert.match(one.stdout, /^REPORT keys\/buzz-private-key docs\/guide\.txt:1 .*; allowed: made up$/m);
   assert.match(one.stdout, /^REPORT scan\/changed tools\/pr-scan\/allowed\.json: /m);
   r.commit({ 'tools/pr-scan/tools.json': '{}\n' });
   const two = r.start();
   assert.equal(two.status, 0, two.stdout + two.stderr);
-  assert.match(two.stdout, /main's copy of it judges[\s\S]*; allowed: made up$/m);
+  assert.match(two.stdout, /main's judges[\s\S]*; allowed: made up$/m);
+});
+
+test('a scanner that the machine ends is said to be killed, what the others found is still named, and the pull request is stopped', async (t) => {
+  const r = repo(t);
+  r.commit({ 'docs/a.txt': `${buzzKey(7)}\n`, '.github/workflows/a.yml': 'on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: a/b@v1\n', 'package-lock.json': '{}\n' });
+  const dead = program(r, 'dead', "process.kill(process.pid, 'SIGKILL');");
+  const but = (name, other) => (n) => (n === name ? other : tool(HOME, n));
+  const lines = (s) => s.lines.filter((l) => /^(BLOCKS|NOT CHECKED|pr-scan)/.test(l)).map((l) => l.replace(/ \(commit.*?\)| \(1 commits\)/, ''));
+  const zizmor = await scanned(r, { tools: (n) => (n === 'osv-scanner' ? dead : but('zizmor', dead)(n)) });
+  assert.equal(zizmor.code, 2);
+  assert.deepEqual(lines(zizmor), ['BLOCKS keys/buzz-private-key docs/a.txt:1: a key (buzz-private-key)', 'NOT CHECKED the lock files: OSV-Scanner could not read the lock files (killed, probably out of memory)', 'pr-scan could not check this: zizmor could not read the workflow files (killed, probably out of memory)', 'pr-scan: not everything could be checked, 1 to fix before this can merge, 0 reported']);
+  assert.match(zizmor.summary, /^\*\*Could not check:\*\* zizmor could not read the workflow files \(killed, probably out of memory\)$/m);
+  assert.ok(zizmor.lines.includes('::error title=pr-scan::could not check this pull request: zizmor could not read the workflow files (killed, probably out of memory)'));
+  const gitleaks = await scanned(r, { tools: (n) => (n === 'osv-scanner' ? dead : but('gitleaks', dead)(n)) });
+  assert.equal(gitleaks.code, 2);
+  assert.ok(gitleaks.lines.includes('pr-scan could not check this: gitleaks could not read the commits (killed, probably out of memory)'));
+  assert.equal(gitleaks.blocks.length, 1, 'the action that is not pinned');
+  const cut = await scanned(r, { tools: (n) => (n === 'osv-scanner' ? program(r, 'cut', "console.log('{\"results\": [');process.exit(1)") : tool(HOME, n)) });
+  assert.equal(cut.code, 1);
+  assert.ok(cut.lines.includes('NOT CHECKED the lock files: OSV-Scanner gave an answer that is cut off, or that is no JSON'));
+});
+
+test('without a word from gitleaks no long name is shown, and a reason is not shown when a key is in allowed.json', async (t) => {
+  const value = buzzKey(8);
+  const r = repo(t);
+  r.commit({ [`docs/${value}/a.md`]: `x${String.fromCodePoint(0x200b)}\n` });
+  const s = await scanned(r, { tools: (n) => (n === 'gitleaks' ? program(r, 'dead', "process.kill(process.pid, 'SIGKILL');") : tool(HOME, n)) });
+  assert.equal(s.code, 2);
+  assert.match(s.blocks[0], /^BLOCKS hidden\/agent-file docs\/\[a long name\]\/a\.md:1: /);
+  assert.equal(s.all.includes(value.slice(5, 20)), false);
+  const other = repo(t);
+  other.commit({ 'tools/pr-scan/scan.mjs': 'x\n', 'tools/pr-scan/allowed.json': JSON.stringify([{ check: 'keys', rule: 'buzz-private-key', file: 'docs/b.txt', why: `it is ${value}` }]), 'docs/b.txt': `${value}\n` });
+  const told = await scanned(other);
+  assert.equal(told.code, 1);
+  assert.match(told.reports[0], /^REPORT keys\/buzz-private-key docs\/b\.txt:1 .*; allowed: its reason is not shown, since allowed\.json may hold a key$/);
+  assert.equal(told.all.includes(value.slice(5, 20)), false);
+});
+
+test('an error of the scan itself is named by its kind and place, never by its words, which may quote what was read', () => {
+  const said = reasonOf((() => { try { return JSON.parse('secret words'); } catch (e) { return e; } })());
+  assert.match(said, /^an error in the scan itself, SyntaxError at [\w-]+\.mjs:\d+$/);
+  assert.equal(reasonOf(new ScanError('ours')), 'ours');
+});
+
+test('a report of thousands of lines is cut, what blocks stands before the cut, and the rest is counted', () => {
+  const lines = [];
+  const all = [{ check: 'keys', rule: 'jwt', file: 'a', line: 0, blocks: true }, ...Array.from({ length: 700 }, (_, i) => ({ check: 'hidden', rule: 'other-file', file: 'a', line: i + 1, blocks: false }))];
+  assert.equal(say({ judged: all }, { log: (l) => lines.push(l), env: {} }), 1);
+  assert.equal(lines.filter((l) => /^(BLOCKS|REPORT) /.test(l)).length, 500);
+  assert.ok(lines.includes('201 more lines are not shown: 500 are the most'));
+  assert.equal(lines.at(-1), 'pr-scan: 1 to fix before this can merge, 700 reported');
 });

@@ -229,3 +229,40 @@ test('gitleaks gets a report without values, no settings of the pull request and
   const wrote = (text) => `require('fs').writeFileSync(process.argv.find((a) => a.startsWith('--report-path=')).slice(14), ${JSON.stringify(text)});`;
   for (const [name, code] of Object.entries({ fails: `${wrote('[]')} process.exit(1);`, 'writes nothing': '', 'finds nothing': wrote('[]'), 'says an error': `${wrote('[{"File":"x/canary.txt"}]')} console.error('7:00AM ERR failed to read');` })) assert.throws(() => scanKeys({ ...at, program: program(r, 'stub', code) }), ScanError, name);
 });
+
+test('no text is taken for a packed file or a picture by what stands at a certain place in it', async (t) => {
+  const value = buzzKey(101);
+  const at = (n, mark) => `${'x'.repeat(n - 1)}\n${mark}\n${value}\n`;
+  const r = repo(t);
+  const marks = { 'a/tar.txt': at(257, 'ustar'), 'a/tar-one-line-on.txt': at(256, 'ustar'), 'a/dicm.txt': at(128, 'DICM'), 'a/dicm-one-line-on.txt': at(127, 'DICM'), 'a/gzip.txt': `\x1f\x8b\x08\n${value}\n` };
+  r.commit(marks);
+  const s = await scanned(r);
+  assert.deepEqual(s.blocks.map((l) => l.split(' ')[2]), Object.keys(marks).map((f) => `${f}:${f === 'a/gzip.txt' ? 2 : 3}`).sort());
+});
+
+test('a key beside an underscore is a key, and a file with such a name is not named', async (t) => {
+  const value = buzzKey(111);
+  const r = repo(t);
+  r.commit({ 'a.txt': `k_${value}\n`, 'b.txt': `${value}_old\n`, 'c.txt': `x_sk-ant-${'oat'}01-${made(MIXED, 90)}\n`, 'd.txt': `my_sk_${'live'}_${made(MIXED, 40)}\n`, [`docs/k_${value}.txt`]: 'x\n' });
+  const s = await scanned(r);
+  assert.deepEqual(s.blocks.map((l) => l.split(' ').slice(1, 3).join(' ')).sort(), ['keys/buzz-private-key a.txt:1', 'keys/buzz-private-key b.txt:1', 'keys/buzz-private-key docs/[a', 'keys/claude-sign-in-token c.txt:1', 'keys/stripe-live-key d.txt:1']);
+  showsNo(value, s.all);
+});
+
+test('a text with thousands of doubtful values is cut into its lines once, and one with too many is said to be so', async (t) => {
+  const r = repo(t);
+  const value = buzzKey(121);
+  r.commit({ 'data/list.txt': `${Array.from({ length: 6000 }, (_, i) => `api_key = "${made(MIXED, 40, i + 1)}" ${'x'.repeat(400)}`).join('\n')}\n${value}\n` });
+  const program = await tool(HOME, 'gitleaks');
+  const at = { root: r.root, home: HOME, base: r.git('rev-parse', 'origin/main'), head: 'HEAD', program };
+  const real = String.prototype.split;
+  let cuts = 0;
+  t.after(() => { String.prototype.split = real; });
+  String.prototype.split = function split(...a) { if (this.length > 1e6) cuts++; return real.apply(this, a); };
+  const { found } = scanKeys(at);
+  String.prototype.split = real;
+  assert.ok(found.length > 5000, `${found.length} values`);
+  assert.deepEqual(found.filter((f) => f.rule === 'buzz-private-key').map((f) => f.line), [6001]);
+  assert.ok(cuts < 5, `the whole text was cut ${cuts} times: once for each value takes minutes`);
+  assert.throws(() => scanKeys({ ...at, most: 1000 }), (e) => e instanceof ScanError && /^gitleaks named \d+ doubtful values, and 1000 are the most this scan compares/.test(e.message));
+});

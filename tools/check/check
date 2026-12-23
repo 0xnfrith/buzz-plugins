@@ -248,8 +248,8 @@ run_job() {
     plugin-assets/check) node --test .github/plugin-assets/plugin-assets.test.mjs && node .github/plugin-assets/check.mjs ;;
     megatech-ui/unit) node --test plugins/megatech-ui/test/*.test.mjs ;;
     vim-tests/build) (cd plugins/vim && pnpm install --frozen-lockfile && pnpm exec tsc && built_is_committed vim) && node --test plugins/vim/test/real-app/install-probe.test.mjs ;;
-    # HEAD_SHA is CI's: the branch's own head, never the merge commit GitHub makes for the run
-    pr-scan/scan) node --test tools/pr-scan/test/*.test.mjs && node tools/pr-scan/scan.mjs --head "${HEAD_SHA:-HEAD}" ;;
+    # CI's job takes the scan out of main and runs that copy (.github/workflows/pr-scan.yml); here the branch's copy hands over to main's
+    pr-scan/scan) node tools/pr-scan/scan.mjs && node --test tools/pr-scan/test/*.test.mjs ;;
     *) echo "check: no job $1"; return 2 ;;
   esac
 }
