@@ -2,7 +2,7 @@
 //   node --test .github/gp-pin/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, cpSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdtempSync, cpSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -178,8 +178,9 @@ test("move and files, in a scratch repository: the move, plus the rebuilt plugin
   assert.match(r.out, /also changed: stray\.txt/);
 });
 
-// pr.sh against a local origin, with a stand-in `gh` (it records its calls) and a stand-in `pnpm` (its build writes plugin.js from the manifest's pin).
-test("pr.sh: opens the standing pull request from main, then brings it up to a main that moved, by a merge pushed as a fast-forward", () => {
+// pr.sh against a local origin, with a stand-in `gh` (it records its calls) and a stand-in `pnpm` (its build writes plugin.js from the manifest's
+// pin; BUILD=fails makes it exit 1, BUILD=stray makes it write a file the pin does not own as well).
+function prSetup() {
   const { dir, git } = scratchRepo();
   mkdirSync(join(dir, ".github/gp-pin"), { recursive: true });
   cpSync(PIN, join(dir, ".github/gp-pin/pin.mjs"));
@@ -188,8 +189,8 @@ test("pr.sh: opens the standing pull request from main, then brings it up to a m
   git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "tools");
   const origin = mkdtempSync(join(tmpdir(), "gp-pin-origin-"));
   execFileSync("git", ["clone", "-q", "--bare", dir, origin]);
-  const work = mkdtempSync(join(tmpdir(), "gp-pin-work-"));
-  execFileSync("git", ["clone", "-q", origin, work]);
+  // A fresh clone of the origin with every branch, as the workflow's checkout (fetch-depth 0) makes one for each run.
+  const clone = () => { const work = mkdtempSync(join(tmpdir(), "gp-pin-work-")); execFileSync("git", ["clone", "-q", origin, work]); return work; };
   const bin = mkdtempSync(join(tmpdir(), "gp-pin-bin-"));
   const log = join(bin, "gh.log");
   // The stand-in gh does GitHub's part on the local origin: a ref made or moved (git/refs), createCommitOnBranch (graphql: on the branch's
@@ -227,12 +228,18 @@ case "$*" in
   *--jq*) echo 5 ;;
 esac
 `, { mode: 0o755 });
-  writeFileSync(join(bin, "pnpm"), `#!/bin/sh\n[ "$1 $2" = "run build" ] || exit 0\nnode -e 'const m=require("./manifest.json");require("fs").writeFileSync("plugin.js","// "+m.host.processes.find(p=>p.id==="pull").args[1]+"\\n")'\n`, { mode: 0o755 });
-  const run = (extra) => execFileSync("bash", [".github/gp-pin/pr.sh"], { cwd: work, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  writeFileSync(join(bin, "pnpm"), `#!/bin/sh\n[ "$1 $2" = "run build" ] || exit 0\n[ "$BUILD" != fails ] || exit 1\n[ "$BUILD" != stray ] || echo x > stray.txt\nnode -e 'const m=require("./manifest.json");require("fs").writeFileSync("plugin.js","// "+m.host.processes.find(p=>p.id==="pull").args[1]+"\\n")'\n`, { mode: 0o755 });
+  const run = (work, extra) => execFileSync("bash", [".github/gp-pin/pr.sh"], { cwd: work, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
     env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, GH_TOKEN: "t", GH_REPO: "o/r", RESULT: "needed", TO: NEXT, PRERELEASE: "true", POST: join(bin, "post"), ...extra } });
   const og = (...a) => execFileSync("git", ["-C", origin, ...a], { encoding: "utf8" }).trim();
+  const commit = (message) => { git("add", "-A"); git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", message); git("push", "-q", origin, "main"); };
+  return { dir, git, commit, origin, clone, bin, log, run, og };
+}
 
-  run({ REASON: "no_standing", STANDING: "" });
+test("pr.sh: opens the standing pull request from main, then brings it up to a main that moved, by a merge pushed as a fast-forward", () => {
+  const { dir, git, commit, clone, bin, log, run, og } = prSetup();
+  const work = clone();
+  run(work, { REASON: "no_standing", STANDING: "" });
   const first = og("rev-parse", "gp-pin/standing");
   assert.equal(og("rev-parse", `${first}^`), og("rev-parse", "main"), "the first commit is on main");
   // every commit is GitHub's: made through its API, never pushed from the run
@@ -245,21 +252,64 @@ esac
 
   git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "main moves on");
   writeFileSync(join(dir, "other.txt"), "x\n");
-  git("add", "-A");
-  git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "another change");
-  git("push", "-q", origin, "main");
+  commit("another change");
   execFileSync("git", ["-C", work, "fetch", "-q"]);
-  run({ REASON: "standing_behind", STANDING: "5", PRERELEASE: "false" });
+  run(work, { REASON: "standing_behind", STANDING: "5", PRERELEASE: "false" });
   const second = og("rev-parse", "gp-pin/standing");
   // GitHub merged main in (the old head first, then main); the merge's tree is already the move's, so no commit is made after it
   assert.deepEqual(og("rev-list", "--parents", "-n", "1", second).split(" ").slice(1), [first, og("rev-parse", "main")], "a merge: the old head first, then main");
   assert.deepEqual(og("diff", "--name-only", "main", second).split("\n").sort(), PIN_FILES, "against the new main, the pin's files alone");
   assert.match(readFileSync(log, "utf8"), /pulls\/5 -f title=GHOST Protocol: pin the v[0-9.]+ image -f body=/);
 
-  run({ REASON: "standing_differs", STANDING: "5", PRERELEASE: "false" });
+  run(work, { REASON: "standing_differs", STANDING: "5", PRERELEASE: "false" });
   assert.equal(og("rev-parse", "gp-pin/standing"), second, "nothing to push when the tree is the branch's and main is in it");
   assert.equal(og("log", "-1", "--format=%cn <%ce>", second), "GitHub <github@example.invalid>", "the merge is GitHub's too");
 });
+
+test("pr.sh: a second release opens its pull request from a fresh clone while the merged one's branch is still there", () => {
+  const { dir, commit, clone, bin, log, run, og } = prSetup();
+  run(clone(), { REASON: "no_standing", STANDING: "", PRERELEASE: "false" });
+  const old = og("rev-parse", "gp-pin/standing");
+  // The first pin lands as a squash commit, and its branch stays: main is no descendant of it.
+  for (const f of PIN_FILES) writeFileSync(join(dir, f), `${og("show", `${old}:${f}`)}\n`);
+  commit("the first pin, squashed");
+  assert.equal(og("rev-parse", "gp-pin/standing"), old);
+  assert.throws(() => og("merge-base", "--is-ancestor", old, "main"));
+
+  const v = bump(parseRef(NEXT).version);
+  const calls = readFileSync(log, "utf8").length;
+  run(clone(), { REASON: "no_standing", STANDING: "", PRERELEASE: "false", TO: `ghcr.io/0xnfrith/ghost-protocol:${v}@sha256:${"cd".repeat(32)}` });
+  const head = og("rev-parse", "gp-pin/standing");
+  assert.equal(og("rev-parse", `${head}^`), og("rev-parse", "main"), "one commit on the new main, not on the old branch");
+  assert.deepEqual(og("diff", "--name-only", "main", head).split("\n").sort(), PIN_FILES);
+  assert.ok(readFileSync(log, "utf8").slice(calls).includes(`pulls -f title=GHOST Protocol: pin the v${v} image`), "the pull request is opened");
+  assert.match(readFileSync(join(bin, "post"), "utf8"), /^opened pin pull request #5/);
+});
+
+for (const [what, extra, says] of [
+  ["move", { TO: MAIN }, /not newer|already/],
+  ["build", { BUILD: "fails" }, null],
+  ["check of the changed files", { BUILD: "stray" }, /also changed: plugins\/ghost-protocol\/stray\.txt/],
+]) {
+  test(`pr.sh: a failed ${what} stops the run before anything is committed, opened or edited`, () => {
+    const { dir, commit, clone, bin, log, run, og } = prSetup();
+    const stops = (work, more) => {
+      const refs = og("for-each-ref");
+      const calls = existsSync(log) ? readFileSync(log, "utf8") : "";
+      rmSync(join(bin, "post"), { force: true });
+      assert.throws(() => run(work, { PRERELEASE: "false", ...more, ...extra }), (e) => { assert.ok(e.status > 0); if (says) assert.match(`${e.stdout}${e.stderr}`, says); return true; });
+      assert.equal(og("for-each-ref"), refs, "no branch moved");
+      assert.equal(existsSync(log) ? readFileSync(log, "utf8") : "", calls, "GitHub was not called");
+      assert.ok(!existsSync(join(bin, "post")), "nothing says it was done");
+    };
+    stops(clone(), { REASON: "no_standing", STANDING: "" });
+    // The same with a standing pull request that main moved past.
+    run(clone(), { REASON: "no_standing", STANDING: "", PRERELEASE: "false" });
+    writeFileSync(join(dir, "other.txt"), "x\n");
+    commit("another change");
+    stops(clone(), { REASON: "standing_behind", STANDING: "5" });
+  });
+}
 
 // ---------------------------------------------------------------- the workflow's shape
 
@@ -315,4 +365,15 @@ test("gp-pin.yml: the App's key reaches the pin job alone, in the environment gp
   assert.doesNotMatch(j["look-failed"], /GP_PIN_APP_KEY/);
   assert.match(WF, /persist-credentials: false/);
   assert.doesNotMatch(WF, /pull_request_target|issue_comment/);
+});
+
+test("gp-pin.yml: every step that posts reads the relay, the room, the thread and the mentions from secrets, and no variable but the switch is read", () => {
+  const posts = WF.split(/^      - /m).filter((step) => /post\.sh "/.test(step));
+  assert.equal(posts.length, 4);
+  for (const step of posts) {
+    for (const [name, secret] of [["BUZZ_PRIVATE_KEY", "BUZZ_KEY"], ["BUZZ_RELAY_URL", "RELAY_URL"], ["ROOM", "ROOM"], ["THREAD", "THREAD"], ["MENTIONS", "MENTIONS"]]) {
+      assert.ok(step.includes(`          ${name}: \${{ secrets.GP_PIN_${secret} }}\n`), `${name} in: ${step.split("\n")[0]}`);
+    }
+  }
+  assert.deepEqual([...new Set([...WF.matchAll(/\bvars\.(\w+)/g)].map((m) => m[1]))], ["GP_PIN_APP_ID"]);
 });

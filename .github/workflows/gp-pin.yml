@@ -22,8 +22,9 @@ name: gp-pin
 #
 # Why an Actions schedule and not a service elsewhere: the hourly look is about 24 runs a day of a few seconds each, on a public repository's
 # free minutes, with the run's own read-only token; a clock outside would need a credential on this repository and a service of its own.
-# The posts are made as the workflow's own chat identity (.github/gp-pin/post.sh): the secret GP_PIN_BUZZ_KEY and the variables GP_PIN_RELAY_URL,
-# GP_PIN_ROOM, GP_PIN_THREAD and GP_PIN_MENTIONS, all in the environment gp-pin.
+# The posts are made as the workflow's own chat identity (.github/gp-pin/post.sh): the secrets GP_PIN_BUZZ_KEY, GP_PIN_RELAY_URL,
+# GP_PIN_ROOM, GP_PIN_THREAD and GP_PIN_MENTIONS, all in the environment gp-pin. Only the first is a key: the other four are secrets because
+# this repository's run logs are public, and a log prints a variable's value but hides a secret's.
 #
 # Never write a ${{ }} expression inside `run:`: they reach the shell only as environment variables. Actions are pinned by full commit sha.
 
@@ -76,10 +77,10 @@ jobs:
       - name: Say that the look failed
         env:
           BUZZ_PRIVATE_KEY: ${{ secrets.GP_PIN_BUZZ_KEY }}
-          BUZZ_RELAY_URL: ${{ vars.GP_PIN_RELAY_URL }}
-          ROOM: ${{ vars.GP_PIN_ROOM }}
-          THREAD: ${{ vars.GP_PIN_THREAD }}
-          MENTIONS: ${{ vars.GP_PIN_MENTIONS }}
+          BUZZ_RELAY_URL: ${{ secrets.GP_PIN_RELAY_URL }}
+          ROOM: ${{ secrets.GP_PIN_ROOM }}
+          THREAD: ${{ secrets.GP_PIN_THREAD }}
+          MENTIONS: ${{ secrets.GP_PIN_MENTIONS }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           printf 'The GHOST Protocol pin look failed, so no release is pinned until it passes: read the run. %s\n' "$RUN_URL" >"$RUNNER_TEMP/gp-pin-look-failed.md"
@@ -137,10 +138,10 @@ jobs:
         if: steps.look.outputs.result == 'needed'
         env:
           BUZZ_PRIVATE_KEY: ${{ secrets.GP_PIN_BUZZ_KEY }}
-          BUZZ_RELAY_URL: ${{ vars.GP_PIN_RELAY_URL }}
-          ROOM: ${{ vars.GP_PIN_ROOM }}
-          THREAD: ${{ vars.GP_PIN_THREAD }}
-          MENTIONS: ${{ vars.GP_PIN_MENTIONS }}
+          BUZZ_RELAY_URL: ${{ secrets.GP_PIN_RELAY_URL }}
+          ROOM: ${{ secrets.GP_PIN_ROOM }}
+          THREAD: ${{ secrets.GP_PIN_THREAD }}
+          MENTIONS: ${{ secrets.GP_PIN_MENTIONS }}
         run: |
           [ -s "$RUNNER_TEMP/gp-pin-post.md" ] || exit 0
           .github/gp-pin/post.sh "$RUNNER_TEMP/gp-pin-post.md"
@@ -148,10 +149,10 @@ jobs:
         if: failure()
         env:
           BUZZ_PRIVATE_KEY: ${{ secrets.GP_PIN_BUZZ_KEY }}
-          BUZZ_RELAY_URL: ${{ vars.GP_PIN_RELAY_URL }}
-          ROOM: ${{ vars.GP_PIN_ROOM }}
-          THREAD: ${{ vars.GP_PIN_THREAD }}
-          MENTIONS: ${{ vars.GP_PIN_MENTIONS }}
+          BUZZ_RELAY_URL: ${{ secrets.GP_PIN_RELAY_URL }}
+          ROOM: ${{ secrets.GP_PIN_ROOM }}
+          THREAD: ${{ secrets.GP_PIN_THREAD }}
+          MENTIONS: ${{ secrets.GP_PIN_MENTIONS }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           printf 'The GHOST Protocol pin run failed: the standing pull request may not hold the release. %s\n' "$RUN_URL" >"$RUNNER_TEMP/gp-pin-failed.md"
@@ -175,10 +176,10 @@ jobs:
       - name: Say that the pin's checks are red
         env:
           BUZZ_PRIVATE_KEY: ${{ secrets.GP_PIN_BUZZ_KEY }}
-          BUZZ_RELAY_URL: ${{ vars.GP_PIN_RELAY_URL }}
-          ROOM: ${{ vars.GP_PIN_ROOM }}
-          THREAD: ${{ vars.GP_PIN_THREAD }}
-          MENTIONS: ${{ vars.GP_PIN_MENTIONS }}
+          BUZZ_RELAY_URL: ${{ secrets.GP_PIN_RELAY_URL }}
+          ROOM: ${{ secrets.GP_PIN_ROOM }}
+          THREAD: ${{ secrets.GP_PIN_THREAD }}
+          MENTIONS: ${{ secrets.GP_PIN_MENTIONS }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
