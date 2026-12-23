@@ -4,6 +4,7 @@ import type { Machine } from "../../src/content/api";
 import { CLAIM_REFUSED, NO_CLAIM_CODE } from "../../src/content/machine";
 import { hasMedia, machineProduct } from "../../src/ui/ContentTab";
 import { buyUrl } from "../../src/content/stage";
+import { createHosted } from "../../src/content/hosted";
 import { claimCodeOf, createContentStore, scopeOf } from "../../src/content/store";
 import { createBook } from "../../src/gp/book";
 import { CLAIM_NOT_ENTERED, contentFrom, productOf, withClaim, withProduct, type Config } from "../../src/gp/config";
@@ -66,7 +67,9 @@ describe("the type, for a hosted personal agent", () => {
     const fake = cm.contentHost({ ...signIn, ...routes });
     const { storage } = cm.memoryStorage();
     const content = createContentStore(storage);
-    const type = agentType({ host: fake.host, relay: { snapshot: () => ({ status: "ready", session: { viewer: cm.OWNER } }) }, progress: createProgress(), secrets: createSecrets(), book: createBook(storage), content, CreateConfiguration: undefined, Create: undefined });
+    const book = createBook(storage);
+    const hosted = createHosted({ host: fake.host, store: content, book, owner: () => cm.OWNER, now: () => Date.now() });
+    const type = agentType({ host: fake.host, relay: { snapshot: () => ({ status: "ready", session: { viewer: cm.OWNER } }) }, progress: createProgress(), secrets: createSecrets(), book, content, hosted, CreateConfiguration: undefined, Create: undefined });
     return { ...fake, type, content };
   }
   const scope = scopeOf(cm.COMMUNITY, cm.OWNER);
@@ -81,7 +84,7 @@ describe("the type, for a hosted personal agent", () => {
     expect(sent[2]?.body).toEqual({ code: CODE, relayUrl: cm.COMMUNITY, name: "Pal" });
     expect(sent[2]?.headers.authorization).toBe(`Bearer ${cm.TOKEN}`);
     // Kept as a personal agent, so its tab shows it only what is its own.
-    expect(content.machine(cm.AGENT)).toEqual({ community: cm.COMMUNITY, orderId: cm.ORDER, product: "personal" });
+    expect(content.machine(cm.AGENT)).toEqual({ community: cm.COMMUNITY, orderId: cm.ORDER, product: "personal", stage: "production" });
     expect(content.purchase(scope)).toEqual({ claimCode: CODE, orderId: cm.ORDER, product: "personal" });
     // The config Buzz keeps never held the code.
     expect(JSON.stringify(claimed)).not.toContain(CODE);
@@ -119,8 +122,8 @@ describe("the type, for a hosted personal agent", () => {
 
   it("is named as a hosted personal agent in Buzz's list", () => {
     const { type } = setup({});
-    expect(type.summary?.({ config: claimed } as never)).toBe("Personal agent, hosted by Megatech");
-    expect(type.summary?.({ config: withProduct(start, "personal") } as never)).toBe("Personal agent, hosted by Megatech");
+    expect(type.summary?.({ config: claimed } as never)).toBe("Hosted by Megatech");
+    expect(type.summary?.({ config: withProduct(start, "personal") } as never)).toBe("Hosted by Megatech");
   });
 });
 

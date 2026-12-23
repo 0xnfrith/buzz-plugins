@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { agentType } from "../../src/agent-type";
-import { NOT_STARTED_AGAIN, START_RUNNING, STOP_NOT_HERE } from "../../src/content/machine";
+import { createHosted } from "../../src/content/hosted";
+import { DELETE_NOT_KNOWN, NOT_STARTED_AGAIN, START_RUNNING, STOP_NOT_HERE, STOP_NOT_KNOWN } from "../../src/content/machine";
 import { NAME_PROBLEM } from "../../src/content/name";
 import { createContentStore, scopeOf } from "../../src/content/store";
 import { createBook } from "../../src/gp/book";
@@ -30,7 +31,8 @@ function setup(scenario: ScenarioInput = "ok", options: { ready?: boolean; spawn
   const book = createBook(() => storage);
   const content = createContentStore(() => storage);
   const relay = { snapshot: () => (options.ready === false ? { status: "connecting" } : { status: "ready", session: { viewer: OWNER } }) };
-  const type = agentType({ host: options.spawn === false ? {} : (host as never), relay, progress, secrets, book, content, CreateConfiguration: undefined, Create: undefined });
+  const hosted = createHosted({ host: host as never, store: content, book, owner: () => OWNER, now: () => Date.now(), override: () => null });
+  const type = agentType({ host: options.spawn === false ? {} : (host as never), relay, progress, secrets, book, content, hosted, CreateConfiguration: undefined, Create: undefined });
   return { fake, calls, progress, secrets, book, type, memory };
 }
 
@@ -46,9 +48,9 @@ describe("the type", () => {
     expect(Object.keys(type.remote).sort()).toEqual(["activate", "interrupt", "profile", "provision", "remove"]);
     expect(type.defaults()).toEqual({ config: { place: "local", selfUpdate: null, claudeWay: CLAUDE_LEADS } });
     expect(type.defaults().config).not.toHaveProperty("machine");
-    expect(type.summary?.({})).toBe("On this computer");
-    expect(type.summary?.({ config: { ...type.defaults().config, machine: "content" } })).toBe("Content machine, hosted by Megatech");
-    expect(type.summary?.({ config: { ...type.defaults().config, machine: "content", product: "ripper" } })).toBe("Ripper, hosted by Megatech");
+    // Nothing known of the agent: Buzz shows the type's title for an empty line.
+    expect(type.summary?.({})).toBe("");
+    expect(type.summary?.({ config: { ...type.defaults().config, machine: "content" } })).toBe("Hosted by Megatech");
   });
 
   it("offers Ripper and a hosted personal agent: the content machine is retired, and an agent already made as one is still named as one", () => {
@@ -97,6 +99,7 @@ describe("the type", () => {
       secrets: createSecrets(),
       book: createBook(() => undefined),
       content: createContentStore(() => undefined),
+      hosted: createHosted({ host: {}, store: createContentStore(() => undefined), book: createBook(() => undefined), owner: () => "", now: () => 0 }),
       CreateConfiguration: undefined,
       Create: undefined,
     });
@@ -109,7 +112,7 @@ describe("the type", () => {
     await expect(type.remote.provision(provisionInput({ config: { ...config, place: "hosted" } }))).rejects.toThrow(WORDS.oldHosted);
     await expect(type.remote.activate(activateInput("a".repeat(64), { config: { ...config, place: "hosted" } }))).rejects.toThrow(WORDS.oldHosted);
     // A saved agent with that setting is still listed as what it is.
-    expect(type.summary?.({ config: { ...config, place: "hosted" } })).toBe("On this computer");
+    expect(type.summary?.({ config: { ...config, place: "hosted" } })).toBe("");
     await expect(type.remote.provision(provisionInput({ config: { ...config, selfUpdate: null } }))).rejects.toThrow(/Answer the question about updating itself/);
     await expect(type.remote.provision(provisionInput({ config: undefined }))).rejects.toThrow(/Choose where/);
     await expect(type.remote.provision(provisionInput({ config: { ...config, claudeWay: "email" } }))).rejects.toThrow(/Choose how to sign in/);
@@ -144,9 +147,9 @@ describe("the type", () => {
     expect(Object.keys(fake.state().containers)).toEqual(["gp-maple"]);
   });
 
-  it("removes nothing it cannot tell is the agent's", async () => {
+  it("removes nothing it cannot tell is the agent's, and a Buzz that cannot ask Megatech fails the Delete", async () => {
     const { type, calls } = setup();
-    await type.remote.remove({ pubkey: "f".repeat(64), community: RELAY, signal: SIGNAL });
+    await expect(type.remote.remove({ pubkey: "f".repeat(64), community: RELAY, signal: SIGNAL })).rejects.toThrow("This Buzz cannot reach Megatech");
     expect(calls).toEqual([]);
   });
 
@@ -179,17 +182,21 @@ describe("the type, for a content machine", () => {
     const fake = cm.contentHost({ ...signIn, ...routes });
     const { memory, storage } = cm.memoryStorage();
     const content = createContentStore(storage);
+    const tick: { stage: string | null } = { stage: null };
+    const book = createBook(storage);
+    const hosted = createHosted({ host: fake.host, store: content, book, owner: () => viewer, now: () => Date.now(), override: () => tick.stage });
     const type = agentType({
       host: fake.host,
       relay: { snapshot: () => ({ status: "ready", session: { viewer } }) },
       progress: createProgress(),
       secrets: createSecrets(),
-      book: createBook(storage),
+      book,
       content,
+      hosted,
       CreateConfiguration: undefined,
       Create: undefined,
     });
-    return { ...fake, type, content, memory };
+    return { ...fake, type, content, memory, book, hosted, tick };
   }
   const input = (over: Record<string, unknown> = {}) => ({ name: "Reels", community: cm.COMMUNITY, config: paid, signal: SIGNAL, ...over });
 
@@ -206,7 +213,7 @@ describe("the type, for a content machine", () => {
     expect(sent[2]?.headers.authorization).toBe(`Bearer ${cm.TOKEN}`);
     // Buzz signed the code's digest for the session, and nothing else yet: the agent's own attestation is Buzz's, between the two steps.
     expect(signed).toEqual(["3f6ef8b81165ce5f174cd8184ca774b4b091ba4f9ab2ff71026f2ee9761e296a"]);
-    expect(content.machine(cm.AGENT)).toEqual({ community: cm.COMMUNITY, orderId: cm.ORDER });
+    expect(content.machine(cm.AGENT)).toEqual({ community: cm.COMMUNITY, orderId: cm.ORDER, stage: "production" });
     // Kept: if activate fails, Back still shows the paid order.
     expect(content.purchase(scopeOf(cm.COMMUNITY, cm.OWNER))).toEqual({ orderId: cm.ORDER });
     expect(spawned).toEqual([]);
@@ -270,6 +277,7 @@ describe("the type, for a content machine", () => {
   it("says plainly when the machine cannot be started again, and when a removal meets a start still running", async () => {
     const { type, content } = contentSetup({
       [`POST /v1/machines/${cm.AGENT}/activate`]: cm.fail(409, "conflict"),
+      [`GET /v1/machines/${cm.AGENT}`]: cm.json(200, cm.machineBody("starting")),
       [`DELETE /v1/machines/${cm.AGENT}`]: cm.fail(409, "conflict"),
     });
     await expect(type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL })).rejects.toThrow(NOT_STARTED_AGAIN);
@@ -292,7 +300,7 @@ describe("the type, for a content machine", () => {
   });
 
   it("remove retires a content machine this computer knows, and forgets it; it touches no docker", async () => {
-    const { type, sent, content, spawned } = contentSetup({ [`DELETE /v1/machines/${cm.AGENT}`]: cm.json(200, { ok: true }) });
+    const { type, sent, content, spawned } = contentSetup({ [`GET /v1/machines/${cm.AGENT}`]: cm.json(200, cm.machineBody("running")), [`DELETE /v1/machines/${cm.AGENT}`]: cm.json(200, { ok: true }) });
     content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
     await type.remote.remove({ pubkey: cm.AGENT, community: cm.COMMUNITY, signal: SIGNAL });
     expect(sent.map((s) => `${s.method} ${s.path}`).pop()).toBe(`DELETE /v1/machines/${cm.AGENT}`);
@@ -304,7 +312,7 @@ describe("the type, for a content machine", () => {
   it("interrupt is Buzz's Stop on a machine this computer knows: Megatech is asked as the owner with the conversation Buzz named, true says it was kept, false that nothing could be running; it touches no docker", async () => {
     const place = { channelId: "0f0f0f0f-1111-4222-8333-444444444444", threadRootId: "ab".repeat(32) };
     const { type, sent, content, spawned } = contentSetup({ [`POST /v1/machines/${cm.AGENT}/interrupt`]: cm.json(200, { ok: true, queued: true }) });
-    content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
+    content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER, stage: "production" });
     expect(await type.remote.interrupt?.({ pubkey: cm.AGENT, community: cm.COMMUNITY, ...place, signal: SIGNAL })).toBe(true);
     expect(sent.map((s) => `${s.method} ${s.path}`).pop()).toBe(`POST /v1/machines/${cm.AGENT}/interrupt`);
     expect(sent.at(-1)?.body).toEqual(place);
@@ -312,20 +320,102 @@ describe("the type, for a content machine", () => {
     expect(content.machine(cm.AGENT)).toBeDefined();
     expect(spawned).toEqual([]);
     const idle = contentSetup({ [`POST /v1/machines/${cm.AGENT}/interrupt`]: cm.json(200, { ok: true, queued: false }) });
-    idle.content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
+    idle.content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER, stage: "production" });
     expect(await idle.type.remote.interrupt?.({ pubkey: cm.AGENT, community: cm.COMMUNITY, ...place, signal: SIGNAL })).toBe(false);
   });
 
-  it("interrupt says what Megatech refused, and for an agent Megatech does not host it says so and asks nobody", async () => {
+  it("interrupt says what Megatech refused, and for an agent in Docker here it says so and asks nobody", async () => {
     const place = { channelId: "0f0f0f0f-1111-4222-8333-444444444444", threadRootId: "ab".repeat(32) };
     const refused = contentSetup({ [`POST /v1/machines/${cm.AGENT}/interrupt`]: cm.json(404, { ok: false, error: "not_found" }) });
-    refused.content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
+    refused.content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER, stage: "production" });
     await expect(refused.type.remote.interrupt?.({ pubkey: cm.AGENT, community: cm.COMMUNITY, ...place, signal: SIGNAL })).rejects.toThrow();
     const local = contentSetup({});
+    local.book.set("f".repeat(64), "maple");
     const before = local.sent.length;
     await expect(local.type.remote.interrupt?.({ pubkey: "f".repeat(64), community: cm.COMMUNITY, ...place, signal: SIGNAL })).rejects.toThrow(STOP_NOT_HERE);
     expect(local.sent.length).toBe(before);
     expect(local.spawned).toEqual([]);
+  });
+
+  // An agent this computer did not make: the order service is asked whose it is, with the owner's session.
+  const GET = `GET /v1/machines/${cm.AGENT}`;
+  const DELETE = `DELETE /v1/machines/${cm.AGENT}`;
+  const INTERRUPT = `POST /v1/machines/${cm.AGENT}/interrupt`;
+  const place = { channelId: "0f0f0f0f-1111-4222-8333-444444444444", threadRootId: "ab".repeat(32) };
+  const target = { pubkey: cm.AGENT, community: cm.COMMUNITY, signal: SIGNAL };
+  const machineCalls = (sent: readonly cm.Sent[]) => sent.filter((s) => s.path.startsWith("/v1/machines")).map((s) => `${s.method} ${new URL(s.url).host.includes("staging") ? "staging" : "production"}`);
+
+  it("remove on a computer that did not make the agent asks Megatech whose it is, then deletes it there", async () => {
+    const { type, sent, content, spawned } = contentSetup({ [GET]: cm.json(200, cm.machineBody("running")), [DELETE]: cm.json(200, { ok: true }) });
+    await type.remote.remove(target);
+    expect(machineCalls(sent)).toEqual(["GET production", "DELETE production"]);
+    expect(sent.at(-1)?.headers.authorization).toBe(`Bearer ${cm.TOKEN}`);
+    expect(content.machine(cm.AGENT)).toBeUndefined();
+    expect(spawned).toEqual([]);
+  });
+
+  it("remove with no answer from the order service fails in a plain sentence and sends no delete, known here or not", async () => {
+    for (const known of [false, true]) {
+      const { type, sent, content } = contentSetup({ [GET]: "throw", [DELETE]: cm.json(200, { ok: true }) });
+      if (known) content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER, stage: "production" });
+      await expect(type.remote.remove(target)).rejects.toThrow("Could not reach Megatech (content-api.megatech.systems). Check your connection and try again.");
+      expect(machineCalls(sent)).not.toContain("DELETE production");
+      expect(content.machine(cm.AGENT) !== undefined).toBe(known);
+    }
+  });
+
+  it("a delete that did not get through keeps the machine's record, so Delete again tries again", async () => {
+    const { type, content } = contentSetup({ [GET]: cm.json(200, cm.machineBody("running")), [DELETE]: ["throw", cm.json(200, { ok: true })] });
+    await expect(type.remote.remove(target)).rejects.toThrow("Could not reach Megatech");
+    expect(content.machine(cm.AGENT)).toMatchObject({ stage: "production" });
+    await type.remote.remove(target);
+    expect(content.machine(cm.AGENT)).toBeUndefined();
+  });
+
+  it("remove of an agent that is not hosted and not in Docker here says so, after a no from each stage this computer uses, and removes nothing", async () => {
+    for (const [known, stage] of [[false, null], [true, null], [false, "staging"], [true, "staging"]] as const) {
+      const { type, sent, content, spawned, tick } = contentSetup({});
+      tick.stage = stage;
+      if (known) content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
+      await expect(type.remote.remove(target)).rejects.toThrow(DELETE_NOT_KNOWN);
+      expect(machineCalls(sent)).toEqual(stage === null ? ["GET production"] : ["GET staging", "GET production"]);
+      expect(content.machine(cm.AGENT) !== undefined).toBe(known);
+      expect(spawned).toEqual([]);
+    }
+  });
+
+  it("with the staging switch on the other stage, a machine is deleted and stopped at the stage it was made at", async () => {
+    // Made here, on production; the switch was turned on after.
+    const made = contentSetup({ [GET]: cm.json(200, cm.machineBody("running")), [DELETE]: cm.json(200, { ok: true }), [INTERRUPT]: cm.json(200, { ok: true, queued: true }) });
+    made.content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER, stage: "production" });
+    made.tick.stage = "staging";
+    await type_stop(made);
+    await made.type.remote.remove(target);
+    expect(machineCalls(made.sent)).toEqual(["POST production", "GET production", "DELETE production"]);
+    // Made elsewhere: the stage in use says no, which is not "gone", and the other one has it.
+    const elsewhere = contentSetup({ [GET]: [cm.fail(404, "not_found"), cm.json(200, cm.machineBody("running"))], [DELETE]: cm.json(200, { ok: true }) });
+    elsewhere.tick.stage = "staging";
+    await elsewhere.type.remote.remove(target);
+    expect(machineCalls(elsewhere.sent)).toEqual(["GET staging", "GET production", "DELETE production"]);
+  });
+
+  it("a no from one stage and no answer from the other is no answer: the Delete fails and says it could not reach Megatech", async () => {
+    const { type, sent, tick } = contentSetup({ [GET]: [cm.fail(404, "not_found"), "throw"] });
+    tick.stage = "staging";
+    await expect(type.remote.remove(target)).rejects.toThrow("Could not reach Megatech");
+    expect(machineCalls(sent)).toEqual(["GET staging", "GET production"]);
+  });
+
+  const type_stop = (made: ReturnType<typeof contentSetup>) => made.type.remote.interrupt?.({ ...target, ...place });
+
+  it("interrupt on a computer that did not make the agent asks once whose it is, keeps the answer, and stops it through Megatech", async () => {
+    const t = contentSetup({ [GET]: cm.json(200, cm.machineBody("running", { product: "ripper" })), [INTERRUPT]: cm.json(200, { ok: true, queued: true }) });
+    expect(await type_stop(t)).toBe(true);
+    expect(await type_stop(t)).toBe(true);
+    expect(machineCalls(t.sent)).toEqual(["GET production", "POST production", "POST production"]);
+    expect(t.content.machine(cm.AGENT)).toEqual({ community: cm.COMMUNITY, orderId: cm.ORDER, product: "ripper", stage: "production" });
+    // Neither Megatech's nor in Docker here: never told that it runs in Docker.
+    await expect(type_stop(contentSetup({}))).rejects.toThrow(STOP_NOT_KNOWN);
   });
 
   it("calls the staging order service for a community under megatech-staging.systems", async () => {
@@ -344,6 +434,7 @@ describe("the type, for a content machine", () => {
       secrets: createSecrets(),
       book: createBook(() => undefined),
       content: createContentStore(() => undefined),
+      hosted: createHosted({ host: {}, store: createContentStore(() => undefined), book: createBook(() => undefined), owner: () => "", now: () => 0 }),
       CreateConfiguration: undefined,
       Create: undefined,
     });

@@ -3,6 +3,8 @@ import { startingConfig } from "../../src/gp/config";
 import { CLAUDE_LEADS } from "../../src/gp/constants";
 import { waysFor } from "../../src/ui/CreateForm";
 import { agentType } from "../../src/agent-type";
+import { createHosted } from "../../src/content/hosted";
+import { createContentStore } from "../../src/content/store";
 import { createBook } from "../../src/gp/book";
 import { createProgress, createSecrets } from "../../src/gp/progress";
 
@@ -30,6 +32,8 @@ describe("the way Claude leads with", () => {
       progress: createProgress(),
       secrets: createSecrets(),
       book: createBook(() => undefined),
+      content: createContentStore(() => undefined),
+      hosted: createHosted({ host: {}, store: createContentStore(() => undefined), book: createBook(() => undefined), owner: () => "", now: () => 0 }),
       CreateConfiguration: undefined,
       Create: undefined,
     });
