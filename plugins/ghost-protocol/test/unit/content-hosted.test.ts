@@ -60,27 +60,68 @@ describe("where an agent runs", () => {
   });
 
   it("fills in the stage of a machine kept before the stage was, and its card says hosted all along", async () => {
-    const t = setup({ [GET]: [cm.fail(404, "not_found"), cm.json(200, cm.machineBody("running"))] });
+    // The switch is on staging, and the machine was made at production.
+    const t = setup({ [GET]: [cm.fail(404, "not_found"), cm.json(200, cm.machineBody("running"))] }, "staging");
     t.store.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER, product: "personal" });
     expect(t.hosted.place(cm.AGENT)).toBe("hosted");
     t.hosted.look(AGENT);
     await vi.waitFor(() => expect(t.told).toHaveBeenCalled());
-    expect(t.store.machine(cm.AGENT)).toEqual({ community: cm.COMMUNITY, orderId: cm.ORDER, product: "personal", stage: "staging" });
+    expect(t.store.machine(cm.AGENT)).toEqual({ community: cm.COMMUNITY, orderId: cm.ORDER, product: "personal", stage: "production" });
+    expect(t.gets()).toEqual([STAGES.staging.api, STAGES.production.api]);
   });
 
-  it("is neither only after a no from both stages; no answer stays unknown and is asked again later", async () => {
-    const no = setup({});
+  it("sends staging nothing, not even a sign-in, on a computer that does not use it: whatever production answers, in the background and on a press", async () => {
+    const staging = (t: ReturnType<typeof setup>) => t.sent.filter((s) => new URL(s.url).origin !== STAGES.production.api);
+    for (const override of [null, "production"]) {
+      const no = setup({}, override);
+      no.hosted.look(AGENT);
+      await vi.waitFor(() => expect(no.hosted.place(cm.AGENT)).toBe("neither"));
+      expect(await no.hosted.find(cm.AGENT, cm.COMMUNITY)).toBeUndefined();
+      expect(no.gets()).toHaveLength(2);
+      expect(staging(no)).toEqual([]);
+
+      const down = setup({ [GET]: "throw" }, override);
+      await expect(down.hosted.find(cm.AGENT, cm.COMMUNITY)).rejects.toThrow("Could not reach Megatech");
+      const signInDown = setup({ "POST /v1/identity/challenge": "throw" }, override);
+      await expect(signInDown.hosted.find(cm.AGENT, cm.COMMUNITY)).rejects.toThrow("Could not reach Megatech");
+      // One kept before the stage was: its record does not say staging, so staging is not asked either.
+      const old = setup({}, override);
+      old.store.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
+      expect(await old.hosted.find(cm.AGENT, cm.COMMUNITY)).toBeUndefined();
+      for (const t of [down, signInDown, old]) {
+        expect(t.sent.length).toBeGreaterThan(0);
+        expect(staging(t)).toEqual([]);
+      }
+    }
+  });
+
+  it("asks staging where this computer uses it: a staging community, whatever the switch says, and a record made there", async () => {
+    const community = "wss://team.megatech-staging.systems";
+    const both = setup({});
+    expect(await both.hosted.find(cm.AGENT, community)).toBeUndefined();
+    expect(both.gets()).toEqual([STAGES.staging.api, STAGES.production.api]);
+    const switched = setup({}, "production");
+    expect(await switched.hosted.find(cm.AGENT, community)).toBeUndefined();
+    expect(switched.gets()).toEqual([STAGES.production.api, STAGES.staging.api]);
+    const kept = setup({ [GET]: cm.json(200, cm.machineBody("running")) });
+    kept.store.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER, stage: "staging" });
+    expect(await kept.hosted.find(cm.AGENT, cm.COMMUNITY)).toMatchObject({ stage: "staging" });
+    expect(kept.gets()).toEqual([STAGES.staging.api]);
+  });
+
+  it("is neither only after a no from both stages where both are asked; no answer stays unknown and is asked again later", async () => {
+    const no = setup({}, "staging");
     no.hosted.look(AGENT);
     await vi.waitFor(() => expect(no.told).toHaveBeenCalledTimes(1));
     expect(no.hosted.place(cm.AGENT)).toBe("neither");
-    expect(no.gets()).toEqual([STAGES.production.api, STAGES.staging.api]);
+    expect(no.gets()).toEqual([STAGES.staging.api, STAGES.production.api]);
 
     // Only the timers are the test's: the session's digest is real work, which `soon` lets finish.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const soon = async () => {
       for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
     };
-    const down = setup({ [GET]: [cm.fail(404, "not_found"), "throw", cm.json(200, cm.machineBody("running"))] });
+    const down = setup({ [GET]: [cm.fail(404, "not_found"), "throw", cm.json(200, cm.machineBody("running"))] }, "staging");
     down.hosted.look(AGENT);
     await soon();
     expect(down.hosted.place(cm.AGENT)).toBe("unknown");
@@ -95,11 +136,11 @@ describe("where an agent runs", () => {
   });
 
   it("keeps one session for each stage, so asking the other one never spends or sends this one's", async () => {
-    const t = setup({ [GET]: [cm.fail(404, "not_found"), cm.json(200, cm.machineBody("running")), cm.json(200, cm.machineBody("running"))] });
+    const t = setup({ [GET]: [cm.fail(404, "not_found"), cm.json(200, cm.machineBody("running")), cm.json(200, cm.machineBody("running"))] }, "staging");
     await t.hosted.find(cm.AGENT, cm.COMMUNITY);
     await t.hosted.find(cm.AGENT, cm.COMMUNITY);
-    expect(t.gets()).toEqual([STAGES.production.api, STAGES.staging.api, STAGES.staging.api]);
-    expect(t.sent.filter((s) => s.path === "/v1/identity/verify").map((s) => new URL(s.url).origin)).toEqual([STAGES.production.api, STAGES.staging.api]);
+    expect(t.gets()).toEqual([STAGES.staging.api, STAGES.production.api, STAGES.production.api]);
+    expect(t.sent.filter((s) => s.path === "/v1/identity/verify").map((s) => new URL(s.url).origin)).toEqual([STAGES.staging.api, STAGES.production.api]);
     expect(sessionScope(cm.COMMUNITY, cm.OWNER, STAGES.production.api)).toBe(scopeOf(cm.COMMUNITY, cm.OWNER));
     expect(sessionScope(cm.COMMUNITY, cm.OWNER, STAGES.staging.api)).not.toBe(scopeOf(cm.COMMUNITY, cm.OWNER));
   });

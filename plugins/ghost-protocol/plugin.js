@@ -2425,12 +2425,14 @@ function createHosted(deps) {
 	const timers = /* @__PURE__ */ new Set();
 	let stopped = false;
 	let line = Promise.resolve();
+	/** Whether a machine whose stage is not written down may be asked for at `stage`: production always, staging only in a staging community or with the tester's switch on. */
+	const mayAsk = (stage, community) => stage === "production" || stageFor(community) === "staging" || (deps.override ?? readOverride)() === "staging";
 	const find = async (pubkey, given, signal) => {
 		const entry = store.machine(pubkey);
 		const community = entry?.community ?? given;
 		const first = entry?.stage ?? stageOf$1(deps, community);
 		let failure;
-		for (const stage of entry?.stage === void 0 ? [first, other(first)] : [first]) {
+		for (const stage of entry?.stage === void 0 ? [first, other(first)].filter((each) => mayAsk(each, community)) : [first]) {
 			const session = sessionDeps(deps, community, signal, void 0, stage);
 			try {
 				const machine = await withSession(session, (token) => getMachine(session.api, token, pubkey));

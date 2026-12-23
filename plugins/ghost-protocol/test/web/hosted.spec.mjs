@@ -30,6 +30,8 @@ const service = () =>
       return { secret, pubkey: getPublicKey(secret) };
     },
   });
+/** Every request staging was sent: none, on a computer that does not use it. */
+const toStaging = (orders) => orders.calls.filter((call) => call.split(" ")[1] === "staging");
 const store = (page) => page.evaluate(() => localStorage.getItem("megatech.ghost-protocol.content"));
 const tickStaging = (page) => page.addInitScript(() => localStorage.setItem("megatech.ghost-protocol.content-stage", "staging"));
 const card = (page, name = "Pal") => page.locator('[role="gridcell"][data-agent]').filter({ hasText: name });
@@ -129,6 +131,7 @@ test("a hosted agent made on one computer says Hosted by Megatech on both, and D
   expect(JSON.parse(await store(second.page)).machines).toEqual({});
   // No docker command was run for it, on either.
   expect(calls(second.fake)).toEqual([]);
+  expect(toStaging(orders)).toEqual([]);
 });
 
 test.describe("Stop", () => {
@@ -195,6 +198,8 @@ test("with the order service unreachable, Delete fails and leaves the agent in t
   }
   expect(orders.calls.filter((call) => call.startsWith("DELETE"))).toEqual([]);
   expect(orders.machines.get(agent).state).toBe("running");
+  // Production's silence sends nobody to staging.
+  expect(toStaging(orders)).toEqual([]);
 
   // Back again: the same Delete ends it.
   orders.setDown(false);
@@ -256,4 +261,7 @@ test("an agent in Docker says On this computer where it was made only, and Delet
   await expect(card(second.page, "Maple")).toHaveCount(1);
   expect(orders.calls.filter((call) => call.startsWith("DELETE"))).toEqual([]);
   expect(Object.keys(fake.state().volumes)).toEqual(["gp-maple-data"]);
+  // Production was asked, on drawing the list and on Delete, and said no both times: staging was sent nothing, not even a sign-in.
+  expect(orders.calls.filter((call) => call.startsWith("GET production /v1/machines/")).length).toBeGreaterThan(1);
+  expect(toStaging(orders)).toEqual([]);
 });

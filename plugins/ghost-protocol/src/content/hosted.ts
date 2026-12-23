@@ -4,13 +4,14 @@
 // store's machines, with the stage that said it. A no is kept until Buzz is closed: it decides what the card says and nothing else, since a
 // Delete and a Stop ask again.
 //
-// The stage: a machine is asked for where it was made. When that is not written down, the stage in use is asked first and then the other one,
-// and only a no from both is a no: a tester's staging switch is this computer's alone, so an agent may well be the other stage's.
+// The stage: a machine is asked for where it was made. When that is not written down, production is asked, and staging only where this computer
+// already uses it (`mayAsk`): asking means signing in, and a person who does not use staging is never signed in there. Where both may be asked, the stage in use comes first and only a no from both is a no. Where staging may not be, an agent made
+// there is one Megatech does not know: its Delete is refused and it stays in the list, until the staging switch is on.
 import type { Book } from "../gp/book";
 import { ContentError, getMachine, type Machine } from "./api";
 import { sessionDeps, stageOf, type MachineDeps } from "./machine";
 import { withSession } from "./session";
-import type { Stage } from "./stage";
+import { readOverride, stageFor, type Stage } from "./stage";
 import type { MachineEntry } from "./store";
 
 /** `hosted`: one of the owner's machines at Megatech. `docker`: made in Docker on this computer. `neither`: Megatech said no and there is no record here. `unknown`: not asked yet, or no answer. */
@@ -20,7 +21,7 @@ export type Found = Readonly<{ stage: Stage; community: string; machine: Machine
 
 export type Hosted = Readonly<{
   place(pubkey: string): Place;
-  /** Asks the order service now, and keeps a yes. Undefined is a no from every stage it could be at; no answer from one of them, with no yes from the other, rejects. */
+  /** Asks the order service now, and keeps a yes. Undefined is a no from every stage this computer may ask; no answer from one of them, with no yes from the other, rejects. */
   find(pubkey: string, community: string, signal?: AbortSignal): Promise<Found | undefined>;
   /** Asks in the background, once, for an agent whose place, or whose stage, is not known here. Safe to call while drawing. */
   look(agent: Readonly<{ pubkey?: string; relay?: string; owner?: string }>): void;
@@ -51,12 +52,15 @@ export function createHosted(deps: MachineDeps & Readonly<{ book: Pick<Book, "ge
   // One look at a time, so that the first one's session serves the rest.
   let line: Promise<void> = Promise.resolve();
 
+  /** Whether a machine whose stage is not written down may be asked for at `stage`: production always, staging only in a staging community or with the tester's switch on. */
+  const mayAsk = (stage: Stage, community: string) => stage === "production" || stageFor(community) === "staging" || (deps.override ?? readOverride)() === "staging";
+
   const find: Hosted["find"] = async (pubkey, given, signal) => {
     const entry = store.machine(pubkey);
     const community = entry?.community ?? given;
     const first = entry?.stage ?? stageOf(deps, community);
     let failure: unknown;
-    for (const stage of entry?.stage === undefined ? [first, other(first)] : [first]) {
+    for (const stage of entry?.stage === undefined ? [first, other(first)].filter((each) => mayAsk(each, community)) : [first]) {
       const session = sessionDeps(deps, community, signal, undefined, stage);
       try {
         const machine = await withSession(session, (token) => getMachine(session.api, token, pubkey));

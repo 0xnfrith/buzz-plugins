@@ -372,12 +372,13 @@ describe("the type, for a content machine", () => {
     expect(content.machine(cm.AGENT)).toBeUndefined();
   });
 
-  it("remove of an agent that is not hosted and not in Docker here says so, after a no from both stages, and removes nothing", async () => {
-    for (const known of [false, true]) {
-      const { type, sent, content, spawned } = contentSetup({});
+  it("remove of an agent that is not hosted and not in Docker here says so, after a no from each stage this computer uses, and removes nothing", async () => {
+    for (const [known, stage] of [[false, null], [true, null], [false, "staging"], [true, "staging"]] as const) {
+      const { type, sent, content, spawned, tick } = contentSetup({});
+      tick.stage = stage;
       if (known) content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
       await expect(type.remote.remove(target)).rejects.toThrow(DELETE_NOT_KNOWN);
-      expect(machineCalls(sent)).toEqual(["GET production", "GET staging"]);
+      expect(machineCalls(sent)).toEqual(stage === null ? ["GET production"] : ["GET staging", "GET production"]);
       expect(content.machine(cm.AGENT) !== undefined).toBe(known);
       expect(spawned).toEqual([]);
     }
@@ -399,9 +400,10 @@ describe("the type, for a content machine", () => {
   });
 
   it("a no from one stage and no answer from the other is no answer: the Delete fails and says it could not reach Megatech", async () => {
-    const { type, sent } = contentSetup({ [GET]: [cm.fail(404, "not_found"), "throw"] });
+    const { type, sent, tick } = contentSetup({ [GET]: [cm.fail(404, "not_found"), "throw"] });
+    tick.stage = "staging";
     await expect(type.remote.remove(target)).rejects.toThrow("Could not reach Megatech");
-    expect(machineCalls(sent)).toEqual(["GET production", "GET staging"]);
+    expect(machineCalls(sent)).toEqual(["GET staging", "GET production"]);
   });
 
   const type_stop = (made: ReturnType<typeof contentSetup>) => made.type.remote.interrupt?.({ ...target, ...place });
