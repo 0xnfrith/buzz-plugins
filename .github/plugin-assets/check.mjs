@@ -15,14 +15,6 @@ import { crc32, inflateSync } from "node:zlib";
 
 export const REPOSITORY = "https://github.com/0xnfrith/buzz-plugins";
 
-// Plugins the rules do not all apply to, by folder name, with the reason. Their manifests are still checked.
-export const EXEMPT = {
-  "key-probe": {
-    icon: "a measuring tool for the vim tests that its own manifest says not to install: an official-looking icon would invite installs",
-    install: "its README says not to install it, and gives the way to do so only for the vim tests",
-  },
-};
-
 const MIB = 1024 * 1024;
 const MAX_ICON_BYTES = MIB; // lib.rs:24
 const MAX_ICON_DIMENSION = 4096; // lib.rs:25
@@ -255,13 +247,79 @@ export function imageProblems(root, path, markdown) {
   return problems;
 }
 
-/** The plugin folders Buzz's importer lists: a folder of plugins/ that has a manifest.json and a plugin.js. Names, sorted. */
+/**
+ * What Buzz's install window makes of the repository, by its own rule (`crates/plugin-manager/src/imports.rs`, prepare_folder): it walks
+ * every folder at any depth, but for hidden ones, node_modules and target, and a folder with a manifest.json is `offered` when a plugin.js
+ * is beside it and `skipped` ("Folders skipped") when none is. Paths from the root, sorted. One folder is left out here that Buzz would
+ * walk: a plugin's own dist/, what its build writes on a builder's machine, which git ignores.
+ */
+export function importerView(root) {
+  const offered = [];
+  const skipped = [];
+  const pending = [""];
+  while (pending.length) {
+    const folder = pending.pop();
+    const entries = readdirSync(join(root, folder), { withFileTypes: true });
+    const names = entries.map((entry) => entry.name);
+    if (names.includes("manifest.json")) (names.includes("plugin.js") ? offered : skipped).push(folder || ".");
+    for (const entry of entries) {
+      if (entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "node_modules" && entry.name !== "target" && !/^plugins\/[^/]+\/dist$/.test(`${folder}/${entry.name}`)) pending.push(folder ? `${folder}/${entry.name}` : entry.name);
+    }
+  }
+  return { offered: offered.sort(), skipped: skipped.sort() };
+}
+
+/** The plugin folders Buzz's importer offers under plugins/. Names, sorted. */
 export const installable = (root) =>
-  readdirSync(join(root, "plugins"), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .filter((name) => regular(join(root, "plugins", name, "manifest.json")) && regular(join(root, "plugins", name, "plugin.js")))
-    .sort();
+  importerView(root)
+    .offered.filter((folder) => /^plugins\/[^/]+$/.test(folder))
+    .map((folder) => folder.slice("plugins/".length));
+
+/** The part of a Markdown text from the line `from` is on, up to the next "## " heading or </details>. "" when `from` is not there. */
+const part = (markdown, from) => {
+  const start = markdown.indexOf(from);
+  return start < 0 ? "" : markdown.slice(start + from.length).split(/^(?:## |<\/details>)/m)[0];
+};
+/** The folders of the top README's table of every plugin, in its order: the third cell of each row. */
+export const tableFolders = (readme) => [...part(readme, "<b>Every plugin in one table</b>").matchAll(/^\|.*\| \[?`(plugins\/[^`]+)`[^|]*\|.*\|$/gm)].map((match) => match[1]);
+
+/** The problems between the plugins Buzz offers and the top README's table: the two name the same folders, each once. */
+export function listProblems(root, readme) {
+  const { offered, skipped } = importerView(root);
+  const listed = tableFolders(readme);
+  const problems = [];
+  for (const folder of offered) if (!listed.includes(folder)) problems.push(`Buzz's install window offers ${folder}, which the table of every plugin does not list`);
+  for (const folder of new Set(listed)) {
+    if (!offered.includes(folder)) problems.push(`the table of every plugin lists ${folder}, which Buzz's install window does not offer`);
+    if (listed.filter((other) => other === folder).length > 1) problems.push(`the table of every plugin lists ${folder} more than once`);
+  }
+  for (const folder of [...offered, ...skipped]) if (!/^plugins\/[^/]+$/.test(folder)) problems.push(`${folder} has a manifest.json, so Buzz's install window shows it: only a folder of plugins/ may have one`);
+  return problems;
+}
+
+/** The gallery cards of the top README, in its order: the names of assets/cards/<name>.svg. */
+export const cards = (readme) => imageTargets(readme).flatMap((target) => /^assets\/cards\/([^/]+)\.svg$/.exec(target)?.[1] ?? []);
+
+/**
+ * The problems with the gallery cards: each one's picture is there and has the number of its place drawn in it, from 01 up. A number is an
+ * outline, not text, so assets/cards/numbers.json holds the outline of each: the `d` of the card's path.
+ */
+export function cardProblems(root, readme) {
+  const problems = [];
+  const names = cards(readme);
+  if (names.length === 0) return problems;
+  const numbers = readJson(join(root, "assets/cards/numbers.json"));
+  names.forEach((name, index) => {
+    const path = `assets/cards/${name}.svg`;
+    const number = String(index + 1).padStart(2, "0");
+    if (!regular(join(root, path))) return problems.push(`${path}: is missing, or is not a regular file`);
+    const art = readFileSync(join(root, path), "utf8");
+    const drawn = Object.keys(numbers).filter((one) => art.includes(`<path d="${numbers[one]}"`));
+    if (!(number in numbers)) problems.push(`assets/cards/numbers.json: has no outline for ${number}, the place of ${path}`);
+    else if (drawn.join() !== number) problems.push(`${path}: is card ${number} of the README, and has ${drawn.join(" and ") || "no number"} drawn in it (assets/cards/numbers.json has each number's outline)`);
+  });
+  return problems;
+}
 
 const walk = (dir, out = []) => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -275,8 +333,9 @@ const walk = (dir, out = []) => {
 
 /**
  * Every problem in the repository at `root`, as "path: what is wrong" lines.
- *  - each installable plugin: a manifest Buzz accepts; unless exempt, an icon.png Buzz accepts and its source art, assets/icons/<name>.svg;
- *    a README with the code blocks that install it
+ *  - each installable plugin: a manifest Buzz accepts, an icon.png Buzz accepts and its source art, assets/icons/<name>.svg, and a README
+ *    with the code blocks that install it
+ *  - the plugins Buzz offers are the ones in README.md's table of every plugin, and README.md's cards are there and numbered from 01
  *  - README.md and docs/install.md: the code block with the repository address
  *  - no placeholder text for a missing screenshot in any .md or .svg, except where .github/plugin-assets/pending.json lists the file as
  *    still waiting, and a file listed there that no longer has a placeholder is a problem too, so the list shrinks to nothing
@@ -297,18 +356,20 @@ export function check(root) {
       add(`${folder}/manifest.json`, [`is not JSON (${error.message})`]);
     }
     if (manifest !== undefined) add(`${folder}/manifest.json`, manifestProblems(manifest));
-    const exempt = EXEMPT[name] ?? {};
-    if (!exempt.icon) {
-      if (!regular(join(root, folder, "icon.png"))) add(`${folder}/icon.png`, ["is missing, or is not a regular file"]);
-      else add(`${folder}/icon.png`, pngProblems(file(`${folder}/icon.png`)));
-      if (!regular(join(root, "assets/icons", `${name}.svg`))) add(`assets/icons/${name}.svg`, ["is missing: it is the source art of the plugin's icon (assets/icons/render.sh draws the PNG from it)"]);
-    }
+    if (!regular(join(root, folder, "icon.png"))) add(`${folder}/icon.png`, ["is missing, or is not a regular file"]);
+    else add(`${folder}/icon.png`, pngProblems(file(`${folder}/icon.png`)));
+    if (!regular(join(root, "assets/icons", `${name}.svg`))) add(`assets/icons/${name}.svg`, ["is missing: it is the source art of the plugin's icon (assets/icons/render.sh draws the PNG from it)"]);
     if (!regular(join(root, folder, "README.md"))) add(`${folder}/README.md`, ["is missing"]);
-    else add(`${folder}/README.md`, readmeProblems(file(`${folder}/README.md`), exempt.install ? [] : [...address, `good/${name}`]));
+    else add(`${folder}/README.md`, readmeProblems(file(`${folder}/README.md`), [...address, `good/${name}`]));
   }
   for (const path of ["README.md", "docs/install.md"]) {
     if (!regular(join(root, path))) add(path, ["is missing"]);
     else add(path, readmeProblems(file(path), address));
+  }
+  if (regular(join(root, "README.md"))) {
+    const readme = readFileSync(join(root, "README.md"), "utf8");
+    add("README.md", listProblems(root, readme));
+    problems.push(...cardProblems(root, readme));
   }
 
   let pending = [];

@@ -46,7 +46,7 @@ good/vim
 <details>
 <summary>Step-by-step with screenshots</summary>
 
-The screenshots are from the Buzz desktop app on Linux, in the light theme, in a new profile with nothing in it. macOS and Windows look a little different and are not shown. Steps 1 to 4 are the same for every plugin in this repository.
+The screenshots are from the Buzz desktop app on Linux, in the light theme, in a new profile with nothing in it. macOS and Windows look a little different and are not shown. Steps 1 to 4 are the same for every plugin in this repository. The picture in step 4 is from Buzz's own web build, given this repository's plugins and a made-up commit.
 
 **1. Open Settings, then Plugins, then Manage plugins, and press Add.**
 
@@ -62,7 +62,7 @@ The screenshots are from the Buzz desktop app on Linux, in the light theme, in a
 
 **4. Pick Vim mode and press Continue.** Buzz lists every plugin in the repository with its folder and id.
 
-![The Choose a plugin window listing Artifacts, Beeper, Key probe (test tool, do not install), Linear and Vim mode, none picked yet](../../assets/install/4-choose-a-plugin.png)
+![The Choose a plugin window listing Agent Skills Highlighter, Agent Stats, Agent vouch, Artifacts, Beeper, GHOST Protocol, Linear and Vim mode, none picked yet](../../assets/install/4-choose-a-plugin.png)
 
 **5. Read the review and press Install plugin.** Vim mode declares no commands and no network addresses, so the review lists nothing beyond what every plugin gets. **Enable plugin** is on, so it is turned on as it is installed.
 
