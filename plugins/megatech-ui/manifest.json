@@ -1,0 +1,14 @@
+{
+  "id": "megatech.ui",
+  "name": "Megatech UI",
+  "apiVersion": 1,
+  "description": "Small changes to how Buzz looks, each with its own switch. The first: the row of an unread direct message shows how many messages wait. Switch parts off and on in Settings, Megatech UI.",
+  "discovery": {
+    "category": "communication",
+    "tags": [
+      "Sidebar",
+      "Unread",
+      "Look"
+    ]
+  }
+}
