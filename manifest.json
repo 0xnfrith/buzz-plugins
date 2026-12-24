@@ -1,0 +1,6 @@
+{
+  "id": "megatech.hello-from-afar",
+  "name": "Hello from afar",
+  "apiVersion": 1,
+  "description": "Adds one page that says which agent made this plugin, and when. It asks for no access. Open it from the sidebar."
+}
