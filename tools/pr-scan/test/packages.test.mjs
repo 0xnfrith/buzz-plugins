@@ -104,6 +104,16 @@ test('a call that is new of a hole in a version that main uses is reported and s
     const q = await read(other);
     assert.deepEqual([q.blocks, q.found.map((f) => f.rule).sort()], [1, ['called-hole', 'new-call']], is);
   }
+  // main names the version, and does not take it
+  const required = 'require (\n\texample.com/mod v1.0.0 // indirect\n)\n';
+  for (const main of [`${required}\nreplace example.com/mod v1.0.0 => example.com/mod v1.0.2\n`, `${required}\nreplace (\n\texample.com/mod => ../mod\n)\n`, 'exclude example.com/mod v1.0.0\n', 'exclude (\n\texample.com/mod v1.0.0\n)\n', 'retract (\n\texample.com/mod v1.0.0\n)\n']) {
+    const other = repo(t, { 'go.mod': mod.replace(required, main) });
+    other.commit({ 'go.mod': mod, 'holes.txt': 'GO-1 GHSA-1 example.com/mod v1.0.0 v1.0.1\n' });
+    assert.deepEqual((await read(other)).found.map((f) => f.rule), ['called-hole'], main);
+  }
+  const one = repo(t, { 'go.mod': mod.replace(required, 'require example.com/mod v1.0.0\n') });
+  one.commit({ 'go.sum': 'x\n', 'holes.txt': 'GO-1 GHSA-1 example.com/mod v1.0.0 v1.0.1\n' });
+  assert.deepEqual((await read(one)).found.map((f) => f.rule), ['new-call'], 'a require on a line of its own');
 });
 
 test('a hole that our code calls is said once, though the lock files show it under another name', async (t) => {
