@@ -7,7 +7,7 @@ import type { Relay, TabAgent } from "../agents.d";
 import type { Host } from "../buzz";
 import { cancelOrder, getMachine, mediaLink, PLATFORMS, socialsLink, uploadLink, type Machine, type Platform } from "../content/api";
 import { canCancel, CANCEL, cancelFailure, cancelScreen } from "../content/cancel";
-import { mediaOrigin, NOT_STARTED_AGAIN, sessionDeps, type MachineDeps } from "../content/machine";
+import { mediaOrigin, NOT_STARTED, sessionDeps, type MachineDeps } from "../content/machine";
 import { objectKey, pickVideo, readListing, safeName, sizeText, uploadFile, type Folder, type MediaFile } from "../content/media";
 import { changeSenders, SENDERS, short, withoutSender, withSender } from "../content/senders";
 import { withSession } from "../content/session";
@@ -45,7 +45,7 @@ export function stateText(machine: Machine): string {
     case "removed":
       return "Removed.";
     case "failed":
-      return NOT_STARTED_AGAIN;
+      return NOT_STARTED;
   }
 }
 
@@ -100,7 +100,7 @@ export function createContentTab(deps: ContentTabDeps) {
     const phase = wakingPhase(machineProduct(agent, store, machine), machine, since, now(), WAKING_MS);
 
     const machineDeps: MachineDeps = { host, store, owner: () => viewer ?? "", now };
-    const session = () => sessionDeps(machineDeps, community ?? "", undefined, viewer ?? "");
+    const session = () => sessionDeps(machineDeps, community ?? "", undefined, viewer ?? "", store.machine(pubkey)?.stage);
     const call = <T,>(run: (token: string, api: ReturnType<typeof session>["api"]) => Promise<T>) => {
       const deps = session();
       return withSession(deps, (token) => run(token, deps.api));
@@ -218,7 +218,7 @@ export function createContentTab(deps: ContentTabDeps) {
         </section>
 
         {media && <Socials call={call} pubkey={pubkey} started={machine?.state === "starting" || machine?.state === "running"} />}
-        {media && <Videos call={call} pubkey={pubkey} mediaOrigin={() => mediaOrigin(machineDeps, community ?? "")} />}
+        {media && <Videos call={call} pubkey={pubkey} mediaOrigin={() => mediaOrigin(machineDeps, community ?? "", store.machine(pubkey)?.stage)} />}
       </div>
     );
   };

@@ -2,7 +2,9 @@
 // with Megatech's order service (per community and owner; it lasts two hours and only reads and acts for that owner's key), the purchase
 // in progress (the code and the order id the person pasted), and which agents are content machines, with their community. None of it is
 // a key: the agent's secret key never leaves Megatech, and Buzz holds the owner's.
+import type { Product } from "../gp/config";
 import type { Session } from "./api";
+import type { Stage } from "./stage";
 
 const KEY = "megatech.ghost-protocol.content";
 
@@ -27,8 +29,9 @@ export function claimCodeOf(text: string): string | undefined {
   return /^[0-9A-HJKMNP-TV-Z]{26}$/.test(code) ? code : undefined;
 }
 
-/** `product` is the hosted machine it is, when this computer made it (absent on the ones made before it was kept): the agent's tab shows a personal agent only what is its own. */
-export type MachineEntry = Readonly<{ community: string; orderId: string; product?: "ripper" | "personal" }>;
+/** `product` is the hosted machine it is (absent on the ones made before it was kept): the agent's tab shows a personal agent only what is its own.
+ * `stage` is where the machine was made, and so where it is asked for, whatever the staging switch says now (absent on the ones made before it was kept). */
+export type MachineEntry = Readonly<{ community: string; orderId: string; product?: Product; stage?: Stage }>;
 
 type Data = {
   sessions: Record<string, Session>;
@@ -44,7 +47,7 @@ export type ContentStore = Readonly<{
   setPurchase(scope: string, purchase: Purchase): void;
   clearPurchase(scope: string): void;
   machine(pubkey: string): MachineEntry | undefined;
-  /** Every machine this computer made, by its agent's public key. */
+  /** Every hosted machine this computer knows (it made it, or Megatech said it is the owner's), by its agent's public key. */
   machines(): Readonly<Record<string, MachineEntry>>;
   setMachine(pubkey: string, entry: MachineEntry): void;
   deleteMachine(pubkey: string): void;
@@ -86,7 +89,7 @@ function parse(text: string | null): Data {
   const machines: Record<string, MachineEntry> = {};
   for (const [pubkey, value] of Object.entries(record(raw.machines))) {
     const v = record(value);
-    if (HEX64.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = { community: v.community, orderId: v.orderId, ...(v.product === "ripper" || v.product === "personal" ? { product: v.product } : {}) };
+    if (HEX64.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = { community: v.community, orderId: v.orderId, ...(v.product === "ripper" || v.product === "personal" || v.product === "content" ? { product: v.product } : {}), ...(v.stage === "production" || v.stage === "staging" ? { stage: v.stage } : {}) };
   }
   return { sessions, purchases, machines };
 }

@@ -95,8 +95,9 @@ describe("apply", () => {
     const { head, style, cleanups } = setup();
     expect(head).toEqual([style]);
     expect(style.textContent).toContain(".gp-root");
-    expect(cleanups).toHaveLength(1);
-    cleanups[0]?.();
+    // The styles, and the background question of where an agent runs.
+    expect(cleanups).toHaveLength(2);
+    for (const cleanup of cleanups) cleanup();
     expect(style.remove).toHaveBeenCalledTimes(1);
   });
 

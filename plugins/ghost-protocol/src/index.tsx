@@ -1,6 +1,7 @@
 import type { Agents, Relay } from "./agents.d";
-import { agentType, TYPE_ID } from "./agent-type";
+import { agentType, ownerFrom, TYPE_ID } from "./agent-type";
 import type { Context } from "./buzz";
+import { createHosted } from "./content/hosted";
 import { createContentStore } from "./content/store";
 import { createBook } from "./gp/book";
 import { createProgress, createSecrets } from "./gp/progress";
@@ -56,10 +57,13 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
   const book = createBook();
   // The content machines' sessions with Megatech, purchases in progress and agents, in this computer's storage.
   const content = createContentStore();
+  // Where each agent runs, asked of Megatech for one this computer has no record of.
+  const hosted = createHosted({ host: ctx.host, store: content, book, owner: () => ownerFrom(ctx.relay), now: () => Date.now() });
+  ctx.effect(() => () => hosted.stop());
   const ContentForm = createContentForm({ host: ctx.host, relay: ctx.relay, store: content });
   // This computer's folders, which an agent may be given (src/gp/folders.ts): only where Buzz resolves a folder.
   const folders = typeof ctx.host.resolveDirectory === "function" ? createFolderHost(ctx.host) : undefined;
-  ctx.agents.register(agentType({ host: ctx.host, relay: ctx.relay, progress, secrets, book, content, ...createParts(progress, secrets, ContentForm, folders) }));
+  ctx.agents.register(agentType({ host: ctx.host, relay: ctx.relay, progress, secrets, book, content, hosted, ...createParts(progress, secrets, ContentForm, folders) }));
   // The "Megatech, key in Buzz" type (src/bridge/): an agent whose key Buzz Desktop holds, for a community that requires NIP-FI. Only a
   // Buzz that runs a plugin's own agent and lends it its Buzz tools has it (block/buzz-app 90598dc and later); an older one offers only
   // the Remote type. Its containers and bridges follow Buzz's list of the agents it runs here, with a progress of their own.
@@ -84,10 +88,13 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
   // Its own tabs in the panel of the agents of this type, and in no other agent's: GHOST Protocol's for a personal agent, and a content
   // machine's for a content machine (its config says which).
   const ours = (agent: { type: string }) => agent.type === `${PLUGIN_ID}/${TYPE_ID}` || agent.type === `${PLUGIN_ID}/${BRIDGE_TYPE_ID}`;
-  // A content machine by its config, or by this computer's own record of the machines it made: Buzz does not always hand a remote
+  // A content machine by its config, or by this computer's own record of the machines it knows, which Megatech is asked to fill in for an agent made elsewhere: Buzz does not always hand a remote
   // agent's tab the config it was created with (seen 2026-11-30: a content machine showed the GHOST Protocol tab).
-  const machine = (agent: { pubkey?: string; config?: unknown }) =>
-    isContent(agent.config) || (typeof agent.pubkey === "string" && content.machine(agent.pubkey) !== undefined);
+  const machine = (agent: { type: string; pubkey?: string; config?: unknown; relay?: string; owner?: string }) => {
+    if (isContent(agent.config)) return true;
+    if (agent.type === `${PLUGIN_ID}/${TYPE_ID}`) hosted.look(agent);
+    return typeof agent.pubkey === "string" && content.machine(agent.pubkey) !== undefined;
+  };
   ctx.agents.registerTab({
     id: "ghost-protocol",
     title: TAB_TITLE,
@@ -99,6 +106,8 @@ export function apply(ctx: Context & { agents: Agents; relay: Relay }): void {
       remove: async (pubkey) => (keeper ? keeper.remove(pubkey) : "unknown"),
     }, folders),
     when: (agent) => ours(agent) && !machine(agent),
+    // One tab's is enough: Buzz draws every agent again.
+    subscribe: hosted.subscribe,
   });
   // A hosted personal agent's tab is GHOST PROTOCOL too: its machine and Claude, and no Social accounts or Videos. Only a machine this computer
   // knows to be Ripper's or a content machine's gets the Content machine tab; one whose product nobody says here (Buzz handed no config, and this

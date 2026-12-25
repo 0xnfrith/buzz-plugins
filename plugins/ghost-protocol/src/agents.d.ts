@@ -42,7 +42,7 @@ export type AgentType<Config> = {
   /** A new agent's starting config. */
   defaults(): Readonly<{ config: Config }>;
   /** One short line under the agent's name. */
-  summary?(agent: { config?: Config }): string;
+  summary?(agent: { config?: Config; pubkey?: string; relay?: string; owner?: string }): string;
   /** The type's choices in the New agent dialog. */
   Create?: ReactNamespace.ComponentType<AgentCreateProps<Config>>;
   /**
@@ -121,6 +121,8 @@ export type AgentTab = Readonly<{
   component: ReactNamespace.ComponentType<{ agent: TabAgent }>;
   /** Whether the tab shows for this agent. */
   when?: (agent: TabAgent) => boolean;
+  /** Calls the listener when `when` may answer otherwise: Buzz then draws its agents again, the list's summaries too. An older Buzz ignores it. */
+  subscribe?: (listener: () => void) => () => void;
 }>;
 
 export type Agents = {

@@ -81,7 +81,7 @@ function createApi(host, base) {
 	};
 }
 var HEX32$1 = /^[0-9a-f]{32}$/;
-var HEX64$4 = /^[0-9a-f]{64}$/;
+var HEX64$5 = /^[0-9a-f]{64}$/;
 var UUID$3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var unread = (what) => new ContentError("unexpected", 200, `Megatech's answer had no ${what}. Update this plugin, or try again.`);
 /** The platforms the service can connect, in its order. */
@@ -142,7 +142,7 @@ async function verify(api, code, attestation) {
 		}
 	});
 	if (typeof answer.sessionToken !== "string" || !HEX32$1.test(answer.sessionToken)) throw unread("session");
-	if (typeof answer.pubkey !== "string" || !HEX64$4.test(answer.pubkey)) throw unread("key");
+	if (typeof answer.pubkey !== "string" || !HEX64$5.test(answer.pubkey)) throw unread("key");
 	return {
 		token: answer.sessionToken,
 		pubkey: answer.pubkey,
@@ -186,7 +186,7 @@ async function cancelOrder(api, token, id) {
 }
 function machineOf(answer) {
 	const machine = answer.machine;
-	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$4.test(machine.agentPubkey)) throw unread("machine");
+	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$5.test(machine.agentPubkey)) throw unread("machine");
 	if (typeof machine.state !== "string" || !MACHINE_STATES.includes(machine.state)) throw unread("machine state");
 	const num = (value) => typeof value === "number" ? value : null;
 	return {
@@ -198,7 +198,7 @@ function machineOf(answer) {
 		updatedAt: num(machine.updatedAt) ?? 0,
 		lastStatus: typeof machine.lastStatus === "string" ? machine.lastStatus : null,
 		lastSeenAt: num(machine.lastSeenAt),
-		senders: Array.isArray(machine.senders) ? machine.senders.filter((key) => typeof key === "string" && HEX64$4.test(key)) : [],
+		senders: Array.isArray(machine.senders) ? machine.senders.filter((key) => typeof key === "string" && HEX64$5.test(key)) : [],
 		product: machine.product === "content-machine" ? "content" : machine.product === "ripper" || machine.product === "personal" ? machine.product : null
 	};
 }
@@ -343,6 +343,69 @@ async function mediaLink(api, token, pubkey, op, key) {
 		}
 	}), "GET");
 }
+// src/content/stage.ts
+var STAGES = {
+	production: {
+		api: "https://content-api.megatech.systems",
+		site: "https://megatech.systems",
+		media: "https://d1b59827fd00f22e15134cd7528f2468.r2.cloudflarestorage.com"
+	},
+	staging: {
+		api: "https://content-api.megatech-staging.systems",
+		site: "https://megatech-staging.systems",
+		media: "https://6b04048c38c73e01c0a910397df2f45e.r2.cloudflarestorage.com"
+	}
+};
+/** The browser-storage key a tester sets to `staging` (or `production`) to choose the stage whatever the community. */
+var STAGE_OVERRIDE_KEY = "megatech.ghost-protocol.content-stage";
+var STAGING_ZONE = "megatech-staging.systems";
+/** A community's `wss://` address, as Buzz hands it to a type: an `https:` origin becomes `wss:`, the host is lower case, no trailing slash. */
+function communityOf(origin) {
+	const swapped = origin.trim().replace(/\/+$/, "").replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
+	try {
+		const url = new URL(swapped);
+		return `${url.protocol}//${url.host.toLowerCase()}${url.pathname === "/" ? "" : url.pathname.replace(/\/+$/, "")}`;
+	} catch {
+		return swapped;
+	}
+}
+function stageFor(community, override) {
+	if (override === "staging" || override === "production") return override;
+	let host = "";
+	try {
+		host = new URL(community).hostname.toLowerCase();
+	} catch {
+		return "production";
+	}
+	return host === STAGING_ZONE || host.endsWith(`.${STAGING_ZONE}`) ? "staging" : "production";
+}
+/** The override, read from this computer's browser storage, or null. */
+function readOverride() {
+	try {
+		return typeof localStorage === "undefined" ? null : localStorage.getItem(STAGE_OVERRIDE_KEY);
+	} catch {
+		return null;
+	}
+}
+/** Sets the override on this computer (`staging`), or takes it away (`null`): the switch on the buy form. False when the storage would not take it. */
+function writeOverride(stage) {
+	try {
+		if (typeof localStorage === "undefined") return false;
+		if (stage === null) localStorage.removeItem(STAGE_OVERRIDE_KEY);
+		else localStorage.setItem(STAGE_OVERRIDE_KEY, stage);
+		return true;
+	} catch {
+		return false;
+	}
+}
+/** Each hosted machine's buy page on the website. */
+var BUY_PAGE = {
+	content: "/buy/content-machine/",
+	ripper: "/buy/ripper/",
+	personal: "/buy/personal/"
+};
+/** The website's buy page for a code the plugin has proven: Megatech's sign-in and the payment are there. The content machine's, unless `product` is Ripper. */
+var buyUrl = (stage, code, product = "content") => `${STAGES[stage].site}${BUY_PAGE[product]}?code=${encodeURIComponent(code)}`;
 // src/content/store.ts
 var KEY$1 = "megatech.ghost-protocol.content";
 /** A claim code as the person typed it, read the way Megatech reads it: groups and spaces out, any case, I and L as 1, O as 0, and 26 characters of Crockford's base32. Undefined for anything else. */
@@ -354,7 +417,7 @@ function claimCodeOf(text) {
 /** The key a session and a purchase are kept under: one per community and owner. */
 var scopeOf = (community, owner) => `${community}|${owner}`;
 var HEX32 = /^[0-9a-f]{32}$/;
-var HEX64$3 = /^[0-9a-f]{64}$/;
+var HEX64$4 = /^[0-9a-f]{64}$/;
 var UUID$2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var record = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 /** Reads what is stored, dropping anything not of the right shape. */
@@ -368,7 +431,7 @@ function parse(text) {
 	const sessions = {};
 	for (const [scope, value] of Object.entries(record(raw.sessions))) {
 		const v = record(value);
-		if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64$3.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = {
+		if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64$4.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = {
 			token: v.token,
 			pubkey: v.pubkey,
 			expiresAt: v.expiresAt
@@ -395,10 +458,11 @@ function parse(text) {
 	const machines = {};
 	for (const [pubkey, value] of Object.entries(record(raw.machines))) {
 		const v = record(value);
-		if (HEX64$3.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
+		if (HEX64$4.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
 			community: v.community,
 			orderId: v.orderId,
-			...v.product === "ripper" || v.product === "personal" ? { product: v.product } : {}
+			...v.product === "ripper" || v.product === "personal" || v.product === "content" ? { product: v.product } : {},
+			...v.stage === "production" || v.stage === "staging" ? { stage: v.stage } : {}
 		};
 	}
 	return {
@@ -471,6 +535,8 @@ async function ownerTag(host, owner, value, signal) {
 	if (tag[1] !== owner) throw new ContentError("sign", 0, "Buzz signed with another key than the one signed in here. Sign in again.");
 	return tag;
 }
+/** What a session is kept under: its community and owner, and its order service when that is not the community's own (a session of one stage is nothing to the other). */
+var sessionScope = (community, owner, base) => base === STAGES[stageFor(community)].api ? scopeOf(community, owner) : `${scopeOf(community, owner)}|${base}`;
 /** A minute of margin: a session that ends within it is made again rather than used. */
 var MARGIN_MS$1 = 6e4;
 /** A new code, proven for the owner's key; the session it gives is kept. Answers the code, for a buy link. */
@@ -480,7 +546,7 @@ async function signIn$1(deps) {
 	const tag = await ownerTag(host, owner, await challengeDigest(code.code), signal);
 	const session = await verify(api, code.code, tag);
 	if (session.pubkey !== owner) throw new ContentError("sign", 0, "Megatech proved another key than the one signed in here.");
-	store.setSession(scopeOf(community, owner), session);
+	store.setSession(sessionScope(community, owner, api.base), session);
 	return {
 		challenge: code,
 		session
@@ -488,7 +554,7 @@ async function signIn$1(deps) {
 }
 /** The kept session while it lasts, or a new one. */
 async function currentSession(deps) {
-	const kept = deps.store.session(scopeOf(deps.community, deps.owner));
+	const kept = deps.store.session(sessionScope(deps.community, deps.owner, deps.api.base));
 	if (kept !== void 0 && kept.pubkey === deps.owner && kept.expiresAt - MARGIN_MS$1 > deps.now()) return kept;
 	return (await signIn$1(deps)).session;
 }
@@ -499,81 +565,19 @@ async function withSession(deps, call) {
 		return await call(session.token);
 	} catch (error) {
 		if (!(error instanceof ContentError) || error.status !== 401) throw error;
-		deps.store.clearSession(scopeOf(deps.community, deps.owner));
+		deps.store.clearSession(sessionScope(deps.community, deps.owner, deps.api.base));
 		const fresh = (await signIn$1(deps)).session;
 		return call(fresh.token);
 	}
 }
-// src/content/stage.ts
-var STAGES = {
-	production: {
-		api: "https://content-api.megatech.systems",
-		site: "https://megatech.systems",
-		media: "https://d1b59827fd00f22e15134cd7528f2468.r2.cloudflarestorage.com"
-	},
-	staging: {
-		api: "https://content-api.megatech-staging.systems",
-		site: "https://megatech-staging.systems",
-		media: "https://6b04048c38c73e01c0a910397df2f45e.r2.cloudflarestorage.com"
-	}
-};
-/** The browser-storage key a tester sets to `staging` (or `production`) to choose the stage whatever the community. */
-var STAGE_OVERRIDE_KEY = "megatech.ghost-protocol.content-stage";
-var STAGING_ZONE = "megatech-staging.systems";
-/** A community's `wss://` address, as Buzz hands it to a type: an `https:` origin becomes `wss:`, the host is lower case, no trailing slash. */
-function communityOf(origin) {
-	const swapped = origin.trim().replace(/\/+$/, "").replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
-	try {
-		const url = new URL(swapped);
-		return `${url.protocol}//${url.host.toLowerCase()}${url.pathname === "/" ? "" : url.pathname.replace(/\/+$/, "")}`;
-	} catch {
-		return swapped;
-	}
-}
-function stageFor(community, override) {
-	if (override === "staging" || override === "production") return override;
-	let host = "";
-	try {
-		host = new URL(community).hostname.toLowerCase();
-	} catch {
-		return "production";
-	}
-	return host === STAGING_ZONE || host.endsWith(`.${STAGING_ZONE}`) ? "staging" : "production";
-}
-/** The override, read from this computer's browser storage, or null. */
-function readOverride() {
-	try {
-		return typeof localStorage === "undefined" ? null : localStorage.getItem(STAGE_OVERRIDE_KEY);
-	} catch {
-		return null;
-	}
-}
-/** Sets the override on this computer (`staging`), or takes it away (`null`): the switch on the buy form. False when the storage would not take it. */
-function writeOverride(stage) {
-	try {
-		if (typeof localStorage === "undefined") return false;
-		if (stage === null) localStorage.removeItem(STAGE_OVERRIDE_KEY);
-		else localStorage.setItem(STAGE_OVERRIDE_KEY, stage);
-		return true;
-	} catch {
-		return false;
-	}
-}
-/** Each hosted machine's buy page on the website. */
-var BUY_PAGE = {
-	content: "/buy/content-machine/",
-	ripper: "/buy/ripper/",
-	personal: "/buy/personal/"
-};
-/** The website's buy page for a code the plugin has proven: Megatech's sign-in and the payment are there. The content machine's, unless `product` is Ripper. */
-var buyUrl = (stage, code, product = "content") => `${STAGES[stage].site}${BUY_PAGE[product]}?code=${encodeURIComponent(code)}`;
 // src/content/machine.ts
+/** The stage in use for a community: where a machine made now is made. One already made is asked for at the stage its record names. */
 var stageOf$1 = (deps, community) => stageFor(community, (deps.override ?? readOverride)());
-/** The session deps for a community: its stage's order service, this owner. */
-function sessionDeps(deps, community, signal, owner = deps.owner()) {
+/** The session deps for a community: the stage's order service (the stage in use, unless one is given), this owner. */
+function sessionDeps(deps, community, signal, owner = deps.owner(), stage = stageOf$1(deps, community)) {
 	return {
 		host: deps.host,
-		api: createApi(deps.host, STAGES[stageOf$1(deps, community)].api),
+		api: createApi(deps.host, STAGES[stage].api),
 		store: deps.store,
 		community,
 		owner,
@@ -581,15 +585,17 @@ function sessionDeps(deps, community, signal, owner = deps.owner()) {
 		...signal ? { signal } : {}
 	};
 }
-/** The origin of a community's stage's media bucket: the only origin an upload link may name. */
-var mediaOrigin = (deps, community) => STAGES[stageOf$1(deps, community)].media;
+/** The origin of a stage's media bucket (the stage in use, unless one is given): the only origin an upload link may name. */
+var mediaOrigin = (deps, community, stage = stageOf$1(deps, community)) => STAGES[stage].media;
 /** `POST /v1/machines` for the paid order the form found, under the name typed in New agent (already checked: src/content/name.ts): resolves with the agent's public key. */
 async function provisionContent(deps, input) {
-	const session = sessionDeps(deps, input.community, input.signal);
+	const stage = stageOf$1(deps, input.community);
+	const session = sessionDeps(deps, input.community, input.signal, void 0, stage);
 	const machine = await withSession(session, (token) => createMachine(session.api, token, input.orderId, input.community, input.name));
 	deps.store.setMachine(machine.agentPubkey, {
 		community: input.community,
 		orderId: machine.orderId || input.orderId,
+		stage,
 		...input.product === "ripper" || input.product === "personal" ? { product: input.product } : {}
 	});
 	return machine;
@@ -611,7 +617,8 @@ var claimRefused = (api) => `${CLAIM_REFUSED} This computer asked ${apiHost(api)
 /** `POST /v1/claims/redeem` for the claim code this computer holds for the owner: resolves with the agent's public key. The code's order goes into the purchase, so `activate` clears it once the machine starts, and a failed start may
 * redeem the same code again (the order service lets the same key resume). */
 async function provisionClaim(deps, input) {
-	const session = sessionDeps(deps, input.community, input.signal);
+	const stage = stageOf$1(deps, input.community);
+	const session = sessionDeps(deps, input.community, input.signal, void 0, stage);
 	const scope = scopeOf(input.community, session.owner);
 	const code = deps.store.purchase(scope)?.claimCode;
 	if (code === void 0) throw new ContentError("invalid_code", 400, NO_CLAIM_CODE);
@@ -619,13 +626,14 @@ async function provisionClaim(deps, input) {
 	try {
 		machine = await withSession(session, (token) => redeemClaim(session.api, token, code, input.community, input.name));
 	} catch (error) {
-		if (error instanceof ContentError && error.code === "invalid_code") throw new ContentError(error.code, error.status, claimRefused(STAGES[stageOf$1(deps, input.community)].api));
+		if (error instanceof ContentError && error.code === "invalid_code") throw new ContentError(error.code, error.status, claimRefused(STAGES[stage].api));
 		throw error;
 	}
 	deps.store.setMachine(machine.agentPubkey, {
 		community: input.community,
 		orderId: machine.orderId,
-		product: "personal"
+		product: "personal",
+		stage
 	});
 	deps.store.setPurchase(scope, {
 		claimCode: code,
@@ -634,49 +642,57 @@ async function provisionClaim(deps, input) {
 	});
 	return machine;
 }
-/** The words for a machine the service will not start again (it failed, or was removed). */
-var NOT_STARTED_AGAIN = "Megatech could not start this machine, and it cannot be started again from here. Contact Megatech with the agent's public key; your order is kept.";
+/** The words for a machine that failed to start: Buzz keeps the agent as unfinished, and its Finish setup calls `activate` again, which starts it on a new machine. Deleting the agent ends its order. */
+var NOT_STARTED = "Megatech could not start this agent's machine. Press Finish setup on the agent to try again on a new machine: your order is kept. Do not delete the agent first, since that ends its order. If it still does not start, contact Megatech with the agent's public key.";
+/** The words for a start the service refuses (409): the machine cannot be started again now, or it was removed. */
+var NOT_AGAIN = "Megatech cannot start this agent's machine now. Wait five minutes and press Finish setup again. If it still does not start, contact Megatech with the agent's public key, and do not delete the agent first, since that ends its order.";
 /** `POST /v1/machines/{pubkey}/activate` with the owner's attestation Buzz signed. */
 async function activateContent(deps, input) {
-	const session = sessionDeps(deps, input.community, input.signal);
+	const stage = deps.store.machine(input.pubkey)?.stage ?? stageOf$1(deps, input.community);
+	const session = sessionDeps(deps, input.community, input.signal, void 0, stage);
 	try {
 		const machine = await withSession(session, (token) => activateMachine(session.api, token, input.pubkey, input.auth));
 		deps.store.setMachine(input.pubkey, {
 			...deps.store.machine(input.pubkey),
 			community: input.community,
-			orderId: machine.orderId
+			orderId: machine.orderId,
+			stage
 		});
 		const scope = scopeOf(input.community, session.owner);
 		if (deps.store.purchase(scope)?.orderId === machine.orderId) deps.store.clearPurchase(scope);
 		return machine;
 	} catch (error) {
-		if (error instanceof ContentError && error.code === "conflict") throw new ContentError("conflict", error.status, NOT_STARTED_AGAIN);
-		if (error instanceof ContentError && error.code === "provisioner_unavailable") throw new ContentError(error.code, error.status, `${error.message} ${NOT_STARTED_AGAIN}`);
+		if (error instanceof ContentError && error.code === "conflict") throw new ContentError("conflict", error.status, NOT_AGAIN);
+		if (error instanceof ContentError && error.code === "provisioner_unavailable") throw new ContentError(error.code, error.status, NOT_STARTED);
 		throw error;
 	}
 }
-/** The words for a Stop on an agent that Megatech does not host. */
+/** The words for a Stop on an agent in Docker on this computer. */
 var STOP_NOT_HERE = "Buzz's Stop button works for the agents Megatech hosts. To stop this agent, stop its container in Docker.";
+/** The words for a Stop on an agent that Megatech does not host for this owner and that this computer has no record of. */
+var STOP_NOT_KNOWN = "Megatech does not host this agent for your Buzz key, and this computer has no record of it in Docker. Stop it on the computer it runs on.";
+/** The words for a Delete on such an agent. Nothing was removed, and Buzz's own words follow these. */
+var DELETE_NOT_KNOWN = "Megatech does not host this agent for your Buzz key, and this computer has no record of it in Docker, so nothing was removed. If it runs in Docker on another computer, delete it there.";
 /** The words for a removal while a start still runs. */
 var START_RUNNING = "The machine is still starting. Wait two minutes, then delete the agent again.";
 /**
-* `POST /v1/machines/{pubkey}/interrupt`: Buzz's Stop button on a turn of a machine this computer knows. Megatech keeps the request and the machine takes it within a
+* `POST /v1/machines/{pubkey}/interrupt`: Buzz's Stop button on a turn of a hosted machine. Megatech keeps the request and the machine takes it within a
 * few seconds, so true here means "asked", and Buzz then watches the agent stop working. False: the machine is not up, so nothing was running.
 */
 async function interruptContent(deps, input) {
-	const session = sessionDeps(deps, deps.store.machine(input.pubkey)?.community ?? input.community, input.signal);
+	const session = sessionDeps(deps, input.community, input.signal, void 0, input.stage);
 	return withSession(session, (token) => interruptMachine(session.api, token, input.pubkey, input.channelId, input.threadRootId));
 }
-/** `DELETE /v1/machines/{pubkey}`. A machine that is not there counts as removed. It ends the subscription too, as the order's cancel does. */
+/** `DELETE /v1/machines/{pubkey}`. It ends the subscription too, as the order's cancel does. The service answers 200 for a machine that is not there or not the owner's as well, so
+* a caller asks for the machine first (src/content/hosted.ts), and forgets it after. */
 async function removeContent(deps, input) {
-	const session = sessionDeps(deps, deps.store.machine(input.pubkey)?.community ?? input.community, input.signal);
+	const session = sessionDeps(deps, input.community, input.signal, void 0, input.stage);
 	try {
 		await withSession(session, (token) => removeMachine(session.api, token, input.pubkey));
 	} catch (error) {
 		if (error instanceof ContentError && error.code === "conflict") throw new ContentError("conflict", error.status, START_RUNNING);
 		throw error;
 	}
-	deps.store.deleteMachine(input.pubkey);
 }
 /** Shown when the dialog's name is not one, before anything is sent: the order stays, and Create agent can be pressed again. */
 var NAME_PROBLEM = `The agent's name is 1 to 64 characters on one line, with no control characters. Change it and press Create agent again; your order is kept.`;
@@ -716,7 +732,7 @@ var manifest_default = {
 			{
 				"id": "pull",
 				"program": "docker",
-				"args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.23.34@sha256:5a264cd084fd17bc49b3509c07c984377a406d0a9b7e069c6e756b1c42b9cc41"]
+				"args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.23.35@sha256:1e074df8e6046c324a06abb2bc763a3bdd2e88342a539666aab3d58e28b1c154"]
 			},
 			{
 				"id": "run-init",
@@ -1107,7 +1123,7 @@ var PINNED_IMAGE = /^(?!.*\/ghost-protocol:latest@)[a-z0-9]+(?:[.-][a-z0-9]+)*(?
 * tag tells a person which version it is; the digest is what Docker checks, and a tag can be moved after it was tested where a digest
 * cannot. A bare tag and a bare digest are refused: the image is then an empty name, so the pull does not begin with the words the manifest
 * declares and Create stops before it runs anything. The manifest names the public image `ghcr.io/0xnfrith/ghost-protocol` at version
-* 0.23.34 by the digest that release pins. The pin is made after the release is promoted from a pre-release, so the plain `0.23.34` tag
+* 0.23.35 by the digest that release pins. The pin is made after the release is promoted from a pre-release, so the plain `0.23.35` tag
 * exists too, and Docker finds the image by its digest. A new release is a new tag and digest in that one entry.
 */
 var IMAGE = pinnedOrNothing((manifest_default.host.processes.find((process) => process.id === "pull")?.args ?? [])[1]);
@@ -1960,7 +1976,7 @@ function chosenOf(config) {
 var CreateError = class extends Error {
 	name = "CreateError";
 };
-var HEX64$2 = /^[0-9a-f]{64}$/;
+var HEX64$3 = /^[0-9a-f]{64}$/;
 function stop(d, step, message) {
 	d.progress.set(step, "failed", message);
 	d.progress.fail(message);
@@ -2012,7 +2028,7 @@ async function provision(d, input) {
 	const { name, community, owner, selfUpdate, signal } = input;
 	const slug = slugFromName(name);
 	if (slug === void 0) throw new CreateError("Give the agent a name with at least one letter or number, as docker names are made of them.");
-	if (!HEX64$2.test(owner)) throw new CreateError("Sign in to Buzz before you make the agent.");
+	if (!HEX64$3.test(owner)) throw new CreateError("Sign in to Buzz before you make the agent.");
 	d.progress.begin({ skipUpdater: !selfUpdate });
 	d.progress.set("docker", "running");
 	const checked = await d.checkDocker(signal);
@@ -2038,7 +2054,7 @@ async function provision(d, input) {
 		const why = made.gp.error?.message || lastLine$1(made.stderr);
 		stop(d, "init", `GHOST Protocol could not set up the agent${why === "" ? "." : `: ${why}`}`);
 	}
-	if (pubkey === void 0 || !HEX64$2.test(pubkey)) stop(d, "init", "GHOST Protocol did not return the agent's public key.");
+	if (pubkey === void 0 || !HEX64$3.test(pubkey)) stop(d, "init", "GHOST Protocol did not return the agent's public key.");
 	d.progress.set("init", "done");
 	return {
 		slug,
@@ -2200,7 +2216,7 @@ async function removeBridged(start, slug, pubkey, signal) {
 */
 async function provisionBridged(d, input) {
 	const { slug, name, community, owner, pubkey, signal } = input;
-	if (!HEX64$2.test(owner) || !HEX64$2.test(pubkey)) throw new CreateError("Buzz did not give the agent's keys.");
+	if (!HEX64$3.test(owner) || !HEX64$3.test(pubkey)) throw new CreateError("Buzz did not give the agent's keys.");
 	d.progress.begin({ skipUpdater: true });
 	d.progress.set("docker", "running");
 	const checked = await d.checkDocker(signal);
@@ -2243,14 +2259,22 @@ var sleep = (ms, signal) => new Promise((resolve) => {
 });
 // src/agent-type.ts
 var TYPE_ID = "ghost-protocol";
-/** What Buzz's agent list says of a hosted machine, by its product. */
+/** What Buzz's agent list says of where an agent runs. Empty is Buzz's own fallback, the type's title: nothing is claimed before there is an answer. */
 var SUMMARY = {
-	content: "Content machine, hosted by Megatech",
-	ripper: "Ripper, hosted by Megatech",
-	personal: "Personal agent, hosted by Megatech"
+	hosted: "Hosted by Megatech",
+	docker: "On this computer",
+	neither: "Not known on this computer",
+	unknown: ""
 };
+/** The signed-in person, who becomes the agent's owner and only allowed sender. */
+function ownerFrom(relay) {
+	const snapshot = relay.snapshot();
+	const viewer = snapshot.status === "ready" ? snapshot.session?.viewer : void 0;
+	if (viewer === void 0 || !/^[0-9a-f]{64}$/.test(viewer)) throw new CreateError("Connect to your community and sign in before you make the agent.");
+	return viewer;
+}
 function agentType(deps) {
-	const { host, relay, progress, secrets, book, content } = deps;
+	const { host, relay, progress, secrets, book, content, hosted } = deps;
 	const startOrThrow = () => {
 		const start = startOn(host);
 		if (!start) throw new CreateError("This Buzz cannot start programs. Use the Buzz desktop app.");
@@ -2266,13 +2290,7 @@ function agentType(deps) {
 		now: () => Date.now(),
 		...typeof host.resolveDirectory === "function" ? { folders: createFolderHost(host) } : {}
 	});
-	/** The signed-in person, who becomes the agent's owner and only allowed sender. */
-	const ownerOf = () => {
-		const snapshot = relay.snapshot();
-		const viewer = snapshot.status === "ready" ? snapshot.session?.viewer : void 0;
-		if (viewer === void 0 || !/^[0-9a-f]{64}$/.test(viewer)) throw new CreateError("Connect to your community and sign in before you make the agent.");
-		return viewer;
-	};
+	const ownerOf = () => ownerFrom(relay);
 	const machineDeps = {
 		host,
 		store: content,
@@ -2294,22 +2312,26 @@ function agentType(deps) {
 		title: "Megatech",
 		description: "Megatech agents: your personal GHOST Protocol agent, running in Docker on this computer or hosted by Megatech, or Ripper, hosted by Megatech.",
 		defaults: () => ({ config: startingConfig() }),
-		summary: (agent) => isContent(agent.config) ? SUMMARY[productOf(agent.config)] : "On this computer",
+		summary(agent) {
+			if (isContent(agent.config)) return SUMMARY.hosted;
+			hosted.look(agent);
+			return SUMMARY[agent.pubkey === void 0 ? "unknown" : hosted.place(agent.pubkey)];
+		},
 		...deps.CreateConfiguration ? { CreateConfiguration: deps.CreateConfiguration } : {},
 		...deps.Create ? { Create: deps.Create } : {},
 		remote: {
 			async provision({ name, community, config, signal }) {
 				if (isContent(config)) {
-					const hosted = hostedOf(config);
+					const paid = hostedOf(config);
 					const named = agentNameOf(name);
 					if (named === null) throw new CreateError(NAME_PROBLEM);
-					return { pubkey: ("claim" in hosted ? await provisionClaim(machineDeps, {
+					return { pubkey: ("claim" in paid ? await provisionClaim(machineDeps, {
 						community,
 						name: named,
 						signal
 					}) : await provisionContent(machineDeps, {
 						community,
-						orderId: hosted.orderId,
+						orderId: paid.orderId,
 						name: named,
 						signal,
 						product: productOf(config)
@@ -2351,27 +2373,143 @@ function agentType(deps) {
 				if (slug !== void 0) book.set(pubkey, slug);
 			},
 			async interrupt({ pubkey, community, channelId, threadRootId, signal }) {
-				if (content.machine(pubkey) !== void 0) return interruptContent(machineDeps, {
+				const entry = content.machine(pubkey);
+				if (entry === void 0 && book.get(pubkey) !== void 0) throw new CreateError(STOP_NOT_HERE);
+				const at = entry?.stage !== void 0 ? {
+					community: entry.community,
+					stage: entry.stage
+				} : await hosted.find(pubkey, community, signal);
+				if (at === void 0) throw new CreateError(STOP_NOT_KNOWN);
+				return interruptContent(machineDeps, {
 					pubkey,
-					community,
+					community: at.community,
+					stage: at.stage,
 					channelId,
 					threadRootId,
 					signal
 				});
-				throw new CreateError(STOP_NOT_HERE);
 			},
 			async profile() {},
 			async remove({ pubkey, community, signal }) {
-				if (content.machine(pubkey) !== void 0) return removeContent(machineDeps, {
-					pubkey,
-					community,
-					signal
-				});
-				const slug = book.get(pubkey);
-				if (slug === void 0) return;
+				const slug = content.machine(pubkey) === void 0 ? book.get(pubkey) : void 0;
+				if (slug === void 0) {
+					const at = await hosted.find(pubkey, community, signal);
+					if (at === void 0) throw new CreateError(DELETE_NOT_KNOWN);
+					await removeContent(machineDeps, {
+						pubkey,
+						community: at.community,
+						stage: at.stage,
+						signal
+					});
+					hosted.forget(pubkey);
+					return;
+				}
 				await remove(startOrThrow(), slug, signal);
 				book.delete(pubkey);
 			}
+		}
+	};
+}
+// src/content/hosted.ts
+/** How long after no answer the background asks again. */
+var RETRY_MS = 3e5;
+var HEX64$2 = /^[0-9a-f]{64}$/;
+var other = (stage) => stage === "production" ? "staging" : "production";
+function createHosted(deps) {
+	const { store, book } = deps;
+	const listeners = /* @__PURE__ */ new Set();
+	const tell = () => {
+		for (const listener of [...listeners]) listener();
+	};
+	const no = /* @__PURE__ */ new Set();
+	const gone = /* @__PURE__ */ new Set();
+	const asked = /* @__PURE__ */ new Set();
+	const timers = /* @__PURE__ */ new Set();
+	let stopped = false;
+	let line = Promise.resolve();
+	/** Whether a machine whose stage is not written down may be asked for at `stage`: production always, staging only in a staging community or with the tester's switch on. */
+	const mayAsk = (stage, community) => stage === "production" || stageFor(community) === "staging" || (deps.override ?? readOverride)() === "staging";
+	const find = async (pubkey, given, signal) => {
+		const entry = store.machine(pubkey);
+		const community = entry?.community ?? given;
+		const first = entry?.stage ?? stageOf$1(deps, community);
+		let failure;
+		for (const stage of entry?.stage === void 0 ? [first, other(first)].filter((each) => mayAsk(each, community)) : [first]) {
+			const session = sessionDeps(deps, community, signal, void 0, stage);
+			try {
+				const machine = await withSession(session, (token) => getMachine(session.api, token, pubkey));
+				const product = machine.product ?? entry?.product;
+				const next = {
+					community,
+					orderId: machine.orderId || (entry?.orderId ?? ""),
+					stage,
+					...product ? { product } : {}
+				};
+				no.delete(pubkey);
+				if (!gone.has(pubkey) && JSON.stringify(store.machine(pubkey)) !== JSON.stringify(next)) {
+					store.setMachine(pubkey, next);
+					tell();
+				}
+				return {
+					stage,
+					community,
+					machine
+				};
+			} catch (error) {
+				if (!(error instanceof ContentError && error.code === "not_found")) failure ??= error;
+			}
+		}
+		if (failure !== void 0) throw failure;
+	};
+	return {
+		place(pubkey) {
+			if (store.machine(pubkey) !== void 0 || gone.has(pubkey)) return "hosted";
+			if (book.get(pubkey) !== void 0) return "docker";
+			return no.has(pubkey) ? "neither" : "unknown";
+		},
+		find,
+		look({ pubkey, relay, owner }) {
+			if (stopped || pubkey === void 0 || relay === void 0 || !HEX64$2.test(pubkey) || asked.has(pubkey) || gone.has(pubkey)) return;
+			const entry = store.machine(pubkey);
+			if (entry === void 0 ? book.get(pubkey) !== void 0 : entry.stage !== void 0) return;
+			try {
+				if (deps.owner() !== owner) return;
+			} catch {
+				return;
+			}
+			asked.add(pubkey);
+			line = line.then(async () => {
+				if (stopped) return;
+				try {
+					if (await find(pubkey, relay) === void 0 && store.machine(pubkey) === void 0) {
+						no.add(pubkey);
+						tell();
+					}
+				} catch (error) {
+					if (stopped || error instanceof ContentError && error.code === "unsupported") return;
+					const timer = setTimeout(() => {
+						timers.delete(timer);
+						asked.delete(pubkey);
+						tell();
+					}, RETRY_MS);
+					timers.add(timer);
+				}
+			});
+		},
+		forget(pubkey) {
+			gone.add(pubkey);
+			store.deleteMachine(pubkey);
+			tell();
+		},
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => void listeners.delete(listener);
+		},
+		stop() {
+			stopped = true;
+			for (const timer of timers) clearTimeout(timer);
+			timers.clear();
+			listeners.clear();
 		}
 	};
 }
@@ -4795,11 +4933,11 @@ function wakeOnOpen(deps) {
 		if (focused === void 0 || focused.channelId === "") return;
 		const community = communityOf(focused.scope.communityOrigin);
 		const owner = focused.scope.viewer;
-		const session = deps.store.session(scopeOf(community, owner));
-		if (session === void 0 || session.pubkey !== owner || session.expiresAt - MARGIN_MS <= deps.now()) return;
-		const base = STAGES[stageFor(community, (deps.override ?? readOverride)())].api;
 		for (const [pubkey, entry] of Object.entries(deps.store.machines())) {
 			if (entry.community !== community || entry.product !== "personal") continue;
+			const base = STAGES[entry.stage ?? stageFor(community, (deps.override ?? readOverride)())].api;
+			const session = deps.store.session(sessionScope(community, owner, base));
+			if (session === void 0 || session.pubkey !== owner || session.expiresAt - MARGIN_MS <= deps.now()) continue;
 			ask(base, session.token, pubkey, focused.channelId).then((woke) => {
 				if (woke) deps.waking.mark(pubkey, deps.now());
 			}).catch(() => void 0);
@@ -4865,7 +5003,7 @@ function stateText(machine) {
 		case "starting": return "Starting. The machine boots and connects; this takes a few minutes.";
 		case "running": return "Running.";
 		case "removed": return "Removed.";
-		case "failed": return NOT_STARTED_AGAIN;
+		case "failed": return NOT_STARTED;
 	}
 }
 /**
@@ -4914,7 +5052,7 @@ function createContentTab(deps) {
 			owner: () => viewer ?? "",
 			now
 		};
-		const session = () => sessionDeps(machineDeps, community ?? "", void 0, viewer ?? "");
+		const session = () => sessionDeps(machineDeps, community ?? "", void 0, viewer ?? "", store.machine(pubkey)?.stage);
 		const call = (run) => {
 			const deps = session();
 			return withSession(deps, (token) => run(token, deps.api));
@@ -5028,7 +5166,7 @@ function createContentTab(deps) {
 		}), media && /* @__PURE__ */ React.createElement(Videos, {
 			call,
 			pubkey,
-			mediaOrigin: () => mediaOrigin(machineDeps, community ?? "")
+			mediaOrigin: () => mediaOrigin(machineDeps, community ?? "", store.machine(pubkey)?.stage)
 		}));
 	};
 	/** Who may give the machine work: the owner, always first, and the keys the owner allows. Each change is the whole list, made from what Megatech holds at that moment. */
@@ -6175,6 +6313,14 @@ function apply(ctx) {
 	const secrets = createSecrets();
 	const book = createBook();
 	const content = createContentStore();
+	const hosted = createHosted({
+		host: ctx.host,
+		store: content,
+		book,
+		owner: () => ownerFrom(ctx.relay),
+		now: () => Date.now()
+	});
+	ctx.effect(() => () => hosted.stop());
 	const ContentForm = createContentForm({
 		host: ctx.host,
 		relay: ctx.relay,
@@ -6188,6 +6334,7 @@ function apply(ctx) {
 		secrets,
 		book,
 		content,
+		hosted,
 		...createParts(progress, secrets, ContentForm, folders)
 	}));
 	const agents = ctx.agents;
@@ -6217,7 +6364,11 @@ function apply(ctx) {
 		}));
 	}
 	const ours = (agent) => agent.type === `megatech.ghost-protocol/ghost-protocol` || agent.type === `megatech.ghost-protocol/desktop-key`;
-	const machine = (agent) => isContent(agent.config) || typeof agent.pubkey === "string" && content.machine(agent.pubkey) !== void 0;
+	const machine = (agent) => {
+		if (isContent(agent.config)) return true;
+		if (agent.type === `megatech.ghost-protocol/ghost-protocol`) hosted.look(agent);
+		return typeof agent.pubkey === "string" && content.machine(agent.pubkey) !== void 0;
+	};
 	ctx.agents.registerTab({
 		id: "ghost-protocol",
 		title: TAB_TITLE,
@@ -6228,7 +6379,8 @@ function apply(ctx) {
 			running: (pubkey) => keeper?.running(pubkey) ?? true,
 			remove: async (pubkey) => keeper ? keeper.remove(pubkey) : "unknown"
 		}, folders),
-		when: (agent) => ours(agent) && !machine(agent)
+		when: (agent) => ours(agent) && !machine(agent),
+		subscribe: hosted.subscribe
 	});
 	const personal = (agent) => {
 		const product = machineProduct(agent, content);

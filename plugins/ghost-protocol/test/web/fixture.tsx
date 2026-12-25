@@ -50,6 +50,8 @@ declare global {
     /** Writes the final `data` (if any) and closes stdin. */
     __gpEnd?: (handle: string, data: string | null) => Promise<void>;
     __gpKill?: (handle: string) => Promise<void>;
+    /** Exposed by a spec that has a stand-in order service (test/web/order-service.mjs): answers one `ctx.host.request`. */
+    __gpRequest?: (input: unknown) => Promise<{ status: number; headers: Record<string, string>; body: string } | { failed: string }>;
   }
 }
 
@@ -62,7 +64,17 @@ export const ghostProtocolFixture = {
       if (!gp) throw new Error("fixture: window.__gp is not set");
       // The plugin is given one stable stand-in for `host`, with only what it uses of it, so that a call can be checked to be a method call
       // on the very object the plugin was given (Buzz hands out a new object for each `ctx.host`, so the real one cannot be compared).
-      const host: { spawn?: (...args: any[]) => Promise<unknown>; runCommand?: (...args: any[]) => Promise<string | null> } = {};
+      const host: { spawn?: (...args: any[]) => Promise<unknown>; runCommand?: (...args: any[]) => Promise<string | null>; request?: (input: any) => Promise<unknown>; prepareRemoteAgentAuthorization?: (value: string, signal?: AbortSignal) => Promise<unknown> } = {};
+      // The web build sends no request for a plugin ("Desktop only"), so a spec's order service answers in its place, to the declared origins only, as the host rules. The owner's signature is the app's own.
+      if (window.__gpRequest) {
+        host.request = async (input) => {
+          if (!manifest.host.networkOrigins.includes(new URL(input.url).origin)) throw new Error("origin not declared");
+          const answer = await window.__gpRequest!(input);
+          if ("failed" in answer) throw new Error(answer.failed);
+          return answer;
+        };
+        host.prepareRemoteAgentAuthorization = (value, signal) => ctx.host.prepareRemoteAgentAuthorization(value, signal);
+      }
       if (gp.mode !== "no-spawn") {
         // A command, as the host runs it: its arguments are all the manifest's, and what it prints comes back if it ended with 0, and
         // null if anything went wrong. Like the host's, it cannot be stopped.

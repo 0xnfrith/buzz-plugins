@@ -9,7 +9,8 @@
 import type { Host } from "../buzz";
 import { createApi, wakeMachine } from "./api";
 import { communityOf, readOverride, STAGES, stageFor } from "./stage";
-import { scopeOf, type ContentStore } from "./store";
+import { sessionScope } from "./session";
+import type { ContentStore } from "./store";
 
 /** How long after an ask that started a machine the tab shows it coming online, unless the machine reports first. */
 export const WAKING_MS = 5 * 60_000;
@@ -67,11 +68,12 @@ export function wakeOnOpen(deps: WakeDeps): () => void {
     if (focused === undefined || focused.channelId === "") return;
     const community = communityOf(focused.scope.communityOrigin);
     const owner = focused.scope.viewer;
-    const session = deps.store.session(scopeOf(community, owner));
-    if (session === undefined || session.pubkey !== owner || session.expiresAt - MARGIN_MS <= deps.now()) return;
-    const base = STAGES[stageFor(community, (deps.override ?? readOverride)())].api;
     for (const [pubkey, entry] of Object.entries(deps.store.machines())) {
       if (entry.community !== community || entry.product !== "personal") continue;
+      // Each machine is asked for at the stage it was made at, with that stage's session.
+      const base = STAGES[entry.stage ?? stageFor(community, (deps.override ?? readOverride)())].api;
+      const session = deps.store.session(sessionScope(community, owner, base));
+      if (session === undefined || session.pubkey !== owner || session.expiresAt - MARGIN_MS <= deps.now()) continue;
       ask(base, session.token, pubkey, focused.channelId)
         .then((woke) => {
           if (woke) deps.waking.mark(pubkey, deps.now());
