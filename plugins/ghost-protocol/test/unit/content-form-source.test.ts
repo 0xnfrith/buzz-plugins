@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { BUY_LEGEND } from "../../src/ui/ContentForm";
+import { BUY_LEGEND, CLAUDE_NOTE } from "../../src/ui/ContentForm";
 
 // The two forms that carry the product to the buy step. Their pieces are tested one by one (the product in the configuration, the buy page per
 // product and stage, the stored purchase, the order read back for its own product), but nothing runs the forms that call them in a unit test:
@@ -57,5 +57,20 @@ describe("CreateForm: the one hosted machine that is sold", () => {
     expect(count(create, "Content machine, hosted")).toBe(0);
     // three choices of the one group: the personal agent, the hosted personal agent, and Ripper
     expect(count(create, 'name="gp-machine"')).toBe(3);
+  });
+});
+
+describe("the note on signing in to Claude, where a person buys or redeems", () => {
+  it("names both accounts, the plan first, and says what a Console account means before they choose", () => {
+    const plan = CLAUDE_NOTE.indexOf("your Claude plan");
+    const byUse = CLAUDE_NOTE.indexOf("your own Claude Console account");
+    expect(plan).toBeGreaterThan(-1);
+    expect(byUse).toBeGreaterThan(plan);
+    expect(CLAUDE_NOTE).toContain("say “console” there");
+    expect(CLAUDE_NOTE).toContain("it costs by use, billed to you by Claude, and Claude's own connectors (mail, calendar, files) don't load with it");
+  });
+
+  it("is on both steps of the form", () => {
+    expect(count(content, "{CLAUDE_NOTE}")).toBe(2);
   });
 });

@@ -4267,7 +4267,7 @@ async function waitForPaid(deps, orderId) {
 }
 // src/ui/ContentForm.tsx
 /** What the person reads about Claude, here and in the agent's tab. */
-var CLAUDE_NOTE = "Once it runs, the agent sends you a direct message with a “Sign in to Claude” link. Open it, sign in with your Claude account, and paste the code it shows back into that message thread.";
+var CLAUDE_NOTE = "Once it runs, the agent sends you a direct message with a “Sign in to Claude” link for your Claude plan. Open it, sign in with your Claude account, and paste the code it shows back into that message thread. If you would rather pay by use, with your own Claude Console account, say “console” there and it sends that link instead: it costs by use, billed to you by Claude, and Claude's own connectors (mail, calendar, files) don't load with it.";
 /** The legend of the buy step: what is being bought. */
 var BUY_LEGEND = {
 	content: "Buy a content machine",
