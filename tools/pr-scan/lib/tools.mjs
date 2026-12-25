@@ -1,9 +1,9 @@
 // The scanners: each one program of one exact version, from its maker's own release, checked against the checksum published there. No version is ever "the latest".
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { failed, run, ScanError } from './run.mjs';
+import { failed, run, ScanError, withTemp } from './run.mjs';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 // a pin is written as `sha256:<the checksum>`, so that nobody takes it for a key
@@ -28,8 +28,8 @@ async function download(url) {
 export async function tool(home, name) {
   const pin = JSON.parse(readFileSync(join(home, 'tools.json'), 'utf8'))[name];
   if (process.platform !== 'linux' || process.arch !== 'x64') throw new ScanError(`${name} is pinned for Linux on x64 alone, and this machine is ${process.platform} on ${process.arch}`);
-  // PR_SCAN_TOOLS is the folder that the job got from GitHub's cache (the workflow scan-tools fills that cache on main). A program that is kept, there or on this machine, is checked against the pin each time it is
-  // used, so nobody has to trust what kept it; one that is not there, or is another one, is fetched from its maker.
+  // PR_SCAN_TOOLS is the folder that the job filled with bringTools. A program that is kept, there or on this machine, is checked against the pin each time it is used; one that is not there, or is another one, is
+  // fetched from its maker.
   const place = `${name}-${pin.version}`;
   for (const kept of [process.env.PR_SCAN_TOOLS, cacheDir()].filter(Boolean)) {
     const program = join(kept, place, name);
@@ -54,15 +54,51 @@ export async function tool(home, name) {
   return program;
 }
 
-// Every scanner with a release file, checked, in a folder that the workflow scan-tools gives to GitHub's cache.
-export async function keepTools(home, to) {
-  const pins = JSON.parse(readFileSync(join(home, 'tools.json'), 'utf8'));
-  for (const name of Object.keys(pins)) {
-    const program = await tool(home, name);
-    mkdirSync(join(to, `${name}-${pins[name].version}`), { recursive: true });
-    copyFileSync(program, join(to, `${name}-${pins[name].version}`, name));
+// The two scanners that every pull request needs are kept as an artifact at GitHub, so that no run waits for their makers' pages or fails by them. Whoever wrote it does not matter: nothing of it is unpacked, one named file is
+// read out of it for each scanner, and only the program that the pin names is taken.
+const KEPT = ['gitleaks', 'zizmor'];
+const pinsOf = (home) => JSON.parse(readFileSync(join(home, 'tools.json'), 'utf8'));
+export const artifactOf = (home) => `pr-scan-tools-${sha256(KEPT.map((n) => pinsOf(home)[n].programSha256).join()).slice(0, 12)}`;
+
+// Puts them into the folder `to`: true when they came from an artifact, false when they had to be fetched from their makers, so that the job keeps them for the next one.
+export async function bringTools(home, to, { env = process.env, ask = fetch } = {}) {
+  const pins = pinsOf(home);
+  const put = (name, bytes) => {
+    const dir = join(to, `${name}-${pins[name].version}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, name), bytes, { mode: 0o755 });
+  };
+  const zips = env.GITHUB_TOKEN && env.GITHUB_REPOSITORY ? await artifacts(artifactOf(home), env, ask) : [];
+  for await (const zip of zips) {
+    const programs = withTemp((dir) => {
+      const file = join(dir, 'kept.zip');
+      writeFileSync(file, zip);
+      return KEPT.map((name) => {
+        const r = run('unzip', ['-p', file, `${name}-${pins[name].version}/${name}`]);
+        return r.code === 0 && pinned(r.stdout) === pins[name].programSha256 ? [name, r.stdout] : null;
+      });
+    });
+    if (!programs.every(Boolean)) continue;
+    for (const [name, bytes] of programs) put(name, bytes);
+    return true;
   }
-  return Object.keys(pins);
+  for (const name of KEPT) put(name, readFileSync(await tool(home, name)));
+  return false;
+}
+
+// The newest three artifacts of that name; none when GitHub does not answer.
+async function* artifacts(name, env, ask) {
+  const get = async (url) => {
+    const r = await ask(url, { headers: { authorization: `Bearer ${env.GITHUB_TOKEN}` }, signal: AbortSignal.timeout(60_000) });
+    if (!r.ok) throw new Error('no answer');
+    return r;
+  };
+  try {
+    const list = await (await get(`${env.GITHUB_API_URL ?? 'https://api.github.com'}/repos/${env.GITHUB_REPOSITORY}/actions/artifacts?per_page=20&name=${name}`)).json();
+    for (const a of list.artifacts.filter((x) => !x.expired && x.name === name).slice(0, 3)) yield Buffer.from(await (await get(a.archive_download_url)).arrayBuffer());
+  } catch {
+    // their makers have them too
+  }
 }
 
 // govulncheck has no release file: its maker publishes it as a Go module, so its pin is a module of its own (govulncheck/go.mod, with every checksum in go.sum), built here.

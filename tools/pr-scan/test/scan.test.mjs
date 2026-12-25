@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { DEAD, lineOf, say } from '../lib/report.mjs';
 import { judge, settingsOf } from '../lib/settings.mjs';
-import { keepTools, tool } from '../lib/tools.mjs';
+import { artifactOf, bringTools, tool } from '../lib/tools.mjs';
 import { reasonOf, ScanError } from '../lib/run.mjs';
 import { buzzKey, cli, HOME, program, repo, scanned } from './kit.mjs';
 
@@ -208,21 +208,41 @@ test('a scanner that ended once is started again, and its second answer counts; 
   assert.equal(/DID NOT FINISH|SECOND TRY|a repeat of the job/.test(bad.all), false, 'the workflow is the cause, and a repeat would not help');
 });
 
-test('a scanner that is kept is used when it is the pinned one, and is not when it is another', async (t) => {
+test('gitleaks and zizmor come from the artifact that an earlier job kept; one with another program, or none, is passed over, and nothing of it is written elsewhere', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'pr-scan-kept-'));
-  const before = { tools: process.env.PR_SCAN_TOOLS, cache: process.env.PR_SCAN_CACHE };
+  const before = process.env.PR_SCAN_TOOLS;
   t.after(() => {
-    for (const [name, v] of [['PR_SCAN_TOOLS', before.tools], ['PR_SCAN_CACHE', before.cache]]) if (v === undefined) delete process.env[name]; else process.env[name] = v;
+    if (before === undefined) delete process.env.PR_SCAN_TOOLS;
+    else process.env.PR_SCAN_TOOLS = before;
     rmSync(dir, { recursive: true, force: true });
   });
+  const env = { GITHUB_TOKEN: 'x', GITHUB_REPOSITORY: 'o/n', GITHUB_API_URL: 'https://api.example' };
+  const name = artifactOf(HOME);
+  const zip = (file, from) => {
+    // python's own zip writer, since a machine need not have the program `zip`; ../out is a path that leaves the folder
+    const r = spawnSync('python3', ['-c', "import sys,zipfile,os\nz=zipfile.ZipFile(sys.argv[1],'w')\nfor d,_,fs in os.walk(sys.argv[2]):\n  for f in fs: p=os.path.join(d,f); z.write(p,os.path.relpath(p,sys.argv[2]))\nz.writestr('../out','x')\nz.close()", file, from], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return readFileSync(file);
+  };
+  const service = (...zips) => async (url) => (url.startsWith(`https://api.example/repos/o/n/actions/artifacts?per_page=20&name=${name}`)
+    ? { ok: true, json: async () => ({ artifacts: [{ name, expired: true, archive_download_url: 'none' }, ...zips.map((_, i) => ({ name, expired: false, archive_download_url: String(i) }))] }) }
+    : { ok: zips[url] !== undefined, arrayBuffer: async () => zips[url] });
+  assert.equal(await bringTools(HOME, join(dir, 'first'), { env, ask: service() }), false, 'nothing is kept yet: the job is to keep them');
+  const good = zip(join(dir, 'good.zip'), join(dir, 'first'));
   const { version } = JSON.parse(readFileSync(join(HOME, 'tools.json'), 'utf8')).gitleaks;
-  const mine = await tool(HOME, 'gitleaks');
-  assert.deepEqual((await keepTools(HOME, join(dir, 'kept'))).sort(), ['gitleaks', 'osv-scanner', 'zizmor']);
-  process.env.PR_SCAN_TOOLS = join(dir, 'kept');
-  const kept = join(dir, 'kept', `gitleaks-${version}`, 'gitleaks');
-  assert.equal(await tool(HOME, 'gitleaks'), kept);
-  writeFileSync(kept, '#!/bin/sh\nexit 0\n');
-  assert.equal(await tool(HOME, 'gitleaks'), mine, 'another program in the kept folder is passed over');
+  const at = (folder) => join(dir, folder, `gitleaks-${version}`, 'gitleaks');
+  cpSync(join(dir, 'first'), join(dir, 'other'), { recursive: true });
+  writeFileSync(at('other'), '#!/bin/sh\nexit 0\n');
+  const bad = zip(join(dir, 'bad.zip'), join(dir, 'other'));
+  mkdirSync(join(dir, 'to'));
+  assert.equal(await bringTools(HOME, join(dir, 'to', 'kept'), { env, ask: service(bad, good) }), true);
+  assert.deepEqual([existsSync(join(dir, 'to', 'out')), existsSync(join(dir, 'out'))], [false, false]);
+  assert.equal(await bringTools(HOME, join(dir, 'again'), { env, ask: service(bad, Buffer.from('no zip')) }), false);
+  assert.equal(await bringTools(HOME, join(dir, 'down'), { env, ask: async () => { throw new Error('offline'); } }), false);
+  process.env.PR_SCAN_TOOLS = join(dir, 'to', 'kept');
+  assert.equal(await tool(HOME, 'gitleaks'), at('to/kept'));
+  writeFileSync(at('to/kept'), '#!/bin/sh\nexit 0\n');
+  assert.notEqual(await tool(HOME, 'gitleaks'), at('to/kept'), 'another program in the folder is passed over');
 });
 
 test('without a word from gitleaks no long name is shown, and a reason is not shown when a key is in allowed.json', async (t) => {

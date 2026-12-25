@@ -22,6 +22,9 @@ jobs:
     name: Keys, actions, hidden characters and packages
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the artifact with the scanners that an earlier job kept
     env:
       # the branch's own head, never the merge commit GitHub makes for the run
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -44,13 +47,21 @@ jobs:
           if [ -z "$(git ls-tree --name-only "$from" tools/pr-scan/scan.mjs)" ]; then from="$HEAD_SHA"; fi
           mkdir "$RUNNER_TEMP/main"
           GIT_INDEX_FILE="$RUNNER_TEMP/main.index" git --work-tree="$RUNNER_TEMP/main" checkout --quiet "$from" -- tools/pr-scan
-      # The scanners, as the workflow scan-tools keeps them. The scan checks each against its pin, and fetches one that is not here.
+      # gitleaks and zizmor, from the artifact that an earlier job kept: no run waits for their makers' pages or fails by them. The scan reads one file for each out of it, checks that against its pin, and unpacks nothing.
       - name: Take the kept scanners
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node "$RUNNER_TEMP/main/tools/pr-scan/scan.mjs" tools --to "$PR_SCAN_TOOLS" >> "$GITHUB_OUTPUT"
+      - name: Keep the scanners for the next job
+        if: steps.tools.outputs.keep != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
+          name: ${{ steps.tools.outputs.keep }}
           path: pr-scan-tools
-          key: pr-scan-tools-${{ hashFiles('tools/pr-scan/tools.json') }}
-          restore-keys: pr-scan-tools-
+          retention-days: 90
+          overwrite: true
       - name: Scan
         run: node "$RUNNER_TEMP/main/tools/pr-scan/scan.mjs" --head "$HEAD_SHA"
       # Last, since these are the pull request's own code. They run in a folder of their own too, with the workflows, which one of them reads.

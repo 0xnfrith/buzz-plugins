@@ -8,7 +8,8 @@
 //   scan.mjs main [--record]                    the known holes of the commit that is checked out, against known-holes.json, and with GitHub's token the reviewers' marks of the last 100 merges. Exit 1: a hole that
 //                                               is not in the file, or a rule that the marks say must change. --record writes the file. For a repository that is checked out elsewhere, with its list here:
 //                                               main --root <folder> --repository <owner/name> --list <file>
-//   scan.mjs tools --to <folder>                puts the scanners there, each checked against its pin: the workflow scan-tools keeps them in GitHub's cache
+//   scan.mjs tools --to <folder>                puts gitleaks and zizmor there, from the artifact that an earlier job kept, else from their makers. Prints keep=<name> when the job is to keep them, and is never an error:
+//                                               the scan itself says what it could not get
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +20,7 @@ import { calledHoles, goMatters, readLocks, sameHole, sayHole, scanPackages } fr
 import { couldNot, say } from './lib/report.mjs';
 import { blob, failed, git, gitText, reasonOf, retried, run, ScanError, treeOf, withTemp, writeFiles } from './lib/run.mjs';
 import { judge, settingsOf } from './lib/settings.mjs';
-import { govulncheck, keepTools, tool } from './lib/tools.mjs';
+import { artifactOf, bringTools, govulncheck, tool } from './lib/tools.mjs';
 import { scanWorkflows } from './lib/workflows.mjs';
 
 export const HOME = dirname(fileURLToPath(import.meta.url));
@@ -201,7 +202,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     if (command === 'pr') process.exitCode = (o.own ? null : judgedByMain(range(root, o))) ?? await scan({ root, base: o.base, head: o.head });
     else if (command === 'needs-go') console.log(`go=${goMatters(range(root, o))}`);
     else if (command === 'main') process.exitCode = await scanMain({ root, record: o.record, list: o.list, repository: o.repository });
-    else if (command === 'tools' && o.to) console.log(`checked and kept: ${(await keepTools(HOME, o.to)).join(', ')}`);
+    else if (command === 'tools' && o.to) console.log(await bringTools(HOME, o.to).then((kept) => `keep=${kept ? '' : artifactOf(HOME)}`, () => 'keep='));
     else throw new ScanError(`unknown command ${command.slice(0, 40)}`);
   } catch (e) {
     // what needs-go prints is a step's output, so its reason goes to the log beside it

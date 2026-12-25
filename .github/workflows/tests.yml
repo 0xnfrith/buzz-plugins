@@ -191,6 +191,9 @@ jobs:
     name: Scan of the pull request
     needs: changes
     if: ${{ needs.changes.outputs.pr-scan == 'true' }}
+    permissions:
+      contents: read
+      actions: read # the artifact with the scanners that an earlier job kept
     uses: ./.github/workflows/pr-scan.yml
 
   all-tests:
