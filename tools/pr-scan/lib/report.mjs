@@ -13,7 +13,7 @@ const DO = {
   'hidden/unread-file': 'Look at the file by hand: it is no text, or too long for the scan.',
   hidden: 'Take the character out, or write it as its code.',
   'holes/called-hole': 'Take the version without the hole, or do without the call.',
-  'holes/unread-go': 'Leave our Go code as one module in the root that builds without a go.work, or have the reviewer look for calls of known holes and write that into allowed.json.',
+  'holes/unread-go': 'Leave our Go code as one module in the root that builds without a go.work, or look by hand whether it calls a known hole.',
   'holes/new-hole': 'Take the version without the hole if there is one.',
   'scan/changed': 'Read this part of the change first: main\'s copy of the scan has judged this pull request, and this one judges the next.',
   'packages/young-version': 'Take the version before it, and this one later: a stolen package is mostly found on its first day.',

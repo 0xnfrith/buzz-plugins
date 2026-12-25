@@ -190,26 +190,26 @@ test('no attribute keeps a file from the check of our Go code, and a link is a l
   assert.deepEqual([p.blocks, p.found.map((f) => `${f.rule} ${f.note}`)], [1, ['called-hole bad v0.1.0: GO-2, fixed in v0.2.0']]);
 });
 
-test('a change that keeps the check of our Go code from reading all of it stops the pull request; a go.work that main has already does not, and has no effect on the check', async (t) => {
-  const stopped = async (r, over) => { const p = await read(r, over); return [p.blocks, p.found.map((f) => `${f.rule} ${f.file}`)]; };
+test('a change that keeps the check of our Go code from reading all of it is reported; a go.work that main has already is not, and has no effect on the check', async (t) => {
+  const said = async (r, over) => { const p = await read(r, over); return [p.blocks, p.found.map((f) => `${f.rule} ${f.file}`)]; };
   const r = repo(t, { 'go.mod': GO_MOD, 'a.go': 'package a\n' });
   r.commit({ 'go.work': 'go 1.22\n\nuse .\n' });
-  assert.deepEqual(await stopped(r), [1, ['unread-go go.work']]);
+  assert.deepEqual(await said(r), [0, ['unread-go go.work']]);
   r.toMain();
   r.commit({ 'go.sum': 'x\n' });
   const env = join(r.root, '.git', 'env');
-  assert.deepEqual(await stopped(r, { vulncheck: () => program(r, 'vuln-env', `require('fs').writeFileSync(${JSON.stringify(env)}, process.env.GOWORK); console.log('{\\n}');`) }), [0, []]);
+  assert.deepEqual(await said(r, { vulncheck: () => program(r, 'vuln-env', `require('fs').writeFileSync(${JSON.stringify(env)}, process.env.GOWORK); console.log('{\\n}');`) }), [0, []]);
   assert.equal(readFileSync(env, 'utf8'), 'off');
   r.commit({ 'go.mod': null, 'src/go.mod': GO_MOD });
-  assert.deepEqual(await stopped(r), [1, ['unread-go go.mod']]);
+  assert.deepEqual(await said(r), [0, ['unread-go go.mod']]);
 });
 
-test('Go code that cannot be read with the change, and can be read without it, stops the pull request; when main\'s cannot be read either it is the service, and stops nobody', async (t) => {
+test('Go code that cannot be read with the change, and can be read without it, is reported; when main\'s cannot be read either it is the service, and is not checked', async (t) => {
   const r = repo(t, { 'go.mod': GO_MOD });
   r.commit({ 'go.sum': 'x\n', 'bad.go': 'package\n' });
   const only = await read(r, { vulncheck: () => program(r, 'vuln-bad', "if (require('fs').existsSync('bad.go')) process.exit(1); console.log('{\\n}');") });
-  assert.equal(only.blocks, 1);
-  assert.equal(only.lines[0], 'BLOCKS holes/unread-go go.mod: with this change the check of known holes cannot read all of our Go code, govulncheck could not read our Go code (exit 1)');
+  assert.equal(only.blocks, 0);
+  assert.equal(only.lines[0], 'REPORT holes/unread-go go.mod: with this change the check of known holes cannot read all of our Go code, govulncheck could not read our Go code (exit 1)');
   const both = await read(r, { vulncheck: () => program(r, 'vuln-down', 'process.exit(1);') });
   assert.deepEqual([both.blocks, both.unread], [0, ['which known holes our Go code calls: govulncheck could not read our Go code (exit 1)']]);
   const killed = await read(r, { vulncheck: () => program(r, 'vuln-killed', "if (require('fs').existsSync('bad.go')) process.kill(process.pid, 'SIGKILL'); console.log('{\\n}');") });

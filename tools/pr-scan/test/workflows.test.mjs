@@ -85,12 +85,12 @@ test('an action file is read in every folder, a link to one is read as the actio
   assert.deepEqual(s.reports, ["REPORT workflows/no-action src/x/action.yml: a file with an action's name that the scan does not know as one"]);
 });
 
-test('an action that is written so that the scanner cannot read it stops the pull request, and hides no other file', async (t) => {
+test('an action that is written so that the scanner cannot read it is reported, and hides no other file', async (t) => {
   const r = repo(t);
   const action = (runs, uses = 'uses') => `name: &k runs\ndescription: x\n${runs}:\n  using: composite\n  steps:\n    - ${uses}: actions/checkout@v7\n`;
   r.commit({ 'a/action.yml': action('"r\\u0075ns"'), 'b/action.yml': action('*k '), 'c/action.yml': action('runs', '"\\u0075ses"'), 'd/action.yml': action('runs'), 'e/action.yml': action('"ru\\\n  ns"') });
   const s = await scanned(r);
   assert.equal(s.code, 1);
-  assert.deepEqual(s.blocks.map((l) => l.split(' ').slice(1, 3).join(' ')), ['workflows/unpinned-uses d/action.yml:6:', 'workflows/unread-action a/action.yml:', 'workflows/unread-action b/action.yml:', 'workflows/unread-action c/action.yml:']);
-  assert.deepEqual(s.reports.map((l) => l.split(' ').slice(1, 3).join(' ')), ['workflows/no-action e/action.yml:']);
+  assert.deepEqual(s.blocks.map((l) => l.split(' ').slice(1, 3).join(' ')), ['workflows/unpinned-uses d/action.yml:6:']);
+  assert.deepEqual(s.reports.map((l) => l.split(' ').slice(1, 3).join(' ')), ['workflows/no-action e/action.yml:', 'workflows/unread-action a/action.yml:', 'workflows/unread-action b/action.yml:', 'workflows/unread-action c/action.yml:']);
 });

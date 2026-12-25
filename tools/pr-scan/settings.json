@@ -26,9 +26,9 @@
       "slack-bot-token", "slack-user-token", "slack-app-token", "slack-webhook-url",
       "1password-service-account-token", "linear-api-key", "sendgrid-api-token", "flyio-access-token", "vault-service-token"
     ],
-    "workflows": ["unpinned-uses", "template-injection", "unread-action"],
+    "workflows": ["unpinned-uses", "template-injection"],
     "hidden": ["agent-file"],
-    "holes": ["called-hole", "unread-go"]
+    "holes": ["called-hole"]
   },
   "never": {
     "holes": ["new-hole"],

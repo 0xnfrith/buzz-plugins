@@ -143,7 +143,7 @@ export async function aboutAll(list, now) {
 const MOST = 150;
 
 // What a pull request brings in: the new holes, the versions that are less than a day old, and the packages no lock file had before. What a program or a service could not say is in `unread`: the daily read of main
-// sees it, and no pull request waits for somebody else's service. What this change itself keeps from being read is a finding, which stops it.
+// sees it, and no pull request waits for somebody else's service. What this change itself keeps from being read is a finding, for the reviewer.
 export async function scanPackages({ root, base, head, osv, vulncheck, look = aboutAll, now = Date.now() }) {
   const before = treeOf(root, base, { links: true });
   const after = treeOf(root, head, { links: true });
