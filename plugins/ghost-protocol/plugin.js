@@ -5688,10 +5688,19 @@ function threadOf(event) {
 	}
 	return reply ? root ?? reply : void 0;
 }
+/** What a thread can start with: a message, one of the older kind, or a forum post. Asked for with the root's id, because a relay can search for seconds for an id asked for alone. */
+var ROOT_KINDS = [
+	9,
+	40002,
+	45001
+];
 /** The messages of a thread the agent may read, for the delivery's thread context; undefined when they could not be read. */
 async function threadEvents(delivery, root) {
 	try {
-		return await delivery.agent.query([{ ids: [root] }, {
+		return await delivery.agent.query([{
+			ids: [root],
+			kinds: ROOT_KINDS
+		}, {
 			kinds: [9],
 			"#e": [root],
 			limit: 200

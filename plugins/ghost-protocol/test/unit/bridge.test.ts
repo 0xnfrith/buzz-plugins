@@ -198,7 +198,7 @@ describe("the Desktop-key type's run", () => {
     const query = vi.fn(async () => [event({ id: root })]);
     const reply = event({ tags: [["h", hex("c")], ["e", root, "", "root"], ["e", root, "", "reply"], ["p", AGENT]] });
     await handle({ harness: harness("DM"), deliver }, delivery({ trigger: { type: "mention", event: reply } }, query));
-    expect(query).toHaveBeenCalledWith([{ ids: [root] }, { kinds: [9], "#e": [root], limit: 200 }]);
+    expect(query).toHaveBeenCalledWith([{ ids: [root], kinds: [9, 40002, 45001] }, { kinds: [9], "#e": [root], limit: 200 }]);
     expect(deliver).toHaveBeenCalledWith(AGENT, { id: reply.id, event: reply, context: [event({ id: root })], dm: true });
   });
 
