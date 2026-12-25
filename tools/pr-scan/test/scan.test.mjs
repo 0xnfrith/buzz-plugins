@@ -73,12 +73,20 @@ test('needs-go answers in the form of a step\'s output, and a wrong word or a br
   assert.match(go.err, /have no commit in common/);
 });
 
+// CI's job has the kept scanners in a folder of its own; a test of what is fetched must not find them there.
+const withoutKept = (t) => {
+  const before = process.env.PR_SCAN_TOOLS;
+  delete process.env.PR_SCAN_TOOLS;
+  t.after(() => { if (before === undefined) delete process.env.PR_SCAN_TOOLS; else process.env.PR_SCAN_TOOLS = before; });
+};
+
 test('a scanner that is not the one its maker published is never started', async (t) => {
   const r = repo(t);
   const cache = join(r.root, 'cache');
   const old = [process.env.PR_SCAN_CACHE, globalThis.fetch];
   t.after(() => { if (old[0] === undefined) delete process.env.PR_SCAN_CACHE; else process.env.PR_SCAN_CACHE = old[0]; globalThis.fetch = old[1]; });
   process.env.PR_SCAN_CACHE = cache;
+  withoutKept(t);
   const asked = [];
   globalThis.fetch = async (url) => { asked.push(url); return { ok: true, arrayBuffer: async () => new TextEncoder().encode('another program').buffer }; };
   mkdirSync(join(cache, 'gitleaks-8.30.1'), { recursive: true });
@@ -92,6 +100,7 @@ test('the program inside the file is checked too, before it is started', async (
   const old = [process.env.PR_SCAN_CACHE, globalThis.fetch];
   t.after(() => { if (old[0] === undefined) delete process.env.PR_SCAN_CACHE; else process.env.PR_SCAN_CACHE = old[0]; globalThis.fetch = old[1]; });
   process.env.PR_SCAN_CACHE = join(r.root, 'cache');
+  withoutKept(t);
   writeFileSync(join(r.root, 'x'), 'another program');
   const file = spawnSync('tar', ['-cz', '-C', r.root, 'x']).stdout;
   const home = homeWith(r, { 'tools.json': { x: { version: '1', url: 'https://example.com/x', sha256: `sha256:${createHash('sha256').update(file).digest('hex')}`, member: 'x', programSha256: `sha256:${'0'.repeat(64)}` } } });

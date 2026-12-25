@@ -70,6 +70,15 @@ export const sayHole = (h) => `${sayName(h.name)} ${sayVersion(h.version)}: ${na
 
 const importsOf = (text) => new Set([...text.matchAll(/^\s*(?:import\s+)?(?:[\w.]+\s+)?"([^"\s]+)"\s*(?:\/\/.*)?$/gm)].map((m) => m[1]).filter((p) => p.split('/')[0].includes('.')));
 
+// Whether a go.mod names the very version that has the hole. Then main has the hole already, and a pull request that calls it brings in the call alone: the version is moved by a change of its own.
+const names = (mod, h) => {
+  const lines = mod.split('\n').map((l) => l.replace(/\/\/.*/, '').trim().replace(/^require\s+/, ''));
+  if (h.name !== 'stdlib') return lines.some((l) => l.split(/\s+/).slice(0, 2).join(' ') === `${h.name} ${h.version}`);
+  // the toolchain line says which Go builds it, and without one the go line does
+  const go = lines.find((l) => l.startsWith('toolchain '))?.replace('toolchain go', '') ?? lines.find((l) => l.startsWith('go '))?.slice(3);
+  return go?.trim() === String(h.version).replace(/^v/, '');
+};
+
 // Whether a pull request can bring in a call of a hole: it changes go.mod or go.sum, or a Go file of ours that is no test imports a package of somebody else that it did not import before.
 export function goMatters({ root, base, head }) {
   const before = treeOf(root, base, { links: true });
@@ -187,7 +196,8 @@ export async function scanPackages({ root, base, head, osv, vulncheck, look = ab
       }
       old ??= holes.length > 0 ? main() : [];
       called = holes.filter((h) => !old.some((o) => sameHole(o, h)));
-      for (const h of called) found.push({ check: 'holes', rule: 'called-hole', file: h.file, note: sayHole(h) });
+      const had = before.has('go.mod') ? blob(root, before.get('go.mod')).toString('utf8') : '';
+      for (const h of called) found.push({ check: 'holes', rule: names(had, h) ? 'new-call' : 'called-hole', file: h.file, note: sayHole(h) });
     });
   }
   let news = [];

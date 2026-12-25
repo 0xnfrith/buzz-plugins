@@ -32,7 +32,7 @@
     "holes": ["called-hole"]
   },
   "never": {
-    "holes": ["new-hole"],
+    "holes": ["new-hole", "new-call"],
     "scan": ["changed"]
   },
   "dropped": {

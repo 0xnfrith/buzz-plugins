@@ -91,6 +91,21 @@ test('a hole that the pull request brings in and our code calls stops it; one th
   assert.equal(p.lines[0], 'BLOCKS holes/called-hole go.mod: a known hole that this change brings in and our code calls, example.com/new v0.1.0: GO-2, fixed in v0.2.0');
 });
 
+test('a call that is new of a hole in a version that main uses is reported and stops nobody; with a version that the change brings in it stops', async (t) => {
+  const mod = 'module example.org/ours\n\ngo 1.22\n\ntoolchain go1.26.3\n\nrequire (\n\texample.com/mod v1.0.0 // indirect\n)\n';
+  const r = repo(t, { 'go.mod': mod });
+  r.commit({ 'go.sum': 'x\n', 'holes.txt': 'GO-1 GHSA-1 example.com/mod v1.0.0 v1.0.1\nGO-2 GHSA-2 stdlib v1.26.3 v1.26.12\n' });
+  const p = await read(r);
+  assert.deepEqual([p.blocks, p.found.map((f) => f.rule)], [0, ['new-call', 'new-call']]);
+  assert.ok(p.lines.includes('REPORT holes/new-call go.mod: a known hole in a version that main uses, which our code calls from this change on, stdlib v1.26.3: GO-2, fixed in v1.26.12'), p.lines.join('\n'));
+  for (const [was, is] of [['v1.0.0 //', 'v1.0.2 //'], ['go1.26.3', 'go1.26.4']]) {
+    const other = repo(t, { 'go.mod': mod.replace(was, is) });
+    other.commit({ 'go.mod': mod, 'holes.txt': 'GO-1 GHSA-1 example.com/mod v1.0.0 v1.0.1\nGO-2 GHSA-2 stdlib v1.26.3 v1.26.12\n' });
+    const q = await read(other);
+    assert.deepEqual([q.blocks, q.found.map((f) => f.rule).sort()], [1, ['called-hole', 'new-call']], is);
+  }
+});
+
 test('a hole that our code calls is said once, though the lock files show it under another name', async (t) => {
   const r = repo(t, { 'go.mod': GO_MOD });
   r.commit({ 'go.sum': 'x\n', 'holes.txt': 'GO-2 GHSA-2 bad v0.1.0 v0.2.0\n', 'package-lock.json': lock(['bad', '0.1.0', ['GHSA-2'], '0.2.0']) });
