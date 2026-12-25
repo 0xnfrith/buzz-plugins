@@ -144,6 +144,7 @@ docs/
 assets/               the banner, the gallery cards and the plugin headers of these READMEs, and the art of each plugin's icon (icons/)
 .github/workflows/    the checks every pull request runs
 tools/check/          check: the tests CI runs for a branch, run the same way on your machine, and the record of a green run
+tools/pr-scan/        the scan of a pull request: keys, movable actions, hidden characters, known holes and new packages
 CONTRIBUTING.md       how to send a change (and the key-latency rule for vim mode)
 ```
 

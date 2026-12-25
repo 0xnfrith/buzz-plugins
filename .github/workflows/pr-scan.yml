@@ -1,0 +1,73 @@
+# The scan of a pull request: keys in its commits, actions that are not pinned, text from outside in a command, hidden characters in the
+# files agents read, known holes that it brings in, and the Scorecard mark of each new package. The program is tools/pr-scan; its README
+# says what each part does, which rules block and how that was measured.
+#
+# A pull request does not judge itself: the first step takes the scan out of main, and that copy reads the pull request. This file and
+# tests.yml are what no program can guard, since a pull request runs its own copy of them. The scan names them first when they change, and
+# the reviewer reads them before all else.
+#
+# No secret, and the token is read-only. The log and the summary name a found key by its file, its line and its kind, never by its value.
+name: Scan of the pull request
+
+on:
+  # Called by tests.yml for every pull request (the `pr-scan` row of .github/tests-to-run.sh), and `all-tests` waits for it. A push to main
+  # and a merge group have no run of it: both bring only commits that a pull request's run has read.
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Keys, actions, hidden characters and packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the artifact with the scanners that an earlier job kept
+    env:
+      # the branch's own head, never the merge commit GitHub makes for the run
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PR_SCAN_TOOLS: ${{ github.workspace }}/pr-scan-tools
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the commits of the pull request, and main to compare with
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .github/check/node-version
+      # What judges is the scan as main has it now, in a folder of its own, and nothing of the pull request runs before it has ended. Only
+      # the pull request that brings the scan is judged by its own copy.
+      - name: Take the scan out of main
+        run: |
+          set -euo pipefail
+          # the whole name: a tag called origin/main would come first
+          from="$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')"
+          if [ -z "$(git ls-tree --name-only "$from" tools/pr-scan/scan.mjs)" ]; then from="$HEAD_SHA"; fi
+          mkdir "$RUNNER_TEMP/main"
+          GIT_INDEX_FILE="$RUNNER_TEMP/main.index" git --work-tree="$RUNNER_TEMP/main" checkout --quiet "$from" -- tools/pr-scan
+      # gitleaks and zizmor, from the artifact that an earlier job kept: no run waits for their makers' pages or fails by them. The scan reads one file for each out of it, checks that against its pin, and unpacks nothing.
+      - name: Take the kept scanners
+        id: tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node "$RUNNER_TEMP/main/tools/pr-scan/scan.mjs" tools --to "$PR_SCAN_TOOLS" >> "$GITHUB_OUTPUT"
+      - name: Keep the scanners for the next job
+        if: steps.tools.outputs.keep != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.tools.outputs.keep }}
+          path: pr-scan-tools
+          retention-days: 7
+          overwrite: true
+      - name: Scan
+        run: node "$RUNNER_TEMP/main/tools/pr-scan/scan.mjs" --head "$HEAD_SHA"
+      # Last, since these are the pull request's own code. They run in a folder of their own too, with the workflows, which one of them reads.
+      - name: The tests of this branch's copy of the scan
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/branch"
+          GIT_INDEX_FILE="$RUNNER_TEMP/branch.index" git --work-tree="$RUNNER_TEMP/branch" checkout --quiet "$HEAD_SHA" -- tools/pr-scan .github/workflows
+          node --test "$RUNNER_TEMP"/branch/tools/pr-scan/test/*.test.mjs

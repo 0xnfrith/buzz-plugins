@@ -9,7 +9,8 @@
 #   anything else  (a run by hand) every test workflow
 # A change to any file under .github/ calls every test workflow: check-app-ref.sh reads every workflow file, and this script decides
 # what runs. So does a change under tools/check/: the test workflows run their tests through tools/check/check. So does a BASE or HEAD
-# that is not in the history (a force push, say).
+# that is not in the history (a force push, say). A push or a merge group never calls a row in `pulls_only`: pr-scan reads what a pull
+# request brings, and its own run did that.
 #
 # Appends to $GITHUB_OUTPUT one line per row below, `<name>=true` or `<name>=false`, and `rows=<every name>`, which `all-tests`
 # compares with its jobs. Writes a table to $GITHUB_STEP_SUMMARY when that is set. Fails, and writes no output, when a file the change
@@ -17,7 +18,7 @@
 set -euo pipefail
 
 # The test workflows: the output (and job) name in tests.yml, then the folders (or files) whose changes call it. A change under .github/
-# calls every row anyway; the AI sorter's paths there name what its tests cover.
+# calls every row anyway; the AI sorter's paths there name what its tests cover. A row whose folder is * is called for every change.
 rows=(
   "after-merge               .github/after-merge/ .github/workflows/after-merge.yml .github/workflows/after-merge-tests.yml"
   "agent-skills-highlighter  plugins/agent-skills-highlighter/"
@@ -36,7 +37,10 @@ rows=(
   "plugin-assets             plugins/ assets/ docs/ README.md .github/plugin-assets/ .github/workflows/plugin-assets-tests.yml"
   "vim-tests                 plugins/vim/"
   "vim-latency               plugins/vim/"
+  "pr-scan                   *"
 )
+# The rows only a pull request (or a run by hand) calls.
+pulls_only=(pr-scan)
 # The plugin folders that have no test workflow, on purpose, each with its reason in a line here. None today.
 untested=()
 
@@ -124,13 +128,15 @@ for row in "${rows[@]}"; do
   names+=("$name")
   run=false
   why=""
-  if [ -n "$everything" ]; then
+  if [[ ${EVENT:-} == push || ${EVENT:-} == merge_group ]] && [[ " ${pulls_only[*]} " == *" $name "* ]]; then
+    why="only for a pull request, whose own run has read these commits"
+  elif [ -n "$everything" ]; then
     run=true
     why=$everything
   else
     for folder in "${fields[@]:1}"; do
       for file in "${files[@]}"; do
-        if [[ $file == "$folder"* ]]; then
+        if [[ $folder == '*' || $file == "$folder"* ]]; then
           run=true
           why=$(shown "$file")
           break 2

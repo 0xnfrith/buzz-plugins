@@ -1,0 +1,3 @@
+# A version that was published less than a day ago is not taken (tools/pr-scan/README.md, "New packages wait a day"). In seconds.
+[install]
+minimumReleaseAge = 86400

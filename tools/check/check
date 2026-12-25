@@ -107,7 +107,7 @@ KNOWN="changes after-merge/test after-merge/load-check agent-skills-highlighter/
 agent-stats/browser agent-vouch/test agent-vouch-browser/browser ai-sorter/test artifacts/test artifacts-browser/browser beeper/test beeper/browser
 ghost-protocol/test ghost-protocol/fake-docker-macos ghost-protocol/browser ghost-protocol/install ghostty-terminal/test ghostty-terminal/browser
 linear/test linear/secret-service linear/browser megatech-ui/unit megatech-ui/browser megatech-ui/browser-newest merge-by-policy/test plugin-assets/check
-vim-tests/build vim-tests/functional vim-latency"
+vim-tests/build vim-tests/functional vim-latency pr-scan/scan"
 is_browser() {
   case "$1" in
     after-merge/load-check | */browser | megatech-ui/browser-newest | vim-tests/functional) return 0 ;;
@@ -248,6 +248,8 @@ run_job() {
     plugin-assets/check) node --test .github/plugin-assets/plugin-assets.test.mjs && node .github/plugin-assets/check.mjs ;;
     megatech-ui/unit) node --test plugins/megatech-ui/test/*.test.mjs ;;
     vim-tests/build) (cd plugins/vim && pnpm install --frozen-lockfile && pnpm exec tsc && built_is_committed vim) && node --test plugins/vim/test/real-app/install-probe.test.mjs ;;
+    # CI's job takes the scan out of main and runs that copy (.github/workflows/pr-scan.yml); here the branch's copy hands over to main's
+    pr-scan/scan) node tools/pr-scan/scan.mjs && node --test tools/pr-scan/test/*.test.mjs ;;
     *) echo "check: no job $1"; return 2 ;;
   esac
 }

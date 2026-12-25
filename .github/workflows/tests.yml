@@ -4,10 +4,11 @@
 # workflow runs on every pull request to main, every push to main and every merge group, and the plugin test workflows have no
 # events of their own: they are called from here (`workflow_call`), each one once, and only when the change touches its plugin.
 # The `changes` job decides which, with .github/tests-to-run.sh, which holds the list (one row per test workflow, and the plugins that
-# have no tests on purpose). A change that touches none of their files (CONTRIBUTING.md, say) calls none of them, so `all-tests` passes as
-# soon as the list of changed files is made. The `plugin-assets` row is broad on purpose: it reads every plugin folder, so a change
+# have no tests on purpose). A change that touches none of their files (CONTRIBUTING.md, say) calls pr-scan alone, the scan of the pull
+# request itself, which every pull request calls and no push and no merge group does. The `plugin-assets` row is broad on purpose: it reads every plugin folder, so a change
 # to plugins/, assets/, docs/ or the top README.md calls it. A change to any file under .github/ or tools/check/ calls every one, and so
 # does running this workflow by hand. Each test workflow runs its tests through tools/check/check <row>/<job>, the command a builder runs.
+# Only pr-scan does not: a pull request must not choose what judges it, so its job takes the scan out of main.
 # `all-tests` waits for all of them and fails unless the list was made and each test workflow did what the list said: passed when
 # it was called, was skipped when it was not.
 #
@@ -61,6 +62,7 @@ jobs:
       plugin-assets: ${{ steps.match.outputs.plugin-assets }}
       vim-tests: ${{ steps.match.outputs.vim-tests }}
       vim-latency: ${{ steps.match.outputs.vim-latency }}
+      pr-scan: ${{ steps.match.outputs.pr-scan }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -184,6 +186,16 @@ jobs:
     if: ${{ needs.changes.outputs.vim-latency == 'true' }}
     uses: ./.github/workflows/vim-latency.yml
 
+  pr-scan:
+    # Keys, movable actions, hidden characters and known holes in what this pull request brings (tools/pr-scan).
+    name: Scan of the pull request
+    needs: changes
+    if: ${{ needs.changes.outputs.pr-scan == 'true' }}
+    permissions:
+      contents: read
+      actions: read # the artifact with the scanners that an earlier job kept
+    uses: ./.github/workflows/pr-scan.yml
+
   all-tests:
     # The check to require. It runs whatever happened above (`always()`), and it has no `if` that could skip it, because a required
     # check that is skipped counts as passed. It fails unless:
@@ -192,7 +204,7 @@ jobs:
     #     left without a job and no job without a row;
     #   - each test workflow did what its row said: passed when it was called ("true"), was skipped when it was not ("false").
     name: all-tests
-    needs: [changes, after-merge, agent-skills-highlighter, agent-stats, agent-vouch, agent-vouch-browser, ai-sorter, artifacts, artifacts-browser, beeper, ghost-protocol, ghostty-terminal, linear, megatech-ui, merge-by-policy, plugin-assets, vim-tests, vim-latency]
+    needs: [changes, after-merge, agent-skills-highlighter, agent-stats, agent-vouch, agent-vouch-browser, ai-sorter, artifacts, artifacts-browser, beeper, ghost-protocol, ghostty-terminal, linear, megatech-ui, merge-by-policy, plugin-assets, vim-tests, vim-latency, pr-scan]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

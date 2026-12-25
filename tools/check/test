@@ -121,7 +121,7 @@ if run NODE_EXIT=1 ROWS="artifacts" >"$tmp/out" 2>&1; then bad "a red job writes
   [ ! -f "$(record)" ] && ok "a red job writes no record" || bad "a red job wrote a record"
 fi
 
-# CI calls the script, every job a workflow names is one it knows, every row has its jobs, and the pins are one each
+# CI calls the script (all but the scan of the pull request, which runs main's copy: tools/pr-scan/test/job.test.mjs runs its steps), every job a workflow names is one it knows, every row has its jobs, and the pins are one each
 for pair in "tests.yml:changes" "after-merge-tests.yml:after-merge/test" "after-merge-tests.yml:after-merge/load-check" \
   "agent-skills-highlighter-tests.yml:agent-skills-highlighter/unit" "agent-skills-highlighter-tests.yml:agent-skills-highlighter/browser" \
   "agent-stats-tests.yml:agent-stats/unit" "agent-stats-tests.yml:agent-stats/browser" "agent-vouch-tests.yml:agent-vouch/test" \
