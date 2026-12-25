@@ -37,13 +37,15 @@ function withJob(t, { scan = true, settings } = {}) {
     rmSync(temp, { recursive: true, force: true });
     mkdirSync(temp);
     // a run of node's tests inside another one starts nothing unless it is told that it is its own
-    const { GITHUB_ACTIONS, GITHUB_STEP_SUMMARY, NODE_TEST_CONTEXT, ...env } = process.env;
+    const { GITHUB_ACTIONS, GITHUB_STEP_SUMMARY, GITHUB_TOKEN, NODE_TEST_CONTEXT, PR_SCAN_TOOLS, ...env } = process.env;
+    // the scanners that the real job has are the store of this one, so nothing is fetched again
+    if (PR_SCAN_TOOLS) env.PR_SCAN_CACHE = PR_SCAN_TOOLS;
     let out = '';
     const ran = [];
     for (const [name, script] of steps()) {
       const file = join(temp, 'step.sh');
       writeFileSync(file, script);
-      const s = spawnSync('bash', ['-e', file], { cwd: r.root, env: { ...env, HEAD_SHA: r.git('rev-parse', 'HEAD'), RUNNER_TEMP: temp, GITHUB_OUTPUT: join(temp, 'output') }, encoding: 'utf8' });
+      const s = spawnSync('bash', ['-e', file], { cwd: r.root, env: { ...env, HEAD_SHA: r.git('rev-parse', 'HEAD'), RUNNER_TEMP: temp, GITHUB_OUTPUT: join(temp, 'output'), PR_SCAN_TOOLS: join(temp, 'tools') }, encoding: 'utf8' });
       out += `${s.stdout}${s.stderr}`;
       ran.push(name);
       if (s.status !== 0) return { code: s.status, ran, out };

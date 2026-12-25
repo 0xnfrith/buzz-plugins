@@ -57,6 +57,8 @@ export async function tool(home, name) {
 // The two scanners that every pull request needs are kept as an artifact at GitHub, so that no run waits for their makers' pages or fails by them. Whoever wrote it does not matter: nothing of it is unpacked, one named file is
 // read out of it for each scanner, and only the program that the pin names is taken.
 const KEPT = ['gitleaks', 'zizmor'];
+// More than either program has, and more than the two have packed.
+const MOST_BYTES = 1 << 27;
 const pinsOf = (home) => JSON.parse(readFileSync(join(home, 'tools.json'), 'utf8'));
 export const artifactOf = (home) => `pr-scan-tools-${sha256(KEPT.map((n) => pinsOf(home)[n].programSha256).join()).slice(0, 12)}`;
 
@@ -70,14 +72,20 @@ export async function bringTools(home, to, { env = process.env, ask = fetch } = 
   };
   const zips = env.GITHUB_TOKEN && env.GITHUB_REPOSITORY ? await artifacts(artifactOf(home), env, ask) : [];
   for await (const zip of zips) {
-    const programs = withTemp((dir) => {
-      const file = join(dir, 'kept.zip');
-      writeFileSync(file, zip);
-      return KEPT.map((name) => {
-        const r = run('unzip', ['-p', file, `${name}-${pins[name].version}/${name}`]);
-        return r.code === 0 && pinned(r.stdout) === pins[name].programSha256 ? [name, r.stdout] : null;
+    let programs;
+    try {
+      programs = withTemp((dir) => {
+        const file = join(dir, 'kept.zip');
+        writeFileSync(file, zip);
+        return KEPT.map((name) => {
+          const r = run('unzip', ['-p', file, `${name}-${pins[name].version}/${name}`], { maxBuffer: MOST_BYTES, timeout: 60_000 });
+          return r.code === 0 && pinned(r.stdout) === pins[name].programSha256 ? [name, r.stdout] : null;
+        });
       });
-    });
+    } catch {
+      // one that is too large or never ends is passed over as one with another program is
+      continue;
+    }
     if (!programs.every(Boolean)) continue;
     for (const [name, bytes] of programs) put(name, bytes);
     return true;
@@ -86,7 +94,7 @@ export async function bringTools(home, to, { env = process.env, ask = fetch } = 
   return false;
 }
 
-// The newest three artifacts of that name; none when GitHub does not answer.
+// The newest three artifacts of that name that a run of this repository's own branches made, not a fork's; none when GitHub does not answer.
 async function* artifacts(name, env, ask) {
   const get = async (url) => {
     const r = await ask(url, { headers: { authorization: `Bearer ${env.GITHUB_TOKEN}` }, signal: AbortSignal.timeout(60_000) });
@@ -95,7 +103,7 @@ async function* artifacts(name, env, ask) {
   };
   try {
     const list = await (await get(`${env.GITHUB_API_URL ?? 'https://api.github.com'}/repos/${env.GITHUB_REPOSITORY}/actions/artifacts?per_page=20&name=${name}`)).json();
-    for (const a of list.artifacts.filter((x) => !x.expired && x.name === name).slice(0, 3)) yield Buffer.from(await (await get(a.archive_download_url)).arrayBuffer());
+    for (const a of list.artifacts.filter((x) => !x.expired && x.name === name && x.size_in_bytes <= MOST_BYTES && x.workflow_run?.head_repository_id === x.workflow_run?.repository_id).slice(0, 3)) yield Buffer.from(await (await get(a.archive_download_url)).arrayBuffer());
   } catch {
     // their makers have them too
   }

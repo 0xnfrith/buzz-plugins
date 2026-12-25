@@ -224,8 +224,9 @@ test('gitleaks and zizmor come from the artifact that an earlier job kept; one w
     assert.equal(r.status, 0, r.stderr);
     return readFileSync(file);
   };
+  let more = [];
   const service = (...zips) => async (url) => (url.startsWith(`https://api.example/repos/o/n/actions/artifacts?per_page=20&name=${name}`)
-    ? { ok: true, json: async () => ({ artifacts: [{ name, expired: true, archive_download_url: 'none' }, ...zips.map((_, i) => ({ name, expired: false, archive_download_url: String(i) }))] }) }
+    ? { ok: true, json: async () => ({ artifacts: [{ name, expired: true, archive_download_url: 'none' }, ...zips.map((_, i) => ({ name, expired: false, size_in_bytes: 9, workflow_run: { repository_id: 1, head_repository_id: 1 }, archive_download_url: String(i), ...more[i] }))] }) }
     : { ok: zips[url] !== undefined, arrayBuffer: async () => zips[url] });
   assert.equal(await bringTools(HOME, join(dir, 'first'), { env, ask: service() }), false, 'nothing is kept yet: the job is to keep them');
   const good = zip(join(dir, 'good.zip'), join(dir, 'first'));
@@ -238,6 +239,13 @@ test('gitleaks and zizmor come from the artifact that an earlier job kept; one w
   assert.equal(await bringTools(HOME, join(dir, 'to', 'kept'), { env, ask: service(bad, good) }), true);
   assert.deepEqual([existsSync(join(dir, 'to', 'out')), existsSync(join(dir, 'out'))], [false, false]);
   assert.equal(await bringTools(HOME, join(dir, 'again'), { env, ask: service(bad, Buffer.from('no zip')) }), false);
+  // one file of 200 MB of zeros under the program's name: cut off, and passed over
+  const big = join(dir, 'big.zip');
+  assert.equal(spawnSync('python3', ['-c', "import sys,zipfile\nz=zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED)\nz.writestr(sys.argv[2],bytes(200<<20))\nz.close()", big, `gitleaks-${version}/gitleaks`]).status, 0);
+  assert.equal(await bringTools(HOME, join(dir, 'to', 'big'), { env, ask: service(readFileSync(big), good) }), true, 'and the next one is still read');
+  more = [{ size_in_bytes: 2 ** 30 }, { workflow_run: { repository_id: 1, head_repository_id: 2 } }];
+  assert.equal(await bringTools(HOME, join(dir, 'to', 'fork'), { env, ask: service(good, good) }), false, 'one that is too large and one of a fork are not even fetched');
+  more = [];
   assert.equal(await bringTools(HOME, join(dir, 'down'), { env, ask: async () => { throw new Error('offline'); } }), false);
   process.env.PR_SCAN_TOOLS = join(dir, 'to', 'kept');
   assert.equal(await tool(HOME, 'gitleaks'), at('to/kept'));

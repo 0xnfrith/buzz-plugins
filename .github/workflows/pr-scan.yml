@@ -60,7 +60,7 @@ jobs:
         with:
           name: ${{ steps.tools.outputs.keep }}
           path: pr-scan-tools
-          retention-days: 90
+          retention-days: 7
           overwrite: true
       - name: Scan
         run: node "$RUNNER_TEMP/main/tools/pr-scan/scan.mjs" --head "$HEAD_SHA"
