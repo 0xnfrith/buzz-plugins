@@ -92,5 +92,5 @@ test('an action that is written so that the scanner cannot read it is reported, 
   const s = await scanned(r);
   assert.equal(s.code, 1);
   assert.deepEqual(s.blocks.map((l) => l.split(' ').slice(1, 3).join(' ')), ['workflows/unpinned-uses d/action.yml:6:']);
-  assert.deepEqual(s.reports.map((l) => l.split(' ').slice(1, 3).join(' ')), ['workflows/no-action e/action.yml:', 'workflows/unread-action a/action.yml:', 'workflows/unread-action b/action.yml:', 'workflows/unread-action c/action.yml:']);
+  assert.deepEqual(s.reports.map((l) => l.split(' ').slice(1, 3).join(' ')), ['workflows/unread-action a/action.yml:', 'workflows/unread-action b/action.yml:', 'workflows/unread-action c/action.yml:', 'workflows/no-action e/action.yml:']);
 });

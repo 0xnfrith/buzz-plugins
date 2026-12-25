@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { countMarks, dueOf, reviewsOf } from '../lib/marks.mjs';
+import { countMarks, deadJobsOf, dueOf, reviewsOf } from '../lib/marks.mjs';
+import { DEAD } from '../lib/report.mjs';
 import { settingsOf } from '../lib/settings.mjs';
 import { scanMain } from '../scan.mjs';
 import { HOME, repo } from './kit.mjs';
@@ -128,4 +129,33 @@ test('the last 100 merges are one request, and anything but an answer is null', 
   assert.equal(await reviewsOf(env, answer({}, false)), null);
   assert.equal(await reviewsOf(env, answer({ errors: [{}] })), null);
   assert.equal(await reviewsOf(env, async () => { throw new Error('offline'); }), null);
+});
+
+test('the daily read counts the jobs that a scanner did not finish: once is said, more than once is red with the cause to repair', async (t) => {
+  const r = repo(t, { 'tools/pr-scan/scan.mjs': '', 'tools/pr-scan/settings.json': '{ "checkName": "all / scan" }' });
+  const home = homeOf(r, []);
+  const env = { GITHUB_TOKEN: 'x', GITHUB_REPOSITORY: 'o/n', GITHUB_STEP_SUMMARY: join(r.root, '.git', 'summary.md') };
+  const asked = [];
+  const daily = (jobs) => run(r, home, [], { env, reviews: async () => [], deadJobs: async (_, check) => { asked.push(check); return jobs; } });
+  const one = await daily([7]);
+  assert.equal(one.code, 0);
+  assert.ok(one.lines.includes('DID NOT FINISH 1 jobs of the scan were red in the last 100 merges because a scanner did not finish (pull requests 7)'));
+  const two = await daily([7, 7]);
+  assert.equal(two.code, 1);
+  assert.ok(two.lines.includes('REPAIR a scanner did not finish in 2 jobs of the last 100 merges: its cause is to be repaired, not the rule'));
+  assert.equal((await daily(null)).code, 0);
+  assert.deepEqual([...new Set(asked)], ['all / scan']);
+
+  const job = (id, ...titles) => ({ databaseId: id, annotations: { nodes: titles.map((title) => ({ title })) } });
+  const pull = (number, ...jobs) => ({ number, commits: { nodes: [{ commit: { checkSuites: { nodes: [{ checkRuns: { nodes: jobs } }] } } }] } });
+  const befores = [];
+  // the newest twenty come first, and the ones before them are asked for from where those begin
+  const pages = [[pull(2), pull(3, job(12, 'pr-scan', DEAD))], [pull(1, job(10, DEAD, DEAD), job(11, 'keys/x'))]];
+  const answer = async (_, { body }) => {
+    befores.push(JSON.parse(body).variables.before);
+    return { ok: true, json: async () => ({ data: { repository: { pullRequests: { pageInfo: { startCursor: 'c', hasPreviousPage: befores.length < 2 }, nodes: pages[befores.length - 1] } } } }) };
+  };
+  assert.deepEqual(await deadJobsOf(env, 'x', answer), [3, 1]);
+  assert.deepEqual(befores, [null, 'c']);
+  assert.equal(await deadJobsOf(env, 'x', async () => ({ ok: false })), null);
 });

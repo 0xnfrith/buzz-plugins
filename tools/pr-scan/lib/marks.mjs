@@ -1,3 +1,5 @@
+import { DEAD } from './report.mjs';
+
 // The reviewers' marks. Each reported line has a reader: the pull request's reviewer writes "Scan right: <rule> <where>" or "Scan wrong: <rule> <where>" in the review. Counted over the last 100 merged pull requests,
 // they say which rule may start to block (right every time) and which is dropped (wrong more than once).
 const QUERY = 'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:MERGED,last:100,orderBy:{field:CREATED_AT,direction:ASC}){nodes{mergedAt reviews(last:20){nodes{body}}}}}}';
@@ -9,6 +11,31 @@ export async function reviewsOf(env, ask = fetch) {
     const r = await ask(`${env.GITHUB_API_URL ?? 'https://api.github.com'}/graphql`, { method: 'POST', signal: AbortSignal.timeout(30_000), headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify({ query: QUERY, variables: { owner, name } }) });
     const nodes = r.ok ? (await r.json()).data?.repository?.pullRequests?.nodes : null;
     return Array.isArray(nodes) ? nodes.map((p) => ({ merged: Date.parse(p.mergedAt), texts: p.reviews.nodes.map((x) => x.body) })) : null;
+  } catch {
+    return null;
+  }
+}
+
+// How many jobs of the scan ended red because a scanner did not finish, in the last 100 merged pull requests: the job names each with DEAD, and GitHub keeps that word also when the job is repeated. null when GitHub does
+// not say.
+const JOBS = 'query($owner:String!,$name:String!,$check:String!,$before:String){repository(owner:$owner,name:$name){pullRequests(states:MERGED,last:20,before:$before,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{startCursor hasPreviousPage}nodes{number commits(last:10){nodes{commit{checkSuites(first:20){nodes{checkRuns(first:2,filterBy:{checkName:$check,checkType:ALL,conclusions:[FAILURE]}){nodes{databaseId annotations(first:20){nodes{title}}}}}}}}}}}}}';
+export async function deadJobsOf(env, check, ask = fetch) {
+  const [owner, name] = env.GITHUB_REPOSITORY.split('/');
+  try {
+    const pulls = [];
+    let before = null;
+    // twenty at a time: GitHub does not answer a question about all hundred at once
+    for (let page = 0; page < 5; page++) {
+      const r = await ask(`${env.GITHUB_API_URL ?? 'https://api.github.com'}/graphql`, { method: 'POST', signal: AbortSignal.timeout(60_000), headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify({ query: JOBS, variables: { owner, name, check, before } }) });
+      const part = r.ok ? (await r.json()).data?.repository?.pullRequests : null;
+      if (!Array.isArray(part?.nodes)) return null;
+      pulls.push(...part.nodes);
+      if (!part.pageInfo.hasPreviousPage) break;
+      before = part.pageInfo.startCursor;
+    }
+    const jobs = new Map();
+    for (const p of pulls) for (const c of p.commits.nodes) for (const s of c.commit.checkSuites.nodes) for (const j of s.checkRuns.nodes) if (j.annotations.nodes.some((a) => a.title === DEAD)) jobs.set(j.databaseId, p.number);
+    return [...jobs.values()];
   } catch {
     return null;
   }

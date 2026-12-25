@@ -8,17 +8,18 @@
 //   scan.mjs main [--record]                    the known holes of the commit that is checked out, against known-holes.json, and with GitHub's token the reviewers' marks of the last 100 merges. Exit 1: a hole that
 //                                               is not in the file, or a rule that the marks say must change. --record writes the file. For a repository that is checked out elsewhere, with its list here:
 //                                               main --root <folder> --repository <owner/name> --list <file>
+//   scan.mjs tools --to <folder>                puts the scanners there, each checked against its pin: the workflow scan-tools keeps them in GitHub's cache
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanHidden } from './lib/hidden.mjs';
 import { scanKeys } from './lib/keys.mjs';
-import { countMarks, dueOf, reviewsOf } from './lib/marks.mjs';
+import { countMarks, deadJobsOf, dueOf, reviewsOf } from './lib/marks.mjs';
 import { calledHoles, goMatters, readLocks, sameHole, sayHole, scanPackages } from './lib/packages.mjs';
 import { couldNot, say } from './lib/report.mjs';
-import { blob, failed, git, gitText, reasonOf, run, ScanError, treeOf, withTemp, writeFiles } from './lib/run.mjs';
+import { blob, failed, git, gitText, reasonOf, retried, run, ScanError, treeOf, withTemp, writeFiles } from './lib/run.mjs';
 import { judge, settingsOf } from './lib/settings.mjs';
-import { govulncheck, tool } from './lib/tools.mjs';
+import { govulncheck, keepTools, tool } from './lib/tools.mjs';
 import { scanWorkflows } from './lib/workflows.mjs';
 
 export const HOME = dirname(fileURLToPath(import.meta.url));
@@ -72,11 +73,15 @@ export async function scan({ root, home = HOME, base, head, tools = (name) => to
   const settings = settingsOf(home, folder && (after.has(allowed) ? blob(root, after.get(allowed)).toString('utf8') : '[]'));
   const found = [];
   const broken = [];
-  const part = async (fn) => {
+  // the scanners that the machine or the network kept from their work
+  const dead = [];
+  retried.length = 0;
+  const part = async (fn, scanner) => {
     try {
       for (const f of await fn()) found.push(f);
     } catch (e) {
-      broken.push(reasonOf(e));
+      if (scanner && e.killed) dead.push({ scanner, reason: reasonOf(e) });
+      else broken.push(reasonOf(e));
     }
   };
   let named = null;
@@ -84,8 +89,8 @@ export async function scan({ root, home = HOME, base, head, tools = (name) => to
     const keys = scanKeys({ ...at, home: HOME, program: await tools('gitleaks') });
     named = keys.named;
     return keys.found;
-  });
-  await part(async () => scanWorkflows({ ...at, ...settings, program: await tools('zizmor') }));
+  }, 'gitleaks');
+  await part(async () => scanWorkflows({ ...at, ...settings, program: await tools('zizmor') }), 'zizmor');
   await part(() => scanHidden({ ...at, ...settings }));
   await part(() => scanChanged({ ...at, ...settings }));
   let packages = { news: [], left: 0, unread: [], broken: [] };
@@ -98,12 +103,12 @@ export async function scan({ root, home = HOME, base, head, tools = (name) => to
   // and a reason in allowed.json is not shown when a key is in that file
   const quiet = (f) => (f.why && (!named || found.some((k) => k.check === 'keys' && k.file === allowed)) ? { ...f, why: 'its reason is not shown, since allowed.json may hold a key' } : f);
   const judged = judge(found, settings).map(sayable).map(quiet);
-  const blocks = say({ judged, news: packages.news.map(sayable), left: packages.left, unread: packages.unread, broken: [...broken, ...packages.broken], passed: `${gitText(root, ['rev-list', '--count', at.head, `^${at.main}`])} commits` }, out);
-  return broken.length + packages.broken.length > 0 ? 2 : blocks > 0 ? 1 : 0;
+  const blocks = say({ judged, news: packages.news.map(sayable), left: packages.left, unread: packages.unread, broken: [...broken, ...packages.broken], dead, retried, passed: `${gitText(root, ['rev-list', '--count', at.head, `^${at.main}`])} commits` }, out);
+  return dead.length + broken.length + packages.broken.length > 0 ? 2 : blocks > 0 ? 1 : 0;
 }
 
 // The known holes of a commit of main. One is new when known-holes.json does not have it.
-export async function scanMain({ root, home = HOME, list = join(home, 'known-holes.json'), repository, record = false, log = console.log, now = new Date(), read, reviews, env = process.env }) {
+export async function scanMain({ root, home = HOME, list = join(home, 'known-holes.json'), repository, record = false, log = console.log, now = new Date(), read, reviews, deadJobs, env = process.env }) {
   const commit = commitOf(root, 'HEAD');
   const holes = read ? await read(commit) : await holesOf(root, commit);
   const known = existsSync(list) ? JSON.parse(readFileSync(list, 'utf8')).holes : [];
@@ -127,28 +132,47 @@ export async function scanMain({ root, home = HOME, list = join(home, 'known-hol
   for (const l of lines) log(l);
   for (const k of gone) log(`OVER ${k.name} ${k.ids[0]}: main does not have it any more, so its line in ${basename(list)} can go`);
   log(`pr-scan main${of}: ${lines.length} known holes were published since the list was written, ${known.length - gone.length} on the list are still there, ${gone.length} are over`);
-  const due = await marksDue({ root, home, log, reviews, env: repository ? { ...env, GITHUB_REPOSITORY: repository } : env });
+  const due = await marksDue({ root, home, log, reviews, deadJobs, env: repository ? { ...env, GITHUB_REPOSITORY: repository } : env });
   if (env.GITHUB_STEP_SUMMARY) {
     const part = (title, all, end) => (all.length > 0 ? `### ${title}${repository ? `, in ${repository}` : ''}\n\n${all.map((l) => `- ${l.replace(/[\\|`<>[\]*_]/g, (c) => `\\${c}`)}`).join('\n')}\n\n${end}\n\n` : '');
-    writeFileSync(env.GITHUB_STEP_SUMMARY, `${part('Known holes published since the list was written', lines, 'Take a version without the hole, or write it down with `scan.mjs main --record` and a reason.')}${part('Rules that the reviewers\' marks say must change', due, 'The change is one line of `settings.json`.')}`, { flag: 'a' });
+    writeFileSync(env.GITHUB_STEP_SUMMARY, `${part('Known holes published since the list was written', lines, 'Take a version without the hole, or write it down with `scan.mjs main --record` and a reason.')}${part('What the last 100 merges say must change', due, 'A rule is one line of `settings.json`. A scanner that did not finish is a cause to repair, and no rule to change.')}`, { flag: 'a' });
   }
   return lines.length > 0 || due.length > 0 ? 1 : 0;
 }
 // When main got the scan: the pull requests that were merged before that day have no marks.
 const startOf = (root) => Number(gitText(root, ['log', '--first-parent', '--diff-filter=A', '--format=%ct', 'HEAD', '--', `:(glob)**/${HOME.split('/').pop()}/scan.mjs`]).split('\n').pop() || Infinity) * 1000;
-async function marksDue({ root, home, log, reviews, env }) {
+// The name of the scan's job at GitHub, in the repository that is read.
+function checkNameOf(root) {
+  const tree = treeOf(root, 'HEAD');
+  const folder = folderOf(tree);
+  return folder && tree.has(`${folder}/settings.json`) ? JSON.parse(blob(root, tree.get(`${folder}/settings.json`)).toString('utf8')).checkName : undefined;
+}
+async function deadDue({ root, log, deadJobs, env }) {
+  const check = checkNameOf(root);
+  if (!check) return [];
+  const pulls = await (deadJobs ?? deadJobsOf)(env, check);
+  if (pulls === null) {
+    log('NOT CHECKED how often a scanner did not finish: GitHub did not give the jobs');
+    return [];
+  }
+  log(`DID NOT FINISH ${pulls.length} jobs of the scan were red in the last 100 merges because a scanner did not finish${pulls.length > 0 ? ` (pull requests ${[...new Set(pulls)].join(', ')})` : ''}`);
+  return pulls.length > 1 ? [`a scanner did not finish in ${pulls.length} jobs of the last 100 merges: its cause is to be repaired, not the rule`] : [];
+}
+async function marksDue({ root, home, log, reviews, deadJobs, env }) {
   if (!reviews && !(env.GITHUB_TOKEN && env.GITHUB_REPOSITORY)) return [];
+  const unfinished = await deadDue({ root, log, deadJobs: deadJobs ?? (reviews ? async () => [] : undefined), env });
   const pulls = await (reviews ?? reviewsOf)(env);
   if (pulls === null) {
     log("NOT CHECKED the reviewers' marks: GitHub did not give the reviews");
-    return [];
+    return unfinished;
   }
   const marks = countMarks(pulls);
   const start = startOf(root);
   for (const [rule, n] of marks) log(`MARKS ${rule}: ${n.right} right, ${n.wrong} wrong in the last 100 merges`);
   const due = dueOf(marks, settingsOf(home), pulls.length >= 100 && pulls.every((p) => p.merged > start));
   for (const d of due) log(`RULE ${d}`);
-  return due;
+  for (const d of unfinished) log(`REPAIR ${d}`);
+  return [...unfinished, ...due];
 }
 export async function holesOf(root, commit, { osv = () => tool(HOME, 'osv-scanner'), vulncheck = () => govulncheck(HOME) } = {}) {
   const { holes } = readLocks({ root, commit, program: await osv() });
@@ -162,7 +186,7 @@ function options(args) {
   for (let i = 0; i < args.length; i++) {
     const name = args[i].replace(/^--/, '');
     if (['record', 'own'].includes(name) && args[i].startsWith('--')) o[name] = true;
-    else if (['base', 'head', 'root', 'list', 'repository'].includes(name) && args[i].startsWith('--') && args[i + 1]) o[name] = args[++i];
+    else if (['base', 'head', 'root', 'list', 'repository', 'to'].includes(name) && args[i].startsWith('--') && args[i + 1]) o[name] = args[++i];
     else throw new ScanError(`unknown argument ${args[i].slice(0, 40)}`);
   }
   return o;
@@ -177,6 +201,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     if (command === 'pr') process.exitCode = (o.own ? null : judgedByMain(range(root, o))) ?? await scan({ root, base: o.base, head: o.head });
     else if (command === 'needs-go') console.log(`go=${goMatters(range(root, o))}`);
     else if (command === 'main') process.exitCode = await scanMain({ root, record: o.record, list: o.list, repository: o.repository });
+    else if (command === 'tools' && o.to) console.log(`checked and kept: ${(await keepTools(HOME, o.to)).join(', ')}`);
     else throw new ScanError(`unknown command ${command.slice(0, 40)}`);
   } catch (e) {
     // what needs-go prints is a step's output, so its reason goes to the log beside it

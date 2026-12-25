@@ -43,12 +43,18 @@ const ageOf = (days) => (days === null ? 'age unknown' : days < 1 ? 'published t
 export const newsLine = (p) => `NEW PACKAGE ${plain(p.name)} ${plain(p.version)} (${p.ecosystem}, ${plain(p.file)}): Scorecard ${p.mark === null ? 'has no mark for it' : `${p.mark} of 10`}, ${ageOf(p.days)}`;
 
 // What could not be checked: the pull request is stopped, and this says why.
-export function couldNot(reasons, { log = console.log, env = process.env } = {}) {
+// A scanner that the machine ended is named with a title of its own, which the daily read counts over the last 100 merges.
+export const DEAD = 'pr-scan: a scanner did not finish';
+const REPEAT = 'The cause was the machine or the network and not this change: a repeat of the job is enough.';
+export const deadLine = (d) => `${d.scanner} did not run to its end, also at the second try: ${d.reason}. ${REPEAT}`;
+export function couldNot(reasons, { log = console.log, env = process.env, dead = [] } = {}) {
+  for (const d of dead) log(`DID NOT FINISH ${plain(deadLine(d))}`);
+  if (env.GITHUB_ACTIONS === 'true') for (const d of dead) log(`::error title=${inProperty(DEAD)}::${inCommand(plain(deadLine(d)))}`);
   for (const r of reasons) log(`pr-scan could not check this: ${plain(r)}`);
   if (env.GITHUB_ACTIONS === 'true') for (const r of reasons) log(`::error title=pr-scan::could not check this pull request: ${inCommand(plain(r))}`);
 }
 
-export function say({ judged: all, news = [], left = 0, unread = [], broken = [], passed }, { log = console.log, env = process.env } = {}) {
+export function say({ judged: all, news = [], left = 0, unread = [], broken = [], dead = [], retried = [], passed }, { log = console.log, env = process.env } = {}) {
   // what blocks stands first, so none of it is left out before the last report is
   const judged = all.slice(0, MOST);
   const more = all.length - judged.length;
@@ -60,8 +66,11 @@ export function say({ judged: all, news = [], left = 0, unread = [], broken = []
   for (const p of news) log(newsLine(p));
   if (left > 0) log(`${left} more new versions were not looked up`);
   for (const u of unread) log(`NOT CHECKED ${plain(u)}`);
-  couldNot(broken, { log, env });
-  const end = `${broken.length > 0 ? 'not everything could be checked, ' : ''}${blocks.length > 0 ? `${blocks.length} to fix before this can merge, ${reports.length} reported` : `nothing${broken.length > 0 ? ' of the rest' : ''} blocks, ${reports.length} reported`}`;
+  for (const r of retried) log(`SECOND TRY ${plain(r)}`);
+  couldNot(broken, { log, env, dead });
+  if (dead.length + retried.length > 0) log(`scanners that did not finish in this run: ${dead.length}; that were started a second time: ${retried.length}`);
+  const missing = broken.length + dead.length > 0;
+  const end = `${missing ? 'not everything could be checked, ' : ''}${blocks.length > 0 ? `${blocks.length} to fix before this can merge, ${reports.length} reported` : `nothing${missing ? ' of the rest' : ''} blocks, ${reports.length} reported`}`;
   log(`pr-scan: ${end}${passed ? ` (${passed})` : ''}`);
   if (env.GITHUB_ACTIONS === 'true') {
     // GitHub shows ten of each kind of a step on the pull request's lines; the log and the summary have all
@@ -70,7 +79,8 @@ export function say({ judged: all, news = [], left = 0, unread = [], broken = []
   if (env.GITHUB_STEP_SUMMARY) {
     const rows = judged.map((f) => `| ${f.blocks ? '**blocks**' : 'report'} | ${inTable(idOf(f))} | ${inTable(place(f))} | ${inTable(`${what(f)}${f.note ? `, ${f.note}` : ''}${f.why ? `; allowed: ${f.why}` : ''}`)} |`);
     const cards = news.map((p) => `| ${inTable(p.name)} ${inTable(p.version)} | ${p.mark ?? 'none'} | ${ageOf(p.days)} | ${inTable(p.file)} |`);
-    appendFileSync(env.GITHUB_STEP_SUMMARY, ['### The scan of this pull request', '', `${end[0].toUpperCase()}${end.slice(1)}.`, '', ...broken.map((r) => `**Could not check:** ${inTable(r)}\n`),
+    appendFileSync(env.GITHUB_STEP_SUMMARY, ['### The scan of this pull request', '', `${end[0].toUpperCase()}${end.slice(1)}.`, '', ...dead.map((d) => `**Did not finish:** ${inTable(deadLine(d))}\n`), ...broken.map((r) => `**Could not check:** ${inTable(r)}\n`),
+      ...(dead.length + retried.length > 0 ? [`Scanners that did not finish in this run: ${dead.length}. Started a second time: ${retried.length}${retried.length > 0 ? ` (${inTable(retried.join('; '))})` : ''}.`, ''] : []),
       ...(rows.length ? ['| | Rule | Where | What |', '|---|---|---|---|', ...rows, ''] : []),
       ...(more > 0 ? [`${more} more lines are not shown.`, ''] : []),
       ...(reports.length ? ['The reviewer marks each reported line right or wrong, in the review: `Scan right: <rule> <where>` or `Scan wrong: <rule> <where>`.', ''] : []),

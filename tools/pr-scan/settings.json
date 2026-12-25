@@ -1,4 +1,5 @@
 {
+  "checkName": "Scan of the pull request / Keys, actions, hidden characters and packages",
   "testFiles": [
     "(^|/)(tests?|testdata|fixtures?|evals)/",
     "_test\\.go$",

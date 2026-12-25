@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { lineOf, say } from '../lib/report.mjs';
+import { DEAD, lineOf, say } from '../lib/report.mjs';
 import { judge, settingsOf } from '../lib/settings.mjs';
-import { tool } from '../lib/tools.mjs';
+import { keepTools, tool } from '../lib/tools.mjs';
 import { reasonOf, ScanError } from '../lib/run.mjs';
 import { buzzKey, cli, HOME, program, repo, scanned } from './kit.mjs';
 
@@ -171,16 +172,57 @@ test('a scanner that the machine ends is said to be killed, what the others foun
   const lines = (s) => s.lines.filter((l) => /^(BLOCKS|NOT CHECKED|pr-scan)/.test(l)).map((l) => l.replace(/ \(commit.*?\)| \(1 commits\)/, ''));
   const zizmor = await scanned(r, { tools: (n) => (n === 'osv-scanner' ? dead : but('zizmor', dead)(n)) });
   assert.equal(zizmor.code, 2);
-  assert.deepEqual(lines(zizmor), ['BLOCKS keys/buzz-private-key docs/a.txt:1: a key (buzz-private-key)', 'NOT CHECKED the lock files: OSV-Scanner could not read the lock files (killed, probably out of memory)', 'pr-scan could not check this: zizmor could not read the workflow files (killed, probably out of memory)', 'pr-scan: not everything could be checked, 1 to fix before this can merge, 0 reported']);
-  assert.match(zizmor.summary, /^\*\*Could not check:\*\* zizmor could not read the workflow files \(killed, probably out of memory\)$/m);
-  assert.ok(zizmor.lines.includes('::error title=pr-scan::could not check this pull request: zizmor could not read the workflow files (killed, probably out of memory)'));
+  assert.deepEqual(lines(zizmor), ['BLOCKS keys/buzz-private-key docs/a.txt:1: a key (buzz-private-key)', 'NOT CHECKED the lock files: OSV-Scanner could not read the lock files (killed, probably out of memory)', 'pr-scan: not everything could be checked, 1 to fix before this can merge, 0 reported']);
+  const why = 'zizmor did not run to its end, also at the second try: zizmor could not read the workflow files (killed, probably out of memory). The cause was the machine or the network and not this change: a repeat of the job is enough.';
+  for (const l of [`DID NOT FINISH ${why}`, `::error title=${DEAD.replace(':', '%3A')}::${why}`, 'SECOND TRY zizmor: zizmor could not read the workflow files (killed, probably out of memory)', 'scanners that did not finish in this run: 1; that were started a second time: 1']) assert.ok(zizmor.lines.includes(l), l);
+  assert.ok(zizmor.summary.includes(`**Did not finish:** ${why}\n`));
+  assert.match(zizmor.summary, /^Scanners that did not finish in this run: 1\. Started a second time: 1 \(zizmor: /m);
   const gitleaks = await scanned(r, { tools: (n) => (n === 'osv-scanner' ? dead : but('gitleaks', dead)(n)) });
   assert.equal(gitleaks.code, 2);
-  assert.ok(gitleaks.lines.includes('pr-scan could not check this: gitleaks could not read the commits (killed, probably out of memory)'));
+  assert.ok(gitleaks.lines.some((l) => l.startsWith('DID NOT FINISH gitleaks did not run to its end, also at the second try: gitleaks could not read the commits (killed, probably out of memory).')));
   assert.equal(gitleaks.blocks.length, 1, 'the action that is not pinned');
   const cut = await scanned(r, { tools: (n) => (n === 'osv-scanner' ? program(r, 'cut', "console.log('{\"results\": [');process.exit(1)") : tool(HOME, n)) });
   assert.equal(cut.code, 1);
   assert.ok(cut.lines.includes('NOT CHECKED the lock files: OSV-Scanner gave an answer that is cut off, or that is no JSON'));
+});
+
+test('a scanner that ended once is started again, and its second answer counts; one that cannot be fetched is named as the machine\'s; a file that no try can read is started once', async (t) => {
+  const r = repo(t);
+  r.commit({ 'docs/a.txt': `${buzzKey(7)}\n`, '.github/workflows/a.yml': 'on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: a/b@v1\n' });
+  const real = { gitleaks: await tool(HOME, 'gitleaks'), zizmor: await tool(HOME, 'zizmor') };
+  const starts = (name, how) => join(r.root, '.git', `${name}-${how}`);
+  const once = (name, how) => program(r, `once-${name}-${how}`, `const fs = require('fs'); const at = ${JSON.stringify(starts(name, how))}; fs.appendFileSync(at, 'x'); if (fs.readFileSync(at, 'utf8') === 'x') { ${how === 'killed' ? "process.kill(process.pid, 'SIGKILL')" : `process.exit(${how})`} } const s = require('child_process').spawnSync(${JSON.stringify(real[name])}, process.argv.slice(2), { stdio: 'inherit' }); process.exit(s.status);`);
+  for (const how of ['killed', '101']) {
+    const s = await scanned(r, { tools: (n) => once(n, how) });
+    assert.equal(s.code, 1, s.all);
+    assert.deepEqual(s.blocks.map((l) => l.split(' ')[1]), ['keys/buzz-private-key', 'workflows/unpinned-uses']);
+    assert.ok(s.lines.includes('scanners that did not finish in this run: 0; that were started a second time: 2'), s.all);
+  }
+  const gone = await scanned(r, { tools: (n) => { if (n === 'gitleaks') throw Object.assign(new ScanError('could not fetch it (HTTP 503)'), { killed: true }); return real[n]; } });
+  assert.equal(gone.code, 2);
+  assert.ok(gone.lines.some((l) => /^DID NOT FINISH gitleaks .*could not fetch it \(HTTP 503\)\. The cause was the machine or the network/.test(l)));
+  const other = repo(t);
+  other.commit({ '.github/workflows/a.yml': 'on: [push\n' });
+  const bad = await scanned(other);
+  assert.equal(bad.code, 2);
+  assert.equal(/DID NOT FINISH|SECOND TRY|a repeat of the job/.test(bad.all), false, 'the workflow is the cause, and a repeat would not help');
+});
+
+test('a scanner that is kept is used when it is the pinned one, and is not when it is another', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pr-scan-kept-'));
+  const before = { tools: process.env.PR_SCAN_TOOLS, cache: process.env.PR_SCAN_CACHE };
+  t.after(() => {
+    for (const [name, v] of [['PR_SCAN_TOOLS', before.tools], ['PR_SCAN_CACHE', before.cache]]) if (v === undefined) delete process.env[name]; else process.env[name] = v;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const { version } = JSON.parse(readFileSync(join(HOME, 'tools.json'), 'utf8')).gitleaks;
+  const mine = await tool(HOME, 'gitleaks');
+  assert.deepEqual((await keepTools(HOME, join(dir, 'kept'))).sort(), ['gitleaks', 'osv-scanner', 'zizmor']);
+  process.env.PR_SCAN_TOOLS = join(dir, 'kept');
+  const kept = join(dir, 'kept', `gitleaks-${version}`, 'gitleaks');
+  assert.equal(await tool(HOME, 'gitleaks'), kept);
+  writeFileSync(kept, '#!/bin/sh\nexit 0\n');
+  assert.equal(await tool(HOME, 'gitleaks'), mine, 'another program in the kept folder is passed over');
 });
 
 test('without a word from gitleaks no long name is shown, and a reason is not shown when a key is in allowed.json', async (t) => {

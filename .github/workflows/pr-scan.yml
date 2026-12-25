@@ -25,6 +25,7 @@ jobs:
     env:
       # the branch's own head, never the merge commit GitHub makes for the run
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PR_SCAN_TOOLS: ${{ github.workspace }}/pr-scan-tools
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -43,6 +44,13 @@ jobs:
           if [ -z "$(git ls-tree --name-only "$from" tools/pr-scan/scan.mjs)" ]; then from="$HEAD_SHA"; fi
           mkdir "$RUNNER_TEMP/main"
           GIT_INDEX_FILE="$RUNNER_TEMP/main.index" git --work-tree="$RUNNER_TEMP/main" checkout --quiet "$from" -- tools/pr-scan
+      # The scanners, as the workflow scan-tools keeps them. The scan checks each against its pin, and fetches one that is not here.
+      - name: Take the kept scanners
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: pr-scan-tools
+          key: pr-scan-tools-${{ hashFiles('tools/pr-scan/tools.json') }}
+          restore-keys: pr-scan-tools-
       - name: Scan
         run: node "$RUNNER_TEMP/main/tools/pr-scan/scan.mjs" --head "$HEAD_SHA"
       # Last, since these are the pull request's own code. They run in a folder of their own too, with the workflows, which one of them reads.

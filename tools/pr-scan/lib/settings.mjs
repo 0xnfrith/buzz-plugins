@@ -29,11 +29,11 @@ export function settingsOf(home, allowedText) {
 
 const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 // What becomes of each thing found: it blocks, it is reported, or its rule is dropped. A key in a test file is reported and never blocks, whatever its kind, and under a name of its own: such a value is mostly made up,
-// and what reviewers say of it is no word on the same kind of key elsewhere. What allowed.json names is reported too, with its reason. A file that starts the scan stands before everything else.
+// and what reviewers say of it is no word on the same kind of key elsewhere. What allowed.json names is reported too, with its reason. A file that starts the scan stands before everything else, and what the scan could not read before the other reports.
 export function judge(found, settings) {
   return found.filter((f) => !settings.dropped(f.check, f.rule)).map((f) => {
     if (f.check === 'keys' && settings.testFiles.test(f.file)) return { ...f, check: 'keys-in-tests', blocks: false };
     const pass = settings.allowed.find((a) => a.check === f.check && a.rule === f.rule && a.file === f.file);
     return { ...f, blocks: settings.blocks(f.check, f.rule) && !pass, ...(pass ? { why: pass.why } : {}) };
-  }).filter((f) => !settings.dropped(f.check, f.rule)).sort((a, b) => Number(b.first ?? false) - Number(a.first ?? false) || Number(b.blocks) - Number(a.blocks) || order(`${a.check}/${a.rule}/${a.file}`, `${b.check}/${b.rule}/${b.file}`) || (a.line ?? 0) - (b.line ?? 0));
+  }).filter((f) => !settings.dropped(f.check, f.rule)).sort((a, b) => Number(b.first ?? false) - Number(a.first ?? false) || Number(b.blocks) - Number(a.blocks) || Number(b.rule.startsWith('unread-')) - Number(a.rule.startsWith('unread-')) || order(`${a.check}/${a.rule}/${a.file}`, `${b.check}/${b.rule}/${b.file}`) || (a.line ?? 0) - (b.line ?? 0));
 }

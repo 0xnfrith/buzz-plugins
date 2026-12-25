@@ -12,13 +12,25 @@ export const reasonOf = (e) => (e instanceof ScanError ? e.message : `an error i
 
 export function run(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, { maxBuffer: 1 << 30, ...opts, env: { ...process.env, ...opts.env } });
-  if (r.error) throw new ScanError(`${basename(cmd)} ${r.pid ? 'was stopped' : 'did not start'} (${r.error.code ?? 'unknown'})`);
+  if (r.error) throw Object.assign(new ScanError(`${basename(cmd)} ${r.pid ? 'was stopped' : 'did not start'} (${r.error.code ?? 'unknown'})`), { killed: true });
   // a program that the machine ended has no exit code of its own: -1 is none that a scanner says something with
   const by = r.signal ?? (r.status === 137 ? 'SIGKILL' : null);
   return { code: by ? -1 : r.status, how: by === 'SIGKILL' ? 'killed, probably out of memory' : by ? `ended by ${by}` : `exit ${r.status}`, stdout: r.stdout, stderr: r.stderr };
 }
 // The error for a program that did not do its work, with how it ended.
 export const failed = (what, r) => Object.assign(new ScanError(`${what} (${r.how})`), { killed: r.code === -1 });
+// The scanners that ended without doing their work and were started once more, in this run.
+export const retried = [];
+// A scanner that the machine ended, or that did not start, is started once more: only a second time is an answer. An error with `killed` is one of the machine; `again` marks one that may be, and every other one would come again.
+export function twice(scanner, fn) {
+  try {
+    return fn();
+  } catch (e) {
+    if (!e.killed && !e.again) throw e;
+    retried.push(`${scanner}: ${reasonOf(e)}`);
+    return fn();
+  }
+}
 // A scanner's answer. One that is cut off is no answer.
 export function jsonOf(text, who) {
   try {

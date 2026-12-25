@@ -3,7 +3,7 @@
 // the file and the line are used.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { blobsOf, failed, git, isMedia, jsonOf, run, ScanError, textOf, treeOf, withTemp } from './run.mjs';
+import { blobsOf, failed, git, isMedia, jsonOf, run, ScanError, textOf, treeOf, twice, withTemp } from './run.mjs';
 
 export const MESSAGE = 'the message of a commit';
 // gitleaks has rules that look at a file's name too: these names keep their ending, and every other text gets a name that is on no list
@@ -51,7 +51,7 @@ export function scanKeys({ root, home, base, main = base, head, program, most = 
     ...messages.map((m) => ({ file: MESSAGE, commit: m.slice(0, m.indexOf('\n')), old: [], text: m.slice(m.indexOf('\n') + 1) })),
     { names: true, old: [], text: files.map((w) => w.file.replace(/\s/g, ' ')).join('\n') },
   ];
-  const hits = read({ items, home, program });
+  const hits = twice('gitleaks', () => read({ items, home, program }));
   if (hits.length > most) throw new ScanError(`gitleaks named ${hits.length} doubtful values, and ${most} are the most this scan compares with what main has: take the generated text out of the commits`);
   const known = hits.length > 0 ? linesOfMain(root, base, head) : new Set();
   const seen = new Map();
@@ -95,7 +95,7 @@ function read({ items, home, program }) {
     const report = join(dir, 'report.json');
     // it reads an empty folder's settings and none of the pull request's: the ignore file is looked for in `dir`, where there is none
     const r = run(program, ['dir', '--redact=100', '--no-banner', '--no-color', '--log-level=info', '--exit-code=0', '--ignore-gitleaks-allow', `--gitleaks-ignore-path=${dir}`, `--config=${join(home, 'gitleaks.toml')}`, '--report-format=json', `--report-path=${report}`, folder], { cwd: dir });
-    if (r.code !== 0 || /(^|\s)(ERR|FTL)(\s|$)/m.test(r.stderr.toString('utf8')) || !existsSync(report)) throw failed('gitleaks could not read the commits', r);
+    if (r.code !== 0 || /(^|\s)(ERR|FTL)(\s|$)/m.test(r.stderr.toString('utf8')) || !existsSync(report)) throw Object.assign(failed('gitleaks could not read the commits', r), { again: true });
     const all = jsonOf(readFileSync(report, 'utf8'), 'gitleaks') ?? [];
     if (!all.some((x) => basename(x.File) === 'canary.txt')) throw new ScanError('gitleaks did not find the made-up key that it is given each time');
     return all.filter((x) => basename(x.File) !== 'canary.txt').map((x) => ({ item: items[Number.parseInt(basename(x.File), 10)], rule: x.RuleID, from: x.StartLine - EMPTY, to: Math.max(x.StartLine, x.EndLine) - EMPTY }));
