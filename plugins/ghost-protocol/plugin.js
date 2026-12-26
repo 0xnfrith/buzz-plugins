@@ -5688,11 +5688,16 @@ function threadOf(event) {
 	}
 	return reply ? root ?? reply : void 0;
 }
-/** What a thread can start with: a message, one of the older kind, or a forum post. Asked for with the root's id, because a relay can search for seconds for an id asked for alone. */
+/** What a thread can start with: every kind Buzz shows as a row in a channel, and a forum's posts and comments. Asked for with the root's id, because a relay can search for seconds for an id asked for alone. */
 var ROOT_KINDS = [
 	9,
 	40002,
-	45001
+	40008,
+	40099,
+	45001,
+	45003,
+	48100,
+	48103
 ];
 /** The messages of a thread the agent may read, for the delivery's thread context; undefined when they could not be read. */
 async function threadEvents(delivery, root) {

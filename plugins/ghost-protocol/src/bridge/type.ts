@@ -33,8 +33,8 @@ export function threadOf(event: RelayEvent): string | undefined {
   return reply ? (root ?? reply) : undefined;
 }
 
-/** What a thread can start with: a message, one of the older kind, or a forum post. Asked for with the root's id, because a relay can search for seconds for an id asked for alone. */
-const ROOT_KINDS = [9, 40002, 45001];
+/** What a thread can start with: every kind Buzz shows as a row in a channel, and a forum's posts and comments. Asked for with the root's id, because a relay can search for seconds for an id asked for alone. */
+const ROOT_KINDS = [9, 40002, 40008, 40099, 45001, 45003, 48100, 48103];
 
 /** The messages of a thread the agent may read, for the delivery's thread context; undefined when they could not be read. */
 export async function threadEvents(delivery: Delivery, root: string): Promise<RelayEvent[] | undefined> {
