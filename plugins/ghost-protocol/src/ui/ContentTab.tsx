@@ -5,11 +5,11 @@
 // (src/content/session.ts).
 import type { Relay, TabAgent } from "../agents.d";
 import type { Host } from "../buzz";
-import { cancelOrder, getMachine, mediaLink, PLATFORMS, socialsLink, uploadLink, type Machine, type Platform } from "../content/api";
+import { cancelOrder, getMachine, mediaLink, PLATFORMS, socialsLink, uploadLink, type Machine, type Others, type Platform } from "../content/api";
 import { canCancel, CANCEL, cancelFailure, cancelScreen } from "../content/cancel";
 import { mediaOrigin, NOT_STARTED, sessionDeps, type MachineDeps } from "../content/machine";
 import { objectKey, pickVideo, readListing, safeName, sizeText, uploadFile, type Folder, type MediaFile } from "../content/media";
-import { changeSenders, SENDERS, short, withoutSender } from "../content/senders";
+import { changeOthers, changeSenders, connectorName, personOf, SENDERS, short, turned, withConnector, withoutPerson, withoutSender, withPerson, type Next } from "../content/senders";
 import { withSession } from "../content/session";
 import { communityOf } from "../content/stage";
 import type { ContentStore } from "../content/store";
@@ -222,7 +222,15 @@ export function createContentTab(deps: ContentTabDeps) {
         </section>
 
         {(machine?.state === "starting" || machine?.state === "running") && machine.senders.length > 0 && viewer !== undefined && (
-          <Senders call={call} pubkey={pubkey} owner={viewer} senders={machine.senders} onMachine={setMachine} />
+          <section className="gp-create" aria-label={SENDERS.title} data-gp="senders">
+            <h3 className="gp-section-title">{SENDERS.title}</h3>
+            <p className="gp-hint">{SENDERS.hint}</p>
+            {machine.others === null ? (
+              <Senders call={call} pubkey={pubkey} owner={viewer} senders={machine.senders} product={machineProduct(agent, store, machine)} onMachine={setMachine} />
+            ) : (
+              <OtherPeople call={call} pubkey={pubkey} owner={viewer} others={machine.others} product={machineProduct(agent, store, machine)} onMachine={setMachine} />
+            )}
+          </section>
         )}
 
         <section className="gp-create" aria-label="Claude">
@@ -238,8 +246,10 @@ export function createContentTab(deps: ContentTabDeps) {
 
   type Call = <T>(run: (token: string, api: Parameters<typeof getMachine>[0]) => Promise<T>) => Promise<T>;
 
-  /** Who may give the machine work: the owner and their own agents, and whoever the owner added before, each with a Remove. Each change is the whole list, made from what Megatech holds at that moment. */
-  function Senders({ call, pubkey, owner, senders, onMachine }: { call: Call; pubkey: string; owner: string; senders: readonly string[]; onMachine: (machine: Machine) => void }) {
+  type ListProps = Readonly<{ call: Call; pubkey: string; owner: string; product: Product | undefined; onMachine: (machine: Machine) => void }>;
+
+  /** The list of an order service that knows no switch: whoever the owner added before, each with a Remove. Each change is the whole list, made from what Megatech holds at that moment. */
+  function Senders({ call, pubkey, owner, product, senders, onMachine }: ListProps & Readonly<{ senders: readonly string[] }>) {
     const [busy, setBusy] = React.useState(false);
     const [problem, setProblem] = React.useState("");
     // One removal: the list is read again first, so that a change made elsewhere is never written over from an older copy.
@@ -253,30 +263,156 @@ export function createContentTab(deps: ContentTabDeps) {
     };
     const others = senders.filter((key) => key !== owner);
     return (
-      <section className="gp-create" aria-label={SENDERS.title} data-gp="senders">
-        <h3 className="gp-section-title">{SENDERS.title}</h3>
-        <p className="gp-hint">{SENDERS.hint}</p>
-        {others.length > 0 && (
+      <>
+        <p className="gp-hint">{SENDERS.byWord}</p>
+        {others.length > 0 && <p className="gp-hint">{SENDERS.before(product)}</p>}
+        <People keys={others} busy={busy} remove={remove} />
+        <Problem text={problem} />
+      </>
+    );
+  }
+
+  /** The owner's switch "Other people may talk to my agent", the people, and the connectors opened for them. What gives more is asked first, and Buzz signs for it; what takes away is done at once. */
+  function OtherPeople({ call, pubkey, owner, product, others, onMachine }: ListProps & Readonly<{ others: Others }>) {
+    const [draft, setDraft] = React.useState("");
+    // The question that is up: nothing that gives more is sent before the owner says yes to it.
+    const [asking, setAsking] = React.useState<{ what: "on" } | { what: "add"; key: string } | { what: "open"; name: string } | undefined>(undefined);
+    const [busy, setBusy] = React.useState(false);
+    const [problem, setProblem] = React.useState("");
+    const change = (make: (current: Others) => Next) => {
+      setBusy(true);
+      setProblem("");
+      call((token, api) => changeOthers(host, api, token, owner, pubkey, make))
+        .then((machine) => {
+          onMachine(machine);
+          setAsking(undefined);
+          setDraft("");
+        })
+        .catch((error: unknown) => setProblem(messageOf(error)))
+        .finally(() => setBusy(false));
+    };
+    const ask = () => {
+      const person = personOf(others, owner, pubkey, draft);
+      setProblem(person.ok ? "" : person.problem);
+      if (person.ok) setAsking({ what: "add", key: person.key });
+    };
+    const turnedOn = others.on || others.paused;
+    // Where it can't be turned on, and never was, there is nothing to show.
+    if (!others.available && !turnedOn && others.people.length === 0) return null;
+    const question = (text: string, yes: string, make: () => (current: Others) => Next) => (
+      <div role="group" aria-label={SENDERS.switch} data-gp="sender-ask">
+        <p className="gp-hint">{text}</p>
+        <div className="gp-row">
+          <button type="button" className="gp-button" data-gp="sender-yes" disabled={busy} onClick={() => change(make())}>
+            {busy ? SENDERS.working : yes}
+          </button>
+          <button type="button" className="gp-button" data-gp="sender-no" disabled={busy} onClick={() => setAsking(undefined)}>
+            {SENDERS.no}
+          </button>
+        </div>
+      </div>
+    );
+    const connectors = [...new Set([...others.seen, ...others.open])];
+    const shut = others.reason === null ? "" : SENDERS.why[others.reason];
+    return (
+      <>
+        <h4 className="gp-subtitle">{SENDERS.switch}</h4>
+        <p className="gp-hint" role="status" data-gp="others-state">
+          {others.paused ? `${SENDERS.paused} ${shut}` : others.on ? SENDERS.on : others.available ? SENDERS.off : `${SENDERS.off} ${shut}`}
+        </p>
+        <p className="gp-hint" data-gp="others-meaning">
+          {SENDERS.meaning(product)} {SENDERS.limits}
+        </p>
+        {turnedOn ? (
+          <div className="gp-row">
+            <button type="button" className="gp-button" data-gp="others-off" disabled={busy} onClick={() => change(turned(false))}>
+              {SENDERS.turnOff}
+            </button>
+          </div>
+        ) : asking?.what === "on" ? (
+          question(SENDERS.meaning(product), SENDERS.turnOnYes, () => turned(true))
+        ) : (
+          others.available && (
+            <div className="gp-row">
+              <button type="button" className="gp-button" data-gp="others-on" disabled={busy} onClick={() => setAsking({ what: "on" })}>
+                {SENDERS.turnOn}
+              </button>
+            </div>
+          )
+        )}
+        {!turnedOn && others.people.length > 0 && <p className="gp-hint">{SENDERS.kept}</p>}
+        {turnedOn && others.people.length === 0 && <p className="gp-hint">{SENDERS.none}</p>}
+        <People keys={others.people} busy={busy} remove={(key) => change(withoutPerson(key))} />
+        {others.on && (asking?.what === "add"
+          ? question(SENDERS.confirmAdd(short(asking.key), product), SENDERS.yes, () => withPerson(owner, pubkey, asking.key))
+          : (
+            <div className="gp-row">
+              <label>
+                {SENDERS.label}{" "}
+                <input type="text" className="gp-input" data-gp="sender-key" autoComplete="off" spellCheck={false} value={draft} placeholder={SENDERS.placeholder} disabled={busy} onChange={(event) => setDraft(event.target.value)} />
+              </label>
+              <button type="button" className="gp-button" data-gp="sender-add" disabled={busy || draft.trim() === ""} onClick={ask}>
+                {SENDERS.add}
+              </button>
+            </div>
+          ))}
+        {turnedOn && (
           <>
-            <p className="gp-hint">{SENDERS.before}</p>
-            <ul className="gp-hint" data-gp="senders-list">
-              {others.map((key) => (
-                <li key={key}>
-                  <code title={key}>{short(key)}</code>{" "}
-                  <button type="button" className="gp-button" data-gp="sender-remove" disabled={busy} aria-label={`${SENDERS.remove} ${short(key)}`} onClick={() => remove(key)}>
-                    {SENDERS.remove}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <h4 className="gp-subtitle">{SENDERS.connectors}</h4>
+            {connectors.length === 0 ? (
+              <p className="gp-hint">{SENDERS.noConnectors}</p>
+            ) : (
+              <ul className="gp-hint" data-gp="others-connectors">
+                {connectors.map((name) => (
+                  <li key={name}>
+                    {connectorName(name)}{" "}
+                    {others.open.includes(name) ? (
+                      <>
+                        ({SENDERS.opened}){" "}
+                        <button type="button" className="gp-button" data-gp="connector-shut" disabled={busy} aria-label={`${SENDERS.shut} ${connectorName(name)}`} onClick={() => change(withConnector(name, false))}>
+                          {SENDERS.shut}
+                        </button>
+                      </>
+                    ) : (
+                      others.on && (
+                        <button type="button" className="gp-button" data-gp="connector-open" disabled={busy} aria-label={`${SENDERS.open}: ${connectorName(name)}`} onClick={() => setAsking({ what: "open", name })}>
+                          {SENDERS.open}
+                        </button>
+                      )
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {asking?.what === "open" && question(SENDERS.confirmOpen(connectorName(asking.name)), SENDERS.openYes, () => withConnector(asking.name, true))}
           </>
         )}
-        {problem !== "" && (
-          <p className="gp-hint gp-problem" role="alert">
-            {problem}
-          </p>
-        )}
-      </section>
+        <Problem text={problem} />
+      </>
+    );
+  }
+
+  function People({ keys, busy, remove }: Readonly<{ keys: readonly string[]; busy: boolean; remove: (key: string) => void }>) {
+    if (keys.length === 0) return null;
+    return (
+      <ul className="gp-hint" data-gp="senders-list">
+        {keys.map((key) => (
+          <li key={key}>
+            <code title={key}>{short(key)}</code>{" "}
+            <button type="button" className="gp-button" data-gp="sender-remove" disabled={busy} aria-label={`${SENDERS.remove} ${short(key)}`} onClick={() => remove(key)}>
+              {SENDERS.remove}
+            </button>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  function Problem({ text }: Readonly<{ text: string }>) {
+    return text === "" ? null : (
+      <p className="gp-hint gp-problem" role="alert">
+        {text}
+      </p>
     );
   }
 

@@ -113,6 +113,23 @@ export type SubscriptionState = "none" | "active" | "ended" | "to_end";
 /** What a cancel answered: the order's state, and what became of its subscription. */
 export type Cancelled = Readonly<{ state: OrderState; subscription: SubscriptionState | null }>;
 export type MachineState = "created" | "starting" | "running" | "removed" | "failed";
+/** Whether other people may talk to the agent, whom the owner picked, and the connectors opened for them. */
+export type Others = Readonly<{
+  /** Whether they are heard now. */
+  on: boolean;
+  /** The owner turned it on, and it does not hold now (`reason`). */
+  paused: boolean;
+  /** Whom the owner picked, kept while it is off. */
+  people: readonly string[];
+  /** The connectors the agent may use for them, and the ones it has used, by the names of their servers. */
+  open: readonly string[];
+  seen: readonly string[];
+  /** The number of this state: a change is made over it and no other. */
+  rev: number;
+  /** Whether it can be turned on for this agent now, and why not. */
+  available: boolean;
+  reason: "update" | "sign_in" | "plan" | null;
+}>;
 export type Machine = Readonly<{
   agentPubkey: string;
   orderId: string;
@@ -124,6 +141,8 @@ export type Machine = Readonly<{
   lastSeenAt: number | null;
   /** Who may give it work: the owner first, then the keys the owner added while that could be done. Empty for a service that does not say. */
   senders: readonly string[];
+  /** The switch for other people, or null from a service that has none. */
+  others: Others | null;
   /** The product of the machine's order, when the service says it (null from one that does not). */
   product: Product | null;
 }>;
@@ -175,6 +194,24 @@ export async function cancelOrder(api: Api, token: string, id: string): Promise<
   return { state: order.state as OrderState, subscription };
 }
 
+const REASONS: readonly unknown[] = ["update", "sign_in", "plan"];
+function othersOf(value: unknown): Others | null {
+  if (typeof value !== "object" || value === null) return null;
+  const o = value as Record<string, unknown>;
+  if (typeof o.on !== "boolean" || typeof o.rev !== "number" || !Array.isArray(o.people)) return null;
+  const names = (list: unknown) => (Array.isArray(list) ? list.filter((name): name is string => typeof name === "string") : []);
+  return {
+    on: o.on,
+    paused: o.paused === true,
+    people: names(o.people).filter((key) => HEX64.test(key)),
+    open: names(o.open),
+    seen: names(o.seen),
+    rev: o.rev,
+    available: o.available === true,
+    reason: REASONS.includes(o.reason) ? (o.reason as Others["reason"]) : null,
+  };
+}
+
 function machineOf(answer: Record<string, unknown>): Machine {
   const machine = answer.machine as Record<string, unknown> | undefined;
   if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64.test(machine.agentPubkey)) throw unread("machine");
@@ -190,6 +227,7 @@ function machineOf(answer: Record<string, unknown>): Machine {
     lastStatus: typeof machine.lastStatus === "string" ? machine.lastStatus : null,
     lastSeenAt: num(machine.lastSeenAt),
     senders: Array.isArray(machine.senders) ? machine.senders.filter((key): key is string => typeof key === "string" && HEX64.test(key)) : [],
+    others: othersOf(machine.others),
     // The service names the content machine `content-machine`, which is this plugin's `content`.
     product: machine.product === "content-machine" ? "content" : machine.product === "ripper" || machine.product === "personal" ? machine.product : null,
   };
@@ -217,6 +255,14 @@ export async function activateMachine(api: Api, token: string, pubkey: string, a
  */
 export async function putSenders(api: Api, token: string, pubkey: string, senders: readonly string[]): Promise<Machine> {
   return machineOf(await api.call({ method: "PUT", path: `/v1/machines/${pubkey}/senders`, token, body: { senders: [...senders] } }));
+}
+
+/**
+ * `PUT /v1/machines/{pubkey}/others`: the switch, the people and the opened connectors, whole, as they are to stand, made from the state `rev` names (another one since is a `conflict`). What gives
+ * more needs the owner's tag over it (src/content/senders.ts). The owner's session only.
+ */
+export async function putOthers(api: Api, token: string, pubkey: string, wanted: Readonly<{ on: boolean; people: readonly string[]; open: readonly string[]; rev: number; attestation?: OwnerAuthorization }>): Promise<Machine> {
+  return machineOf(await api.call({ method: "PUT", path: `/v1/machines/${pubkey}/others`, token, body: { ...wanted } }));
 }
 
 /** `GET /v1/machines/{pubkey}`: the machine's state. */
