@@ -10,11 +10,14 @@ import { scopeOf, type ContentStore } from "./store";
 
 export const DOMAIN = "megatech-content:v1:";
 
-/** N for a code: the lowercase hex sha256 of the domain and the code. */
-export async function challengeDigest(code: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(DOMAIN + code));
+/** The lowercase hex sha256 of a text. */
+export async function digestOf(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+
+/** N for a code: the digest of the domain and the code. */
+export const challengeDigest = (code: string): Promise<string> => digestOf(DOMAIN + code);
 
 /** The owner's tag over a 64-hex value, from Buzz. Refuses a tag of anyone else, or with conditions. */
 export async function ownerTag(host: Host, owner: string, value: string, signal?: AbortSignal): Promise<OwnerAuthorization> {

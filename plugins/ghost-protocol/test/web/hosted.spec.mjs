@@ -134,6 +134,42 @@ test("a hosted agent made on one computer says Hosted by Megatech on both, and D
   expect(toStaging(orders)).toEqual([]);
 });
 
+test("the owner lets somebody talk to a hosted agent in its tab, opens a connector for them, and turns it off", async ({ page, app }) => {
+  const orders = service();
+  const agent = await made(page, app, orders);
+  const others = () => orders.machines.get(agent).others;
+  const tab = page.locator('[data-gp="senders"]');
+  // One just made is open; its own tab holds the machine.
+  if (!(await tab.isVisible())) {
+    const own = page.getByRole("tab", { name: /ghost protocol|content machine/i }).first();
+    if (!(await own.isVisible())) await card(page).click();
+    await own.click();
+  }
+  await expect(tab).toContainText("Other people may talk to my agent");
+  await expect(tab).toContainText("on your Claude account");
+  await expect(tab).not.toContainText("paid tools");
+  await shot(page, "hosted-4-others-off");
+  await tab.getByRole("button", { name: "Turn on…" }).click();
+  expect(others().on).toBe(false);
+  await tab.getByRole("button", { name: "Yes, turn it on" }).click();
+  await expect(tab).toContainText("You have picked no one yet.");
+  const friend = getPublicKey(generateSecretKey());
+  await tab.getByRole("textbox").fill(friend);
+  await tab.getByRole("button", { name: "Add", exact: true }).click();
+  expect(others().people).toEqual([]);
+  await tab.getByRole("button", { name: "Yes, add them" }).click();
+  await expect(tab.getByRole("button", { name: /^Remove / })).toHaveCount(1);
+  await tab.getByRole("button", { name: "Open for them: Google Calendar" }).click();
+  await tab.getByRole("button", { name: "Yes, open it" }).click();
+  await expect(tab.getByRole("button", { name: "Shut Google Calendar" })).toBeVisible();
+  expect(others()).toMatchObject({ on: true, people: [friend], open: ["claude_ai_Google_Calendar"], rev: 3 });
+  await shot(page, "hosted-5-others-on");
+  await tab.getByRole("button", { name: "Turn off" }).click();
+  await expect(tab).toContainText("Your list is kept for the next time:");
+  expect(others()).toMatchObject({ on: false, people: [friend], rev: 4 });
+  expect(toStaging(orders)).toEqual([]);
+});
+
 test.describe("Stop", () => {
   // A channel with a thread in it: the fixture makes the last two messages of Alpha into threads.
   test.use({ threadUnread: true, readState: true, historyCounts: { alpha: 2, beta: 1 } });

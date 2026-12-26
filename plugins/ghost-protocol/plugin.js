@@ -81,7 +81,7 @@ function createApi(host, base) {
 	};
 }
 var HEX32$1 = /^[0-9a-f]{32}$/;
-var HEX64$4 = /^[0-9a-f]{64}$/;
+var HEX64$5 = /^[0-9a-f]{64}$/;
 var UUID$3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var unread = (what) => new ContentError("unexpected", 200, `Megatech's answer had no ${what}. Update this plugin, or try again.`);
 /** The platforms the service can connect, in its order. */
@@ -142,7 +142,7 @@ async function verify(api, code, attestation) {
 		}
 	});
 	if (typeof answer.sessionToken !== "string" || !HEX32$1.test(answer.sessionToken)) throw unread("session");
-	if (typeof answer.pubkey !== "string" || !HEX64$4.test(answer.pubkey)) throw unread("key");
+	if (typeof answer.pubkey !== "string" || !HEX64$5.test(answer.pubkey)) throw unread("key");
 	return {
 		token: answer.sessionToken,
 		pubkey: answer.pubkey,
@@ -184,9 +184,30 @@ async function cancelOrder(api, token, id) {
 		subscription
 	};
 }
+var REASONS$1 = [
+	"update",
+	"sign_in",
+	"plan"
+];
+function othersOf(value) {
+	if (typeof value !== "object" || value === null) return null;
+	const o = value;
+	if (typeof o.on !== "boolean" || typeof o.rev !== "number" || !Array.isArray(o.people)) return null;
+	const names = (list) => Array.isArray(list) ? list.filter((name) => typeof name === "string") : [];
+	return {
+		on: o.on,
+		paused: o.paused === true,
+		people: names(o.people).filter((key) => HEX64$5.test(key)),
+		open: names(o.open),
+		seen: names(o.seen),
+		rev: o.rev,
+		available: o.available === true,
+		reason: REASONS$1.includes(o.reason) ? o.reason : null
+	};
+}
 function machineOf(answer) {
 	const machine = answer.machine;
-	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$4.test(machine.agentPubkey)) throw unread("machine");
+	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$5.test(machine.agentPubkey)) throw unread("machine");
 	if (typeof machine.state !== "string" || !MACHINE_STATES.includes(machine.state)) throw unread("machine state");
 	const num = (value) => typeof value === "number" ? value : null;
 	return {
@@ -198,7 +219,8 @@ function machineOf(answer) {
 		updatedAt: num(machine.updatedAt) ?? 0,
 		lastStatus: typeof machine.lastStatus === "string" ? machine.lastStatus : null,
 		lastSeenAt: num(machine.lastSeenAt),
-		senders: Array.isArray(machine.senders) ? machine.senders.filter((key) => typeof key === "string" && HEX64$4.test(key)) : [],
+		senders: Array.isArray(machine.senders) ? machine.senders.filter((key) => typeof key === "string" && HEX64$5.test(key)) : [],
+		others: othersOf(machine.others),
 		product: machine.product === "content-machine" ? "content" : machine.product === "ripper" || machine.product === "personal" ? machine.product : null
 	};
 }
@@ -251,6 +273,18 @@ async function putSenders(api, token, pubkey, senders) {
 		path: `/v1/machines/${pubkey}/senders`,
 		token,
 		body: { senders: [...senders] }
+	}));
+}
+/**
+* `PUT /v1/machines/{pubkey}/others`: the switch, the people and the opened connectors, whole, as they are to stand, made from the state `rev` names (another one since is a `conflict`). What gives
+* more needs the owner's tag over it (src/content/senders.ts). The owner's session only.
+*/
+async function putOthers(api, token, pubkey, wanted) {
+	return machineOf(await api.call({
+		method: "PUT",
+		path: `/v1/machines/${pubkey}/others`,
+		token,
+		body: { ...wanted }
 	}));
 }
 /** `GET /v1/machines/{pubkey}`: the machine's state. */
@@ -417,7 +451,7 @@ function claimCodeOf(text) {
 /** The key a session and a purchase are kept under: one per community and owner. */
 var scopeOf = (community, owner) => `${community}|${owner}`;
 var HEX32 = /^[0-9a-f]{32}$/;
-var HEX64$3 = /^[0-9a-f]{64}$/;
+var HEX64$4 = /^[0-9a-f]{64}$/;
 var UUID$2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var record = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 /** Reads what is stored, dropping anything not of the right shape. */
@@ -431,7 +465,7 @@ function parse(text) {
 	const sessions = {};
 	for (const [scope, value] of Object.entries(record(raw.sessions))) {
 		const v = record(value);
-		if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64$3.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = {
+		if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64$4.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = {
 			token: v.token,
 			pubkey: v.pubkey,
 			expiresAt: v.expiresAt
@@ -458,7 +492,7 @@ function parse(text) {
 	const machines = {};
 	for (const [pubkey, value] of Object.entries(record(raw.machines))) {
 		const v = record(value);
-		if (HEX64$3.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
+		if (HEX64$4.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
 			community: v.community,
 			orderId: v.orderId,
 			...v.product === "ripper" || v.product === "personal" || v.product === "content" ? { product: v.product } : {},
@@ -517,11 +551,13 @@ function defaultStorage$1() {
 }
 // src/content/session.ts
 var DOMAIN = "megatech-content:v1:";
-/** N for a code: the lowercase hex sha256 of the domain and the code. */
-async function challengeDigest(code) {
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(DOMAIN + code));
+/** The lowercase hex sha256 of a text. */
+async function digestOf(text) {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+/** N for a code: the digest of the domain and the code. */
+var challengeDigest = (code) => digestOf(DOMAIN + code);
 /** The owner's tag over a 64-hex value, from Buzz. Refuses a tag of anyone else, or with conditions. */
 async function ownerTag(host, owner, value, signal) {
 	if (typeof host.prepareRemoteAgentAuthorization !== "function") throw new ContentError("unsupported", 0, "This Buzz cannot sign for your key. Update Buzz.");
@@ -1976,7 +2012,7 @@ function chosenOf(config) {
 var CreateError = class extends Error {
 	name = "CreateError";
 };
-var HEX64$2 = /^[0-9a-f]{64}$/;
+var HEX64$3 = /^[0-9a-f]{64}$/;
 function stop(d, step, message) {
 	d.progress.set(step, "failed", message);
 	d.progress.fail(message);
@@ -2028,7 +2064,7 @@ async function provision(d, input) {
 	const { name, community, owner, selfUpdate, signal } = input;
 	const slug = slugFromName(name);
 	if (slug === void 0) throw new CreateError("Give the agent a name with at least one letter or number, as docker names are made of them.");
-	if (!HEX64$2.test(owner)) throw new CreateError("Sign in to Buzz before you make the agent.");
+	if (!HEX64$3.test(owner)) throw new CreateError("Sign in to Buzz before you make the agent.");
 	d.progress.begin({ skipUpdater: !selfUpdate });
 	d.progress.set("docker", "running");
 	const checked = await d.checkDocker(signal);
@@ -2054,7 +2090,7 @@ async function provision(d, input) {
 		const why = made.gp.error?.message || lastLine$1(made.stderr);
 		stop(d, "init", `GHOST Protocol could not set up the agent${why === "" ? "." : `: ${why}`}`);
 	}
-	if (pubkey === void 0 || !HEX64$2.test(pubkey)) stop(d, "init", "GHOST Protocol did not return the agent's public key.");
+	if (pubkey === void 0 || !HEX64$3.test(pubkey)) stop(d, "init", "GHOST Protocol did not return the agent's public key.");
 	d.progress.set("init", "done");
 	return {
 		slug,
@@ -2216,7 +2252,7 @@ async function removeBridged(start, slug, pubkey, signal) {
 */
 async function provisionBridged(d, input) {
 	const { slug, name, community, owner, pubkey, signal } = input;
-	if (!HEX64$2.test(owner) || !HEX64$2.test(pubkey)) throw new CreateError("Buzz did not give the agent's keys.");
+	if (!HEX64$3.test(owner) || !HEX64$3.test(pubkey)) throw new CreateError("Buzz did not give the agent's keys.");
 	d.progress.begin({ skipUpdater: true });
 	d.progress.set("docker", "running");
 	const checked = await d.checkDocker(signal);
@@ -2413,7 +2449,7 @@ function agentType(deps) {
 // src/content/hosted.ts
 /** How long after no answer the background asks again. */
 var RETRY_MS = 3e5;
-var HEX64$1 = /^[0-9a-f]{64}$/;
+var HEX64$2 = /^[0-9a-f]{64}$/;
 var other = (stage) => stage === "production" ? "staging" : "production";
 function createHosted(deps) {
 	const { store, book } = deps;
@@ -2469,7 +2505,7 @@ function createHosted(deps) {
 		},
 		find,
 		look({ pubkey, relay, owner }) {
-			if (stopped || pubkey === void 0 || relay === void 0 || !HEX64$1.test(pubkey) || asked.has(pubkey) || gone.has(pubkey)) return;
+			if (stopped || pubkey === void 0 || relay === void 0 || !HEX64$2.test(pubkey) || asked.has(pubkey) || gone.has(pubkey)) return;
 			const entry = store.machine(pubkey);
 			if (entry === void 0 ? book.get(pubkey) !== void 0 : entry.stage !== void 0) return;
 			try {
@@ -4758,15 +4794,122 @@ async function pickVideo(host) {
 	const path = ended.stdout.replace(/\r?\n$/, "");
 	return path.startsWith("/") && !/[\r\n\0]/.test(path) ? path : void 0;
 }
-// src/content/senders.ts
+var HEX64$1 = /^[0-9a-f]{64}$/i;
+var CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+var GENERATOR = [
+	996825010,
+	642813549,
+	513874426,
+	1027748829,
+	705979059
+];
+var polymod = (values) => {
+	let check = 1;
+	for (const value of values) {
+		const top = check >>> 25;
+		check = (check & 33554431) << 5 ^ value;
+		for (let i = 0; i < 5; i++) if (top >>> i & 1) check ^= GENERATOR[i] ?? 0;
+	}
+	return check;
+};
+/** A bech32 string (BIP 173) read back: its human-readable part and its 5-bit words, or null when it is not one or its checksum is wrong. */
+function bech32Decode(text) {
+	if (text !== text.toLowerCase() && text !== text.toUpperCase()) return null;
+	const s = text.toLowerCase();
+	const at = s.lastIndexOf("1");
+	if (at < 1 || at + 7 > s.length || s.length > 90) return null;
+	const hrp = s.slice(0, at);
+	if ([...hrp].some((c) => c.charCodeAt(0) < 33 || c.charCodeAt(0) > 126)) return null;
+	const data = [...s.slice(at + 1)].map((c) => CHARSET.indexOf(c));
+	if (data.includes(-1)) return null;
+	if (polymod([...[
+		...[...hrp].map((c) => c.charCodeAt(0) >>> 5),
+		0,
+		...[...hrp].map((c) => c.charCodeAt(0) & 31)
+	], ...data]) !== 1) return null;
+	return {
+		hrp,
+		words: data.slice(0, -6)
+	};
+}
+/** 5-bit words as bytes, with no padding but zero bits fewer than five; null otherwise. */
+function bytesOf(words) {
+	let acc = 0;
+	let bits = 0;
+	const out = [];
+	for (const word of words) {
+		acc = acc << 5 | word;
+		bits += 5;
+		while (bits >= 8) {
+			bits -= 8;
+			out.push(acc >>> bits & 255);
+		}
+		acc &= (1 << bits) - 1;
+	}
+	return bits >= 5 || (acc << 8 - bits & 255) !== 0 ? null : out;
+}
+/** A key as the owner pasted it: 64 hex characters in either case, or an `npub1…` (NIP-19), as 64 lower-case hex; null for anything else. */
+function keyOf(text) {
+	const t = text.trim();
+	if (HEX64$1.test(t)) return t.toLowerCase();
+	const decoded = bech32Decode(t);
+	if (decoded === null || decoded.hrp !== "npub") return null;
+	const bytes = bytesOf(decoded.words);
+	return bytes !== null && bytes.length === 32 ? bytes.map((b) => b.toString(16).padStart(2, "0")).join("") : null;
+}
+var PAID = "the machine's month of paid tools (video, voice and research tools)";
+/** A personal agent has no paid tools. One whose product nobody says keeps the warning: it may have them. */
+var paid = (product) => product !== "personal";
+/** What the people reach through the connectors that are open for them, for each question that lets somebody in. */
+var mayUse = (open) => open.length === 0 ? "" : ` They can have the agent read and change what is in ${open.map(connectorName).join(", ")}, which you opened for them.`;
 var SENDERS = {
 	title: "Who can give it work",
-	hint: "The machine does work for you and for your own other agents, and for no one else.",
-	before: "You also added these before. They can give it work, and spend the machine's month of paid tools, until you remove them; one that is your own agent can still give it work after that. A change reaches the machine within a few minutes.",
+	hint: "The machine does work for you and for your own other agents.",
+	byWord: "Someone you let in by telling the agent is heard too, and is not shown here: ask the agent who it listens to.",
+	before: (product) => `You also added these before. They can give it work${paid(product) ? `, and spend ${PAID},` : ""} until you remove them; one that is your own agent can still give it work after that. A change reaches the machine within a few minutes.`,
+	switch: "Other people may talk to my agent",
+	off: "Off. Nobody but you and your own agents gets an answer.",
+	on: "On, for the people below.",
+	meaning: (product) => `The people you pick use the agent on your Claude account${paid(product) ? `, and can spend ${PAID}` : ""}. It may tell them what it knows from you.`,
+	limits: "They can't change its settings, say yes in your place or wake it: while it sleeps, only your own message wakes it, and theirs gets no answer. They have to mention it, in a direct message too. Your connectors (mail, calendar, files) stay shut for them, unless you open one.",
+	unguarded: "The agent's machine is not on the version that keeps your connectors shut for other people, or has not reported yet. Until it is, the people below may be able to use your connectors (mail, calendar, files) and your social accounts through the agent, whatever the list of connectors here says. If you don't want that, turn this off, or remove them: that can take a few minutes to reach the machine. It says here when the machine is up to date.",
+	turnOn: "Turn on…",
+	turnOnYes: "Yes, turn it on",
+	turnOff: "Turn off",
+	kept: "Your list is kept for the next time:",
+	none: "You have picked no one yet.",
+	paused: "You turned this on, and it is on hold: these people get no answer now.",
+	why: {
+		update: "The agent's machine is not on the version this needs, or has not reported yet.",
+		sign_in: "The agent's Claude is not signed in yet.",
+		plan: "It is not available for an agent that is signed in with a Claude plan."
+	},
+	label: "A person's or agent's public key",
+	placeholder: "npub1… or 64 hex characters",
+	add: "Add",
+	confirmOn: (product, others) => `${SENDERS.meaning(product)}${others.people.length === 0 ? "" : ` Your list from before holds again: ${others.people.map(short).join(", ")}.`}${mayUse(others.open)}`,
+	confirmAdd: (key, product, open) => `Let ${short(key)} talk to your agent? They will use it on your Claude account${paid(product) ? ", and can spend its month of paid tools" : ""}. It may tell them what it knows from you.${mayUse(open)}`,
+	yes: "Yes, add them",
+	no: "No",
+	working: "Saving…",
+	connectors: "Connectors they may use",
+	noConnectors: "A connector shows here once your agent has used it.",
+	open: "Open for them",
+	shut: "Shut",
+	opened: "open for them",
+	confirmOpen: (name) => `Open ${name} for these people? They can then have the agent read and change what is in it.`,
+	openYes: "Yes, open it",
+	notAKey: "That is not a public key. Paste an npub1… or 64 hex characters.",
+	isOwner: "That is your own key: the agent always listens to you.",
+	isAgent: "That is the agent's own key.",
+	already: "They are in the list already.",
+	full: `The list holds 7 people at most. Remove one first.`,
 	remove: "Remove",
 	notThere: "That key is not in the list.",
 	ownerStays: "The owner stays first and can not be removed.",
-	changed: "Megatech's list changed in the meantime and no longer has you first. Look again."
+	changed: "Megatech's list changed in the meantime and no longer has you first. Look again.",
+	conflict: "The list changed in the meantime, and nothing was changed now. Look again, then try once more.",
+	notNow: "Megatech does not let this be turned on for this agent now. Nothing was changed."
 };
 /** A key as the tab shows it: its first eight and last four characters. */
 var short = (key) => `${key.slice(0, 8)}…${key.slice(-4)}`;
@@ -4798,6 +4941,111 @@ async function changeSenders(api, token, pubkey, make) {
 	const next = make((await getMachine(api, token, pubkey)).senders);
 	if (!next.ok) throw new Error(next.problem);
 	return putSenders(api, token, pubkey, next.senders);
+}
+/** A connector's name as a person reads it: `claude_ai_Google_Calendar` is "Google Calendar", and `zernio`, which posts for the owner, is their social accounts. */
+var connectorName = (server) => server === "zernio" ? "your social accounts (Zernio)" : server.replace(/^claude_ai_/, "").replace(/_+/g, " ").trim() || server;
+var asItStands = (others) => ({
+	on: others.on || others.paused,
+	people: [...others.people],
+	open: [...others.open]
+});
+/** The changes the owner can make, each from the state Megatech holds at that moment. */
+var turned = (on) => (others) => ({
+	ok: true,
+	next: {
+		...asItStands(others),
+		on
+	}
+});
+/** The person a pasted key names, or why they can't be added to this list. */
+function personOf(others, owner, agent, text) {
+	const key = keyOf(text);
+	if (key === null) return {
+		ok: false,
+		problem: SENDERS.notAKey
+	};
+	if (key === owner) return {
+		ok: false,
+		problem: SENDERS.isOwner
+	};
+	if (key === agent) return {
+		ok: false,
+		problem: SENDERS.isAgent
+	};
+	if (others.people.includes(key)) return {
+		ok: false,
+		problem: SENDERS.already
+	};
+	if (others.people.length >= 7) return {
+		ok: false,
+		problem: SENDERS.full
+	};
+	return {
+		ok: true,
+		key
+	};
+}
+var withPerson = (owner, agent, text) => (others) => {
+	const person = personOf(others, owner, agent, text);
+	return person.ok ? {
+		ok: true,
+		next: {
+			...asItStands(others),
+			people: [...others.people, person.key]
+		}
+	} : person;
+};
+var withoutPerson = (key) => (others) => ({
+	ok: true,
+	next: {
+		...asItStands(others),
+		people: others.people.filter((k) => k !== key)
+	}
+});
+var withConnector = (name, open) => (others) => ({
+	ok: true,
+	next: {
+		...asItStands(others),
+		open: open ? [.../* @__PURE__ */ new Set([...others.open, name])] : others.open.filter((c) => c !== name)
+	}
+});
+/** Whether `next` gives anybody more than Megatech holds now: that is what the owner signs for. */
+var gives = (others, next) => next.on && !(others.on || others.paused) || next.people.some((p) => !others.people.includes(p)) || next.open.some((c) => !others.open.includes(c));
+/** A change that gives more, made only over what the owner was shown when they said yes: somebody, or a connector, that came since stops it. */
+var asShown = (shown, make) => (others) => others.people.some((p) => !shown.people.includes(p)) || others.open.some((c) => !shown.open.includes(c)) ? {
+	ok: false,
+	problem: SENDERS.conflict
+} : make(others);
+var OTHERS_DOMAIN = "megatech-others:v1:";
+/** What the owner signs: the whole state asked for, of this agent, made from the state `rev` names, so that no other request can use the signature and none twice. */
+var statement = (agent, next, rev) => JSON.stringify([
+	agent,
+	next.on,
+	next.people,
+	next.open,
+	rev
+]);
+/**
+* One change of the switch, the people or the connectors: the machine is read again, `make` gives the state asked for from what Megatech holds now, and the whole of it is written over that state and
+* no other. Buzz signs for the owner only when the change gives more. Resolves with the machine as Megatech answers the write.
+*/
+async function changeOthers(host, api, token, owner, pubkey, make) {
+	const { others } = await getMachine(api, token, pubkey);
+	if (others === null) throw new Error(SENDERS.conflict);
+	const made = make(others);
+	if (!made.ok) throw new Error(made.problem);
+	const attestation = gives(others, made.next) ? await ownerTag(host, owner, await digestOf(OTHERS_DOMAIN + statement(pubkey, made.next, others.rev))) : void 0;
+	try {
+		return await putOthers(api, token, pubkey, {
+			...made.next,
+			rev: others.rev,
+			...attestation === void 0 ? {} : { attestation }
+		});
+	} catch (error) {
+		if (error instanceof ContentError && error.code === "conflict") throw new Error(SENDERS.conflict);
+		if (error instanceof ContentError && error.code === "not_allowed") throw new Error(SENDERS.notNow);
+		throw error;
+	}
 }
 // src/content/wake.ts
 /** How long after an ask that started a machine the tab shows it coming online, unless the machine reports first. */
@@ -5057,13 +5305,27 @@ function createContentTab(deps) {
 			className: "gp-hint gp-problem",
 			role: "alert",
 			"data-gp": "cancel-pending"
-		}, CANCEL.notEnded), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CANCEL.deleting)), (machine?.state === "starting" || machine?.state === "running") && machine.senders.length > 0 && viewer !== void 0 && /* @__PURE__ */ React.createElement(Senders, {
+		}, CANCEL.notEnded), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CANCEL.deleting)), (machine?.state === "starting" || machine?.state === "running") && machine.agentPubkey === pubkey && machine.senders.length > 0 && viewer !== void 0 && /* @__PURE__ */ React.createElement("section", {
+			className: "gp-create",
+			"aria-label": SENDERS.title,
+			"data-gp": "senders"
+		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, SENDERS.title), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.hint), machine.others === null ? /* @__PURE__ */ React.createElement(Senders, {
+			key: pubkey,
 			call,
 			pubkey,
 			owner: viewer,
 			senders: machine.senders,
+			product: machineProduct(agent, store, machine),
 			onMachine: setMachine
-		}), /* @__PURE__ */ React.createElement("section", {
+		}) : /* @__PURE__ */ React.createElement(OtherPeople, {
+			key: pubkey,
+			call,
+			pubkey,
+			owner: viewer,
+			others: machine.others,
+			product: machineProduct(agent, store, machine),
+			onMachine: setMachine
+		})), /* @__PURE__ */ React.createElement("section", {
 			className: "gp-create",
 			"aria-label": "Claude"
 		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Claude"), /* @__PURE__ */ React.createElement("p", {
@@ -5079,8 +5341,8 @@ function createContentTab(deps) {
 			mediaOrigin: () => mediaOrigin(machineDeps, community ?? "", store.machine(pubkey)?.stage)
 		}));
 	};
-	/** Who may give the machine work: the owner and their own agents, and whoever the owner added before, each with a Remove. Each change is the whole list, made from what Megatech holds at that moment. */
-	function Senders({ call, pubkey, owner, senders, onMachine }) {
+	/** The list of an order service that knows no switch: whoever the owner added before, each with a Remove. Each change is the whole list, made from what Megatech holds at that moment. */
+	function Senders({ call, pubkey, owner, product, senders, onMachine }) {
 		const [busy, setBusy] = React.useState(false);
 		const [problem, setProblem] = React.useState("");
 		const remove = (key) => {
@@ -5089,24 +5351,137 @@ function createContentTab(deps) {
 			call((token, api) => changeSenders(api, token, pubkey, (current) => withoutSender(current, owner, key))).then(onMachine).catch((error) => setProblem(messageOf(error))).finally(() => setBusy(false));
 		};
 		const others = senders.filter((key) => key !== owner);
-		return /* @__PURE__ */ React.createElement("section", {
-			className: "gp-create",
-			"aria-label": SENDERS.title,
-			"data-gp": "senders"
-		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, SENDERS.title), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.hint), others.length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.before), /* @__PURE__ */ React.createElement("ul", {
+		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.byWord), others.length > 0 && /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.before(product)), /* @__PURE__ */ React.createElement(People, {
+			keys: others,
+			busy,
+			remove
+		}), /* @__PURE__ */ React.createElement(Problem, { text: problem }));
+	}
+	/** The owner's switch "Other people may talk to my agent", the people, and the connectors opened for them. What gives more is asked first, and Buzz signs for it; what takes away is done at once. */
+	function OtherPeople({ call, pubkey, owner, product, others, onMachine }) {
+		const [draft, setDraft] = React.useState("");
+		const [asking, setAsking] = React.useState(void 0);
+		const [busy, setBusy] = React.useState(false);
+		const [problem, setProblem] = React.useState("");
+		const change = (make) => {
+			setBusy(true);
+			setProblem("");
+			call((token, api) => changeOthers(host, api, token, owner, pubkey, make)).then((machine) => {
+				onMachine(machine);
+				setAsking(void 0);
+				setDraft("");
+			}).catch((error) => setProblem(messageOf(error))).finally(() => setBusy(false));
+		};
+		const ask = () => {
+			const person = personOf(others, owner, pubkey, draft);
+			setProblem(person.ok ? "" : person.problem);
+			if (person.ok) setAsking({
+				what: "add",
+				key: person.key
+			});
+		};
+		const turnedOn = others.on || others.paused;
+		if (!others.available && !turnedOn && others.people.length === 0) return null;
+		const question = (text, yes, make) => /* @__PURE__ */ React.createElement("div", {
+			role: "group",
+			"aria-label": SENDERS.switch,
+			"data-gp": "sender-ask"
+		}, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, text), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "sender-yes",
+			disabled: busy,
+			onClick: () => change(asShown(others, make()))
+		}, busy ? SENDERS.working : yes), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "sender-no",
+			disabled: busy,
+			onClick: () => setAsking(void 0)
+		}, SENDERS.no)));
+		const connectors = turnedOn ? [.../* @__PURE__ */ new Set([...others.seen, ...others.open])] : others.open;
+		const unguarded = others.on && !others.available && others.reason === "update";
+		const shut = others.reason === null ? "" : SENDERS.why[others.reason];
+		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("h4", { className: "gp-subtitle" }, SENDERS.switch), /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			role: "status",
+			"data-gp": "others-state"
+		}, others.paused ? `${SENDERS.paused} ${shut}` : others.on ? SENDERS.on : others.available ? SENDERS.off : `${SENDERS.off} ${shut}`), /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			"data-gp": "others-meaning"
+		}, SENDERS.meaning(product), " ", unguarded ? SENDERS.unguarded : SENDERS.limits), turnedOn ? /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "others-off",
+			disabled: busy,
+			onClick: () => change(turned(false))
+		}, SENDERS.turnOff)) : asking?.what === "on" ? question(SENDERS.confirmOn(product, others), SENDERS.turnOnYes, () => turned(true)) : others.available && /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "others-on",
+			disabled: busy,
+			onClick: () => setAsking({ what: "on" })
+		}, SENDERS.turnOn)), !turnedOn && others.people.length > 0 && /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.kept), turnedOn && others.people.length === 0 && /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.none), /* @__PURE__ */ React.createElement(People, {
+			keys: others.people,
+			busy,
+			remove: (key) => change(withoutPerson(key))
+		}), others.on && (asking?.what === "add" ? question(SENDERS.confirmAdd(asking.key, product, others.open), SENDERS.yes, () => withPerson(owner, pubkey, asking.key)) : /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("label", null, SENDERS.label, " ", /* @__PURE__ */ React.createElement("input", {
+			type: "text",
+			className: "gp-input",
+			"data-gp": "sender-key",
+			autoComplete: "off",
+			spellCheck: false,
+			value: draft,
+			placeholder: SENDERS.placeholder,
+			disabled: busy,
+			onChange: (event) => setDraft(event.target.value)
+		})), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "sender-add",
+			disabled: busy || draft.trim() === "",
+			onClick: ask
+		}, SENDERS.add))), (turnedOn || others.open.length > 0) && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("h4", { className: "gp-subtitle" }, SENDERS.connectors), connectors.length === 0 ? /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.noConnectors) : /* @__PURE__ */ React.createElement("ul", {
+			className: "gp-hint",
+			"data-gp": "others-connectors"
+		}, connectors.map((name) => /* @__PURE__ */ React.createElement("li", { key: name }, connectorName(name), " ", others.open.includes(name) ? /* @__PURE__ */ React.createElement(React.Fragment, null, "(", SENDERS.opened, ")", " ", /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "connector-shut",
+			disabled: busy,
+			"aria-label": `${SENDERS.shut} ${connectorName(name)}`,
+			onClick: () => change(withConnector(name, false))
+		}, SENDERS.shut)) : others.on && /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "gp-button",
+			"data-gp": "connector-open",
+			disabled: busy,
+			"aria-label": `${SENDERS.open}: ${connectorName(name)}`,
+			onClick: () => setAsking({
+				what: "open",
+				name
+			})
+		}, SENDERS.open)))), asking?.what === "open" && question(SENDERS.confirmOpen(connectorName(asking.name)), SENDERS.openYes, () => withConnector(asking.name, true))), /* @__PURE__ */ React.createElement(Problem, { text: problem }));
+	}
+	function People({ keys, busy, remove }) {
+		if (keys.length === 0) return null;
+		return /* @__PURE__ */ React.createElement("ul", {
 			className: "gp-hint",
 			"data-gp": "senders-list"
-		}, others.map((key) => /* @__PURE__ */ React.createElement("li", { key }, /* @__PURE__ */ React.createElement("code", { title: key }, short(key)), " ", /* @__PURE__ */ React.createElement("button", {
+		}, keys.map((key) => /* @__PURE__ */ React.createElement("li", { key }, /* @__PURE__ */ React.createElement("code", { title: key }, short(key)), " ", /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: "gp-button",
 			"data-gp": "sender-remove",
 			disabled: busy,
 			"aria-label": `${SENDERS.remove} ${short(key)}`,
 			onClick: () => remove(key)
-		}, SENDERS.remove))))), problem !== "" && /* @__PURE__ */ React.createElement("p", {
+		}, SENDERS.remove))));
+	}
+	function Problem({ text }) {
+		return text === "" ? null : /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint gp-problem",
 			role: "alert"
-		}, problem));
+		}, text);
 	}
 	function Socials({ call, pubkey, started }) {
 		const [platform, setPlatform] = React.useState("instagram");

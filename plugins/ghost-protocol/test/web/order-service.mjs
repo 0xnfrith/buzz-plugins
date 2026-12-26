@@ -16,7 +16,7 @@ export function createOrderService({ newKey }) {
   const state = { down: false };
   const reply = (status, body) => ({ status, headers: {}, body: JSON.stringify(body) });
   const no = (status, error) => reply(status, { ok: false, error });
-  const view = ({ stage: _stage, owner, ...machine }) => ({ ok: true, machine: { ...machine, senders: [owner] } });
+  const view = ({ stage: _stage, owner, others, ...machine }) => ({ ok: true, machine: { ...machine, others, senders: [owner, ...(others.on ? others.people : [])] } });
 
   const answer = (input) => {
     const url = new URL(input.url);
@@ -39,7 +39,7 @@ export function createOrderService({ newKey }) {
     if (method === "POST" && url.pathname === "/v1/claims/redeem") {
       const { secret, pubkey } = newKey();
       secrets.set(pubkey, secret);
-      machines.set(pubkey, { stage, owner: session.pubkey, agentPubkey: pubkey, orderId: randomUUID(), state: "created", relayUrl: body.relayUrl, createdAt: now, updatedAt: now, lastStatus: null, lastSeenAt: null, product: "personal" });
+      machines.set(pubkey, { others: { on: false, people: [], open: [], seen: ["claude_ai_Google_Calendar"], rev: 0, available: true }, stage, owner: session.pubkey, agentPubkey: pubkey, orderId: randomUUID(), state: "created", relayUrl: body.relayUrl, createdAt: now, updatedAt: now, lastStatus: null, lastSeenAt: null, product: "personal" });
       return reply(201, view(machines.get(pubkey)));
     }
     const [, pubkey, action] = /^\/v1\/machines\/([0-9a-f]{64})(?:\/([a-z]+))?$/.exec(url.pathname) ?? [];
@@ -53,6 +53,15 @@ export function createOrderService({ newKey }) {
     if (method === "GET" && action === undefined) return reply(200, view(machine));
     if (method === "POST" && action === "activate") {
       machine.state = "running";
+      return reply(200, view(machine));
+    }
+    // The switch for other people: made over the state it names, and with the owner's signature when it gives more.
+    if (method === "PUT" && action === "others") {
+      const had = machine.others;
+      if (body.rev !== had.rev) return no(409, "conflict");
+      const gives = (body.on && !had.on) || body.people.some((key) => !had.people.includes(key)) || body.open.some((name) => !had.open.includes(name));
+      if (gives && body.attestation?.[1] !== machine.owner) return no(400, "bad_attestation");
+      machine.others = { ...had, on: body.on, people: body.people, open: body.open, rev: had.rev + 1 };
       return reply(200, view(machine));
     }
     if (method === "POST" && action === "interrupt") {
