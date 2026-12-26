@@ -122,7 +122,7 @@ export type Machine = Readonly<{
   updatedAt: number;
   lastStatus: string | null;
   lastSeenAt: number | null;
-  /** Who may give it work: the owner first, then the keys the owner allowed. Empty for a service that does not say. */
+  /** Who may give it work: the owner first, then the keys the owner added while that could be done. Empty for a service that does not say. */
   senders: readonly string[];
   /** The product of the machine's order, when the service says it (null from one that does not). */
   product: Product | null;
@@ -212,7 +212,7 @@ export async function activateMachine(api: Api, token: string, pubkey: string, a
 }
 
 /**
- * `PUT /v1/machines/{pubkey}/senders`: the whole list of who may give the machine work, the owner first and up to seven more. The owner's session only. Answers the machine as it
+ * `PUT /v1/machines/{pubkey}/senders`: the whole list of who may give the machine work, the owner first. It takes keys off and adds none. The owner's session only. Answers the machine as it
  * now stands, so what Megatech kept is what is read back.
  */
 export async function putSenders(api: Api, token: string, pubkey: string, senders: readonly string[]): Promise<Machine> {

@@ -116,23 +116,25 @@ describe("where an agent runs", () => {
     expect(no.hosted.place(cm.AGENT)).toBe("neither");
     expect(no.gets()).toEqual([STAGES.staging.api, STAGES.production.api]);
 
-    // Only the timers are the test's: the session's digest is real work, which `soon` lets finish.
+    // Only the timers are the test's: the session's digest is real work, which takes as long as the machine needs, so each step waits for what it is about.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const soon = async () => {
-      for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+    const until = async (done: () => boolean) => {
+      const end = performance.now() + 4_000;
+      while (!done() && performance.now() < end) await new Promise((r) => setImmediate(r));
+      expect(done()).toBe(true);
     };
     const down = setup({ [GET]: [cm.fail(404, "not_found"), "throw", cm.json(200, cm.machineBody("running"))] }, "staging");
     down.hosted.look(AGENT);
-    await soon();
+    // Both stages were asked, and the only timer left is the one that asks again.
+    await until(() => down.gets().length === 2 && vi.getTimerCount() === 1);
     expect(down.hosted.place(cm.AGENT)).toBe("unknown");
     down.hosted.look(AGENT);
-    await soon();
+    for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
     expect(down.gets()).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(RETRY_MS);
     expect(down.told).toHaveBeenCalledTimes(1);
     down.hosted.look(AGENT);
-    await soon();
-    expect(down.hosted.place(cm.AGENT)).toBe("hosted");
+    await until(() => down.hosted.place(cm.AGENT) === "hosted");
   });
 
   it("keeps one session for each stage, so asking the other one never spends or sends this one's", async () => {
