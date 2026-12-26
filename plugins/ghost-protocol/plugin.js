@@ -81,7 +81,7 @@ function createApi(host, base) {
 	};
 }
 var HEX32$1 = /^[0-9a-f]{32}$/;
-var HEX64$5 = /^[0-9a-f]{64}$/;
+var HEX64$4 = /^[0-9a-f]{64}$/;
 var UUID$3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var unread = (what) => new ContentError("unexpected", 200, `Megatech's answer had no ${what}. Update this plugin, or try again.`);
 /** The platforms the service can connect, in its order. */
@@ -142,7 +142,7 @@ async function verify(api, code, attestation) {
 		}
 	});
 	if (typeof answer.sessionToken !== "string" || !HEX32$1.test(answer.sessionToken)) throw unread("session");
-	if (typeof answer.pubkey !== "string" || !HEX64$5.test(answer.pubkey)) throw unread("key");
+	if (typeof answer.pubkey !== "string" || !HEX64$4.test(answer.pubkey)) throw unread("key");
 	return {
 		token: answer.sessionToken,
 		pubkey: answer.pubkey,
@@ -186,7 +186,7 @@ async function cancelOrder(api, token, id) {
 }
 function machineOf(answer) {
 	const machine = answer.machine;
-	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$5.test(machine.agentPubkey)) throw unread("machine");
+	if (typeof machine !== "object" || machine === null || typeof machine.agentPubkey !== "string" || !HEX64$4.test(machine.agentPubkey)) throw unread("machine");
 	if (typeof machine.state !== "string" || !MACHINE_STATES.includes(machine.state)) throw unread("machine state");
 	const num = (value) => typeof value === "number" ? value : null;
 	return {
@@ -198,7 +198,7 @@ function machineOf(answer) {
 		updatedAt: num(machine.updatedAt) ?? 0,
 		lastStatus: typeof machine.lastStatus === "string" ? machine.lastStatus : null,
 		lastSeenAt: num(machine.lastSeenAt),
-		senders: Array.isArray(machine.senders) ? machine.senders.filter((key) => typeof key === "string" && HEX64$5.test(key)) : [],
+		senders: Array.isArray(machine.senders) ? machine.senders.filter((key) => typeof key === "string" && HEX64$4.test(key)) : [],
 		product: machine.product === "content-machine" ? "content" : machine.product === "ripper" || machine.product === "personal" ? machine.product : null
 	};
 }
@@ -242,7 +242,7 @@ async function activateMachine(api, token, pubkey, attestation) {
 	}));
 }
 /**
-* `PUT /v1/machines/{pubkey}/senders`: the whole list of who may give the machine work, the owner first and up to seven more. The owner's session only. Answers the machine as it
+* `PUT /v1/machines/{pubkey}/senders`: the whole list of who may give the machine work, the owner first. It takes keys off and adds none. The owner's session only. Answers the machine as it
 * now stands, so what Megatech kept is what is read back.
 */
 async function putSenders(api, token, pubkey, senders) {
@@ -417,7 +417,7 @@ function claimCodeOf(text) {
 /** The key a session and a purchase are kept under: one per community and owner. */
 var scopeOf = (community, owner) => `${community}|${owner}`;
 var HEX32 = /^[0-9a-f]{32}$/;
-var HEX64$4 = /^[0-9a-f]{64}$/;
+var HEX64$3 = /^[0-9a-f]{64}$/;
 var UUID$2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var record = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 /** Reads what is stored, dropping anything not of the right shape. */
@@ -431,7 +431,7 @@ function parse(text) {
 	const sessions = {};
 	for (const [scope, value] of Object.entries(record(raw.sessions))) {
 		const v = record(value);
-		if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64$4.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = {
+		if (typeof v.token === "string" && HEX32.test(v.token) && typeof v.pubkey === "string" && HEX64$3.test(v.pubkey) && typeof v.expiresAt === "number") sessions[scope] = {
 			token: v.token,
 			pubkey: v.pubkey,
 			expiresAt: v.expiresAt
@@ -458,7 +458,7 @@ function parse(text) {
 	const machines = {};
 	for (const [pubkey, value] of Object.entries(record(raw.machines))) {
 		const v = record(value);
-		if (HEX64$4.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
+		if (HEX64$3.test(pubkey) && typeof v.community === "string" && typeof v.orderId === "string") machines[pubkey] = {
 			community: v.community,
 			orderId: v.orderId,
 			...v.product === "ripper" || v.product === "personal" || v.product === "content" ? { product: v.product } : {},
@@ -1976,7 +1976,7 @@ function chosenOf(config) {
 var CreateError = class extends Error {
 	name = "CreateError";
 };
-var HEX64$3 = /^[0-9a-f]{64}$/;
+var HEX64$2 = /^[0-9a-f]{64}$/;
 function stop(d, step, message) {
 	d.progress.set(step, "failed", message);
 	d.progress.fail(message);
@@ -2028,7 +2028,7 @@ async function provision(d, input) {
 	const { name, community, owner, selfUpdate, signal } = input;
 	const slug = slugFromName(name);
 	if (slug === void 0) throw new CreateError("Give the agent a name with at least one letter or number, as docker names are made of them.");
-	if (!HEX64$3.test(owner)) throw new CreateError("Sign in to Buzz before you make the agent.");
+	if (!HEX64$2.test(owner)) throw new CreateError("Sign in to Buzz before you make the agent.");
 	d.progress.begin({ skipUpdater: !selfUpdate });
 	d.progress.set("docker", "running");
 	const checked = await d.checkDocker(signal);
@@ -2054,7 +2054,7 @@ async function provision(d, input) {
 		const why = made.gp.error?.message || lastLine$1(made.stderr);
 		stop(d, "init", `GHOST Protocol could not set up the agent${why === "" ? "." : `: ${why}`}`);
 	}
-	if (pubkey === void 0 || !HEX64$3.test(pubkey)) stop(d, "init", "GHOST Protocol did not return the agent's public key.");
+	if (pubkey === void 0 || !HEX64$2.test(pubkey)) stop(d, "init", "GHOST Protocol did not return the agent's public key.");
 	d.progress.set("init", "done");
 	return {
 		slug,
@@ -2216,7 +2216,7 @@ async function removeBridged(start, slug, pubkey, signal) {
 */
 async function provisionBridged(d, input) {
 	const { slug, name, community, owner, pubkey, signal } = input;
-	if (!HEX64$3.test(owner) || !HEX64$3.test(pubkey)) throw new CreateError("Buzz did not give the agent's keys.");
+	if (!HEX64$2.test(owner) || !HEX64$2.test(pubkey)) throw new CreateError("Buzz did not give the agent's keys.");
 	d.progress.begin({ skipUpdater: true });
 	d.progress.set("docker", "running");
 	const checked = await d.checkDocker(signal);
@@ -2413,7 +2413,7 @@ function agentType(deps) {
 // src/content/hosted.ts
 /** How long after no answer the background asks again. */
 var RETRY_MS = 3e5;
-var HEX64$2 = /^[0-9a-f]{64}$/;
+var HEX64$1 = /^[0-9a-f]{64}$/;
 var other = (stage) => stage === "production" ? "staging" : "production";
 function createHosted(deps) {
 	const { store, book } = deps;
@@ -2469,7 +2469,7 @@ function createHosted(deps) {
 		},
 		find,
 		look({ pubkey, relay, owner }) {
-			if (stopped || pubkey === void 0 || relay === void 0 || !HEX64$2.test(pubkey) || asked.has(pubkey) || gone.has(pubkey)) return;
+			if (stopped || pubkey === void 0 || relay === void 0 || !HEX64$1.test(pubkey) || asked.has(pubkey) || gone.has(pubkey)) return;
 			const entry = store.machine(pubkey);
 			if (entry === void 0 ? book.get(pubkey) !== void 0 : entry.stage !== void 0) return;
 			try {
@@ -4758,120 +4758,18 @@ async function pickVideo(host) {
 	const path = ended.stdout.replace(/\r?\n$/, "");
 	return path.startsWith("/") && !/[\r\n\0]/.test(path) ? path : void 0;
 }
-var HEX64$1 = /^[0-9a-f]{64}$/i;
-var CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-var GENERATOR = [
-	996825010,
-	642813549,
-	513874426,
-	1027748829,
-	705979059
-];
-var polymod = (values) => {
-	let check = 1;
-	for (const value of values) {
-		const top = check >>> 25;
-		check = (check & 33554431) << 5 ^ value;
-		for (let i = 0; i < 5; i++) if (top >>> i & 1) check ^= GENERATOR[i] ?? 0;
-	}
-	return check;
-};
-/** A bech32 string (BIP 173) read back: its human-readable part and its 5-bit words, or null when it is not one or its checksum is wrong. */
-function bech32Decode(text) {
-	if (text !== text.toLowerCase() && text !== text.toUpperCase()) return null;
-	const s = text.toLowerCase();
-	const at = s.lastIndexOf("1");
-	if (at < 1 || at + 7 > s.length || s.length > 90) return null;
-	const hrp = s.slice(0, at);
-	if ([...hrp].some((c) => c.charCodeAt(0) < 33 || c.charCodeAt(0) > 126)) return null;
-	const data = [...s.slice(at + 1)].map((c) => CHARSET.indexOf(c));
-	if (data.includes(-1)) return null;
-	if (polymod([...[
-		...[...hrp].map((c) => c.charCodeAt(0) >>> 5),
-		0,
-		...[...hrp].map((c) => c.charCodeAt(0) & 31)
-	], ...data]) !== 1) return null;
-	return {
-		hrp,
-		words: data.slice(0, -6)
-	};
-}
-/** 5-bit words as bytes, with no padding but zero bits fewer than five; null otherwise. */
-function bytesOf(words) {
-	let acc = 0;
-	let bits = 0;
-	const out = [];
-	for (const word of words) {
-		acc = acc << 5 | word;
-		bits += 5;
-		while (bits >= 8) {
-			bits -= 8;
-			out.push(acc >>> bits & 255);
-		}
-		acc &= (1 << bits) - 1;
-	}
-	return bits >= 5 || (acc << 8 - bits & 255) !== 0 ? null : out;
-}
-/** A key as the owner pasted it: 64 hex characters in either case, or an `npub1…` (NIP-19), as 64 lower-case hex; null for anything else. */
-function keyOf(text) {
-	const t = text.trim();
-	if (HEX64$1.test(t)) return t.toLowerCase();
-	const decoded = bech32Decode(t);
-	if (decoded === null || decoded.hrp !== "npub") return null;
-	const bytes = bytesOf(decoded.words);
-	return bytes !== null && bytes.length === 32 ? bytes.map((b) => b.toString(16).padStart(2, "0")).join("") : null;
-}
+// src/content/senders.ts
 var SENDERS = {
 	title: "Who can give it work",
-	hint: "The machine does work for you, and for the keys you add here, and for no one else. Someone you add can also spend the machine's month of paid tools (video, voice and research tools). A change reaches the machine within a few minutes.",
-	owner: "You (the owner)",
-	none: "Only you, for now.",
-	label: "A person's or agent's public key",
-	placeholder: "npub1… or 64 hex characters",
-	add: "Add",
+	hint: "The machine does work for you and for your own other agents, and for no one else.",
+	before: "You also added these before. They can give it work, and spend the machine's month of paid tools, until you remove them; one that is your own agent can still give it work after that. A change reaches the machine within a few minutes.",
 	remove: "Remove",
-	confirmAdd: (short) => `Let ${short} give this machine work? They will also be able to spend its month of paid tools.`,
-	yes: "Yes, add it",
-	no: "No",
-	working: "Saving…",
-	notAKey: "That is not a public key. Paste an npub1… or 64 hex characters.",
-	isOwner: "That is your own key: you already come first and can not be removed.",
-	already: "That key is in the list already.",
-	full: `The list holds the owner and 7 more at most. Remove one first.`,
 	notThere: "That key is not in the list.",
 	ownerStays: "The owner stays first and can not be removed.",
 	changed: "Megatech's list changed in the meantime and no longer has you first. Look again."
 };
 /** A key as the tab shows it: its first eight and last four characters. */
 var short = (key) => `${key.slice(0, 8)}…${key.slice(-4)}`;
-/** The list with `text`'s key added after the others, or why not. `current` is what Megatech holds now, and its first key is the owner. */
-function withSender(current, owner, text) {
-	const key = keyOf(text);
-	if (key === null) return {
-		ok: false,
-		problem: SENDERS.notAKey
-	};
-	if (current[0] !== owner) return {
-		ok: false,
-		problem: SENDERS.changed
-	};
-	if (key === owner) return {
-		ok: false,
-		problem: SENDERS.isOwner
-	};
-	if (current.includes(key)) return {
-		ok: false,
-		problem: SENDERS.already
-	};
-	if (current.length >= 8) return {
-		ok: false,
-		problem: SENDERS.full
-	};
-	return {
-		ok: true,
-		senders: [...current, key]
-	};
-}
 /** The list without `key`, or why not. The owner is never removed. */
 function withoutSender(current, owner, key) {
 	if (current[0] !== owner) return {
@@ -5169,73 +5067,31 @@ function createContentTab(deps) {
 			mediaOrigin: () => mediaOrigin(machineDeps, community ?? "", store.machine(pubkey)?.stage)
 		}));
 	};
-	/** Who may give the machine work: the owner, always first, and the keys the owner allows. Each change is the whole list, made from what Megatech holds at that moment. */
+	/** Who may give the machine work: the owner and their own agents, and whoever the owner added before, each with a Remove. Each change is the whole list, made from what Megatech holds at that moment. */
 	function Senders({ call, pubkey, owner, senders, onMachine }) {
-		const [draft, setDraft] = React.useState("");
-		const [asking, setAsking] = React.useState("");
 		const [busy, setBusy] = React.useState(false);
 		const [problem, setProblem] = React.useState("");
-		const change = (make) => {
+		const remove = (key) => {
 			setBusy(true);
 			setProblem("");
-			call((token, api) => changeSenders(api, token, pubkey, make)).then((machine) => {
-				onMachine(machine);
-				setDraft("");
-				setAsking("");
-			}).catch((error) => setProblem(messageOf(error))).finally(() => setBusy(false));
-		};
-		const ask = () => {
-			const checked = withSender(senders, owner, draft);
-			if (!checked.ok) return setProblem(checked.problem);
-			setProblem("");
-			setAsking(checked.senders[checked.senders.length - 1] ?? "");
+			call((token, api) => changeSenders(api, token, pubkey, (current) => withoutSender(current, owner, key))).then(onMachine).catch((error) => setProblem(messageOf(error))).finally(() => setBusy(false));
 		};
 		const others = senders.filter((key) => key !== owner);
 		return /* @__PURE__ */ React.createElement("section", {
 			className: "gp-create",
 			"aria-label": SENDERS.title,
 			"data-gp": "senders"
-		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, SENDERS.title), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.hint), /* @__PURE__ */ React.createElement("ul", {
+		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, SENDERS.title), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.hint), others.length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.before), /* @__PURE__ */ React.createElement("ul", {
 			className: "gp-hint",
 			"data-gp": "senders-list"
-		}, /* @__PURE__ */ React.createElement("li", null, SENDERS.owner), others.map((key) => /* @__PURE__ */ React.createElement("li", { key }, /* @__PURE__ */ React.createElement("code", { title: key }, short(key)), " ", /* @__PURE__ */ React.createElement("button", {
+		}, others.map((key) => /* @__PURE__ */ React.createElement("li", { key }, /* @__PURE__ */ React.createElement("code", { title: key }, short(key)), " ", /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: "gp-button",
 			"data-gp": "sender-remove",
 			disabled: busy,
 			"aria-label": `${SENDERS.remove} ${short(key)}`,
-			onClick: () => change((current) => withoutSender(current, owner, key))
-		}, SENDERS.remove)))), others.length === 0 && /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.none), asking === "" ? /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("label", null, SENDERS.label, " ", /* @__PURE__ */ React.createElement("input", {
-			type: "text",
-			className: "gp-input",
-			"data-gp": "sender-key",
-			value: draft,
-			placeholder: SENDERS.placeholder,
-			disabled: busy,
-			onChange: (event) => setDraft(event.target.value)
-		})), /* @__PURE__ */ React.createElement("button", {
-			type: "button",
-			className: "gp-button",
-			"data-gp": "sender-add",
-			disabled: busy || draft.trim() === "",
-			onClick: ask
-		}, SENDERS.add)) : /* @__PURE__ */ React.createElement("div", {
-			role: "group",
-			"aria-label": SENDERS.add,
-			"data-gp": "sender-ask"
-		}, /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.confirmAdd(short(asking))), /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
-			type: "button",
-			className: "gp-button",
-			"data-gp": "sender-yes",
-			disabled: busy,
-			onClick: () => change((current) => withSender(current, owner, asking))
-		}, busy ? SENDERS.working : SENDERS.yes), /* @__PURE__ */ React.createElement("button", {
-			type: "button",
-			className: "gp-button",
-			"data-gp": "sender-no",
-			disabled: busy,
-			onClick: () => setAsking("")
-		}, SENDERS.no))), problem !== "" && /* @__PURE__ */ React.createElement("p", {
+			onClick: () => remove(key)
+		}, SENDERS.remove))))), problem !== "" && /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint gp-problem",
 			role: "alert"
 		}, problem));
