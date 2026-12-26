@@ -4267,7 +4267,7 @@ async function waitForPaid(deps, orderId) {
 }
 // src/ui/ContentForm.tsx
 /** What the person reads about Claude, here and in the agent's tab. */
-var CLAUDE_NOTE = "Once it runs, the agent sends you a direct message with a “Sign in to Claude” link. Open it, sign in with your Claude account, and paste the code it shows back into that message thread.";
+var CLAUDE_NOTE = "Once it runs, the agent sends you a direct message with a “Sign in to Claude” link for your Claude plan. Open it, sign in with your Claude account, and paste the code it shows back into that message thread. If you would rather pay by use, with your own Claude Console account, say “console” there and it sends that link instead: it costs by use, billed to you by Claude, and Claude's own connectors (mail, calendar, files) don't load with it.";
 /** The legend of the buy step: what is being bought. */
 var BUY_LEGEND = {
 	content: "Buy a content machine",
@@ -5019,6 +5019,13 @@ function machineProduct(agent, store, machine) {
 * shows neither: Ripper's sections are shown only to a machine known to be Ripper's or a content machine's.
 */
 var hasMedia = (product) => product === "ripper" || product === "content";
+/**
+* Whether the machine's last word says that its agent is signed in to Claude. `online` and `idle` are said only by an agent that runs, and it
+* runs once it is signed in. One that waits for its sign-in says `busy`, and so does one at work: `busy` answers nothing, and neither does any other word.
+*/
+var saysSignedIn = (machine) => machine.state === "running" && (machine.lastStatus === "online" || machine.lastStatus === "idle");
+/** What the Claude section says to an owner whose agent is signed in, in place of how to sign in. */
+var CLAUDE_SIGNED_IN = "The agent is signed in to Claude.";
 var messageOf = (error) => error instanceof Error ? error.message : String(error);
 var when = (ms) => ms === null || ms <= 0 ? "" : new Date(ms).toLocaleString();
 /** How often the tab looks at the machine again while it is open, and while it is coming online. */
@@ -5036,6 +5043,7 @@ function createContentTab(deps) {
 		const [machine, setMachine] = React.useState(void 0);
 		const [problem, setProblem] = React.useState("");
 		const [look, setLook] = React.useState(0);
+		const [signedInAgent, setSignedInAgent] = React.useState("");
 		const [cancelStep, setCancelStep] = React.useState("idle");
 		const [cancelProblem, setCancelProblem] = React.useState("");
 		const [since, setSince] = React.useState(() => deps.waking?.since(agent.pubkey));
@@ -5076,6 +5084,7 @@ function createContentTab(deps) {
 			const read = () => call((token, api) => getMachine(api, token, pubkey)).then((next) => {
 				if (gone) return;
 				setMachine(next);
+				if (saysSignedIn(next)) setSignedInAgent(pubkey);
 				setProblem("");
 			}).catch((error) => !gone && setProblem(messageOf(error)));
 			read();
@@ -5159,7 +5168,10 @@ function createContentTab(deps) {
 		}), /* @__PURE__ */ React.createElement("section", {
 			className: "gp-create",
 			"aria-label": "Claude"
-		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Claude"), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CLAUDE_NOTE)), media && /* @__PURE__ */ React.createElement(Socials, {
+		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, "Claude"), /* @__PURE__ */ React.createElement("p", {
+			className: "gp-hint",
+			"data-gp": "claude-note"
+		}, signedInAgent === pubkey ? CLAUDE_SIGNED_IN : CLAUDE_NOTE)), media && /* @__PURE__ */ React.createElement(Socials, {
 			call,
 			pubkey,
 			started: machine?.state === "starting" || machine?.state === "running"

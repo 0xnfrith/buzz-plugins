@@ -64,6 +64,16 @@ export function machineProduct(agent: Pick<TabAgent, "pubkey" | "config">, store
  */
 export const hasMedia = (product: Product | undefined): boolean => product === "ripper" || product === "content";
 
+/**
+ * Whether the machine's last word says that its agent is signed in to Claude. `online` and `idle` are said only by an agent that runs, and it
+ * runs once it is signed in. One that waits for its sign-in says `busy`, and so does one at work: `busy` answers nothing, and neither does any other word.
+ */
+export const saysSignedIn = (machine: Pick<Machine, "state" | "lastStatus">): boolean =>
+  machine.state === "running" && (machine.lastStatus === "online" || machine.lastStatus === "idle");
+
+/** What the Claude section says to an owner whose agent is signed in, in place of how to sign in. */
+export const CLAUDE_SIGNED_IN = "The agent is signed in to Claude.";
+
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const when = (ms: number | null) => (ms === null || ms <= 0 ? "" : new Date(ms).toLocaleString());
 
@@ -85,6 +95,8 @@ export function createContentTab(deps: ContentTabDeps) {
     const [machine, setMachine] = React.useState<Machine | undefined>(undefined);
     const [problem, setProblem] = React.useState("");
     const [look, setLook] = React.useState(0);
+    // The agent whose machine said that it is signed in, kept while the tab is open: the same agent at work says `busy`, which does not tell.
+    const [signedInAgent, setSignedInAgent] = React.useState("");
     // The cancel: nothing is sent until the owner says yes to the ask.
     const [cancelStep, setCancelStep] = React.useState<"idle" | "asking" | "working" | "done" | "pending">("idle");
     const [cancelProblem, setCancelProblem] = React.useState("");
@@ -130,6 +142,7 @@ export function createContentTab(deps: ContentTabDeps) {
           .then((next) => {
             if (gone) return;
             setMachine(next);
+            if (saysSignedIn(next)) setSignedInAgent(pubkey);
             setProblem("");
           })
           .catch((error: unknown) => !gone && setProblem(messageOf(error)));
@@ -214,7 +227,7 @@ export function createContentTab(deps: ContentTabDeps) {
 
         <section className="gp-create" aria-label="Claude">
           <h3 className="gp-section-title">Claude</h3>
-          <p className="gp-hint">{CLAUDE_NOTE}</p>
+          <p className="gp-hint" data-gp="claude-note">{signedInAgent === pubkey ? CLAUDE_SIGNED_IN : CLAUDE_NOTE}</p>
         </section>
 
         {media && <Socials call={call} pubkey={pubkey} started={machine?.state === "starting" || machine?.state === "running"} />}
