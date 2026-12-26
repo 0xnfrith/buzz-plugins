@@ -4872,6 +4872,7 @@ var SENDERS = {
 	on: "On, for the people below.",
 	meaning: (product) => `The people you pick use the agent on your Claude account${paid(product) ? `, and can spend ${PAID}` : ""}. It may tell them what it knows from you.`,
 	limits: "They can't change its settings, say yes in your place or wake it: while it sleeps, only your own message wakes it, and theirs gets no answer. They have to mention it, in a direct message too. Your connectors (mail, calendar, files) stay shut for them, unless you open one.",
+	unguarded: "The agent's machine is not on the version that keeps your connectors shut for other people, or has not reported yet. Until it is, the people below may be able to use your connectors (mail, calendar, files) and your social accounts through the agent, whatever the list of connectors here says. If you don't want that, turn this off, or remove them: that can take a few minutes to reach the machine. It says here when the machine is up to date.",
 	turnOn: "Turn on…",
 	turnOnYes: "Yes, turn it on",
 	turnOff: "Turn off",
@@ -4941,8 +4942,8 @@ async function changeSenders(api, token, pubkey, make) {
 	if (!next.ok) throw new Error(next.problem);
 	return putSenders(api, token, pubkey, next.senders);
 }
-/** A connector's name as a person reads it: `claude_ai_Google_Calendar` is "Google Calendar". */
-var connectorName = (server) => server.replace(/^claude_ai_/, "").replace(/_+/g, " ").trim() || server;
+/** A connector's name as a person reads it: `claude_ai_Google_Calendar` is "Google Calendar", and `zernio`, which posts for the owner, is their social accounts. */
+var connectorName = (server) => server === "zernio" ? "your social accounts (Zernio)" : server.replace(/^claude_ai_/, "").replace(/_+/g, " ").trim() || server;
 var asItStands = (others) => ({
 	on: others.on || others.paused,
 	people: [...others.people],
@@ -5399,6 +5400,7 @@ function createContentTab(deps) {
 			onClick: () => setAsking(void 0)
 		}, SENDERS.no)));
 		const connectors = turnedOn ? [.../* @__PURE__ */ new Set([...others.seen, ...others.open])] : others.open;
+		const unguarded = others.on && !others.available && others.reason === "update";
 		const shut = others.reason === null ? "" : SENDERS.why[others.reason];
 		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("h4", { className: "gp-subtitle" }, SENDERS.switch), /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
@@ -5407,7 +5409,7 @@ function createContentTab(deps) {
 		}, others.paused ? `${SENDERS.paused} ${shut}` : others.on ? SENDERS.on : others.available ? SENDERS.off : `${SENDERS.off} ${shut}`), /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
 			"data-gp": "others-meaning"
-		}, SENDERS.meaning(product), " ", SENDERS.limits), turnedOn ? /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+		}, SENDERS.meaning(product), " ", unguarded ? SENDERS.unguarded : SENDERS.limits), turnedOn ? /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: "gp-button",
 			"data-gp": "others-off",

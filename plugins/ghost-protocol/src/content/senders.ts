@@ -92,6 +92,8 @@ export const SENDERS = {
   meaning: (product: Product | undefined) =>
     `The people you pick use the agent on your Claude account${paid(product) ? `, and can spend ${PAID}` : ""}. It may tell them what it knows from you.`,
   limits: "They can't change its settings, say yes in your place or wake it: while it sleeps, only your own message wakes it, and theirs gets no answer. They have to mention it, in a direct message too. Your connectors (mail, calendar, files) stay shut for them, unless you open one.",
+  // On, with a machine that is not known to shut anything (`update`): nothing is promised that the tab can't know.
+  unguarded: "The agent's machine is not on the version that keeps your connectors shut for other people, or has not reported yet. Until it is, the people below may be able to use your connectors (mail, calendar, files) and your social accounts through the agent, whatever the list of connectors here says. If you don't want that, turn this off, or remove them: that can take a few minutes to reach the machine. It says here when the machine is up to date.",
   turnOn: "Turn on…",
   turnOnYes: "Yes, turn it on",
   turnOff: "Turn off",
@@ -156,8 +158,8 @@ export async function changeSenders(api: Api, token: string, pubkey: string, mak
   return putSenders(api, token, pubkey, next.senders);
 }
 
-/** A connector's name as a person reads it: `claude_ai_Google_Calendar` is "Google Calendar". */
-export const connectorName = (server: string): string => server.replace(/^claude_ai_/, "").replace(/_+/g, " ").trim() || server;
+/** A connector's name as a person reads it: `claude_ai_Google_Calendar` is "Google Calendar", and `zernio`, which posts for the owner, is their social accounts. */
+export const connectorName = (server: string): string => server === "zernio" ? "your social accounts (Zernio)" : server.replace(/^claude_ai_/, "").replace(/_+/g, " ").trim() || server;
 
 const asItStands = (others: Others): Wanted => ({ on: others.on || others.paused, people: [...others.people], open: [...others.open] });
 

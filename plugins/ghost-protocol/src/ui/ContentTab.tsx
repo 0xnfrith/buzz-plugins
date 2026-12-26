@@ -314,6 +314,8 @@ export function createContentTab(deps: ContentTabDeps) {
     );
     // While it is off, only the ones that would be open again are shown.
     const connectors = turnedOn ? [...new Set([...others.seen, ...others.open])] : others.open;
+    // The machine is not known to have the guard that shuts the connectors.
+    const unguarded = others.on && !others.available && others.reason === "update";
     const shut = others.reason === null ? "" : SENDERS.why[others.reason];
     return (
       <>
@@ -322,7 +324,7 @@ export function createContentTab(deps: ContentTabDeps) {
           {others.paused ? `${SENDERS.paused} ${shut}` : others.on ? SENDERS.on : others.available ? SENDERS.off : `${SENDERS.off} ${shut}`}
         </p>
         <p className="gp-hint" data-gp="others-meaning">
-          {SENDERS.meaning(product)} {SENDERS.limits}
+          {SENDERS.meaning(product)} {unguarded ? SENDERS.unguarded : SENDERS.limits}
         </p>
         {turnedOn ? (
           <div className="gp-row">

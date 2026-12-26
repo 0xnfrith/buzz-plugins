@@ -89,6 +89,28 @@ describe("the switch", () => {
 });
 
 describe("the people and the connectors", () => {
+  it("does not say that the connectors are shut where the machine is not known to shut them, and says what to do", async () => {
+    const on = { ...off, on: true, people: [ALICE], rev: 7 };
+    const old = await tabOf({ ...on, available: false, reason: "update" });
+    expect(old.text()).toContain(SENDERS.unguarded);
+    for (const words of ["may be able to use your connectors", "turn this off", "a few minutes to reach the machine"]) expect(old.text()).toContain(words);
+    expect(old.text()).not.toContain("stay shut");
+    old.press("others-off");
+    await old.see(() => expect(old.text()).toContain(SENDERS.kept));
+    expect(old.puts()).toEqual([{ on: false, people: [ALICE], open: [], rev: 7 }]);
+    old.close();
+    for (const known of [on, { ...on, available: false, reason: "plan" }]) {
+      const t = await tabOf(known);
+      expect(t.text()).toContain(SENDERS.limits);
+      expect(t.text()).not.toContain(SENDERS.unguarded);
+      t.close();
+    }
+  }, 30_000);
+  it("names the owner's social accounts among the connectors", async () => {
+    const t = await tabOf({ ...off, on: true, people: [ALICE], seen: ["zernio"], rev: 7 });
+    expect(t.part("others-connectors")!.text).toContain("your social accounts (Zernio)");
+    t.close();
+  }, 30_000);
   it("lists everybody the service holds, adds one on yes and takes one off at once", async () => {
     const t = await tabOf({ ...off, on: true, people: [ALICE], rev: 2 });
     t.part("sender-key")!.props.onChange({ target: { value: "Bob" } });
