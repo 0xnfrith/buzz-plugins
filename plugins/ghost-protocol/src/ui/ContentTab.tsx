@@ -9,7 +9,7 @@ import { cancelOrder, getMachine, mediaLink, PLATFORMS, socialsLink, uploadLink,
 import { canCancel, CANCEL, cancelFailure, cancelScreen } from "../content/cancel";
 import { mediaOrigin, NOT_STARTED, sessionDeps, type MachineDeps } from "../content/machine";
 import { objectKey, pickVideo, readListing, safeName, sizeText, uploadFile, type Folder, type MediaFile } from "../content/media";
-import { changeOthers, changeSenders, connectorName, personOf, SENDERS, short, turned, withConnector, withoutPerson, withoutSender, withPerson, type Next } from "../content/senders";
+import { asShown, changeOthers, changeSenders, connectorName, personOf, SENDERS, short, turned, withConnector, withoutPerson, withoutSender, withPerson, type Next } from "../content/senders";
 import { withSession } from "../content/session";
 import { communityOf } from "../content/stage";
 import type { ContentStore } from "../content/store";
@@ -221,14 +221,14 @@ export function createContentTab(deps: ContentTabDeps) {
           <p className="gp-hint">{CANCEL.deleting}</p>
         </section>
 
-        {(machine?.state === "starting" || machine?.state === "running") && machine.senders.length > 0 && viewer !== undefined && (
+        {(machine?.state === "starting" || machine?.state === "running") && machine.agentPubkey === pubkey && machine.senders.length > 0 && viewer !== undefined && (
           <section className="gp-create" aria-label={SENDERS.title} data-gp="senders">
             <h3 className="gp-section-title">{SENDERS.title}</h3>
             <p className="gp-hint">{SENDERS.hint}</p>
             {machine.others === null ? (
-              <Senders call={call} pubkey={pubkey} owner={viewer} senders={machine.senders} product={machineProduct(agent, store, machine)} onMachine={setMachine} />
+              <Senders key={pubkey} call={call} pubkey={pubkey} owner={viewer} senders={machine.senders} product={machineProduct(agent, store, machine)} onMachine={setMachine} />
             ) : (
-              <OtherPeople call={call} pubkey={pubkey} owner={viewer} others={machine.others} product={machineProduct(agent, store, machine)} onMachine={setMachine} />
+              <OtherPeople key={pubkey} call={call} pubkey={pubkey} owner={viewer} others={machine.others} product={machineProduct(agent, store, machine)} onMachine={setMachine} />
             )}
           </section>
         )}
@@ -303,7 +303,7 @@ export function createContentTab(deps: ContentTabDeps) {
       <div role="group" aria-label={SENDERS.switch} data-gp="sender-ask">
         <p className="gp-hint">{text}</p>
         <div className="gp-row">
-          <button type="button" className="gp-button" data-gp="sender-yes" disabled={busy} onClick={() => change(make())}>
+          <button type="button" className="gp-button" data-gp="sender-yes" disabled={busy} onClick={() => change(asShown(others, make()))}>
             {busy ? SENDERS.working : yes}
           </button>
           <button type="button" className="gp-button" data-gp="sender-no" disabled={busy} onClick={() => setAsking(undefined)}>
@@ -312,7 +312,8 @@ export function createContentTab(deps: ContentTabDeps) {
         </div>
       </div>
     );
-    const connectors = [...new Set([...others.seen, ...others.open])];
+    // While it is off, only the ones that would be open again are shown.
+    const connectors = turnedOn ? [...new Set([...others.seen, ...others.open])] : others.open;
     const shut = others.reason === null ? "" : SENDERS.why[others.reason];
     return (
       <>
@@ -330,7 +331,7 @@ export function createContentTab(deps: ContentTabDeps) {
             </button>
           </div>
         ) : asking?.what === "on" ? (
-          question(SENDERS.meaning(product), SENDERS.turnOnYes, () => turned(true))
+          question(SENDERS.confirmOn(product, others), SENDERS.turnOnYes, () => turned(true))
         ) : (
           others.available && (
             <div className="gp-row">
@@ -344,7 +345,7 @@ export function createContentTab(deps: ContentTabDeps) {
         {turnedOn && others.people.length === 0 && <p className="gp-hint">{SENDERS.none}</p>}
         <People keys={others.people} busy={busy} remove={(key) => change(withoutPerson(key))} />
         {others.on && (asking?.what === "add"
-          ? question(SENDERS.confirmAdd(short(asking.key), product), SENDERS.yes, () => withPerson(owner, pubkey, asking.key))
+          ? question(SENDERS.confirmAdd(asking.key, product, others.open), SENDERS.yes, () => withPerson(owner, pubkey, asking.key))
           : (
             <div className="gp-row">
               <label>
@@ -356,7 +357,7 @@ export function createContentTab(deps: ContentTabDeps) {
               </button>
             </div>
           ))}
-        {turnedOn && (
+        {(turnedOn || others.open.length > 0) && (
           <>
             <h4 className="gp-subtitle">{SENDERS.connectors}</h4>
             {connectors.length === 0 ? (

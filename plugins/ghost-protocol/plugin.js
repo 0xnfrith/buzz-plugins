@@ -4860,6 +4860,8 @@ function keyOf(text) {
 var PAID = "the machine's month of paid tools (video, voice and research tools)";
 /** A personal agent has no paid tools. One whose product nobody says keeps the warning: it may have them. */
 var paid = (product) => product !== "personal";
+/** What the people reach through the connectors that are open for them, for each question that lets somebody in. */
+var mayUse = (open) => open.length === 0 ? "" : ` They can have the agent read and change what is in ${open.map(connectorName).join(", ")}, which you opened for them.`;
 var SENDERS = {
 	title: "Who can give it work",
 	hint: "The machine does work for you and for your own other agents.",
@@ -4884,7 +4886,8 @@ var SENDERS = {
 	label: "A person's or agent's public key",
 	placeholder: "npub1… or 64 hex characters",
 	add: "Add",
-	confirmAdd: (short, product) => `Let ${short} talk to your agent? They will use it on your Claude account${paid(product) ? `, and can spend its month of paid tools` : ""}. It may tell them what it knows from you.`,
+	confirmOn: (product, others) => `${SENDERS.meaning(product)}${others.people.length === 0 ? "" : ` Your list from before holds again: ${others.people.map(short).join(", ")}.`}${mayUse(others.open)}`,
+	confirmAdd: (key, product, open) => `Let ${short(key)} talk to your agent? They will use it on your Claude account${paid(product) ? ", and can spend its month of paid tools" : ""}. It may tell them what it knows from you.${mayUse(open)}`,
 	yes: "Yes, add them",
 	no: "No",
 	working: "Saving…",
@@ -5007,6 +5010,11 @@ var withConnector = (name, open) => (others) => ({
 });
 /** Whether `next` gives anybody more than Megatech holds now: that is what the owner signs for. */
 var gives = (others, next) => next.on && !(others.on || others.paused) || next.people.some((p) => !others.people.includes(p)) || next.open.some((c) => !others.open.includes(c));
+/** A change that gives more, made only over what the owner was shown when they said yes: somebody, or a connector, that came since stops it. */
+var asShown = (shown, make) => (others) => others.people.some((p) => !shown.people.includes(p)) || others.open.some((c) => !shown.open.includes(c)) ? {
+	ok: false,
+	problem: SENDERS.conflict
+} : make(others);
 var OTHERS_DOMAIN = "megatech-others:v1:";
 /** What the owner signs: the whole state asked for, of this agent, made from the state `rev` names, so that no other request can use the signature and none twice. */
 var statement = (agent, next, rev) => JSON.stringify([
@@ -5296,11 +5304,12 @@ function createContentTab(deps) {
 			className: "gp-hint gp-problem",
 			role: "alert",
 			"data-gp": "cancel-pending"
-		}, CANCEL.notEnded), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CANCEL.deleting)), (machine?.state === "starting" || machine?.state === "running") && machine.senders.length > 0 && viewer !== void 0 && /* @__PURE__ */ React.createElement("section", {
+		}, CANCEL.notEnded), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, CANCEL.deleting)), (machine?.state === "starting" || machine?.state === "running") && machine.agentPubkey === pubkey && machine.senders.length > 0 && viewer !== void 0 && /* @__PURE__ */ React.createElement("section", {
 			className: "gp-create",
 			"aria-label": SENDERS.title,
 			"data-gp": "senders"
 		}, /* @__PURE__ */ React.createElement("h3", { className: "gp-section-title" }, SENDERS.title), /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.hint), machine.others === null ? /* @__PURE__ */ React.createElement(Senders, {
+			key: pubkey,
 			call,
 			pubkey,
 			owner: viewer,
@@ -5308,6 +5317,7 @@ function createContentTab(deps) {
 			product: machineProduct(agent, store, machine),
 			onMachine: setMachine
 		}) : /* @__PURE__ */ React.createElement(OtherPeople, {
+			key: pubkey,
 			call,
 			pubkey,
 			owner: viewer,
@@ -5380,7 +5390,7 @@ function createContentTab(deps) {
 			className: "gp-button",
 			"data-gp": "sender-yes",
 			disabled: busy,
-			onClick: () => change(make())
+			onClick: () => change(asShown(others, make()))
 		}, busy ? SENDERS.working : yes), /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: "gp-button",
@@ -5388,7 +5398,7 @@ function createContentTab(deps) {
 			disabled: busy,
 			onClick: () => setAsking(void 0)
 		}, SENDERS.no)));
-		const connectors = [.../* @__PURE__ */ new Set([...others.seen, ...others.open])];
+		const connectors = turnedOn ? [.../* @__PURE__ */ new Set([...others.seen, ...others.open])] : others.open;
 		const shut = others.reason === null ? "" : SENDERS.why[others.reason];
 		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("h4", { className: "gp-subtitle" }, SENDERS.switch), /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
@@ -5403,7 +5413,7 @@ function createContentTab(deps) {
 			"data-gp": "others-off",
 			disabled: busy,
 			onClick: () => change(turned(false))
-		}, SENDERS.turnOff)) : asking?.what === "on" ? question(SENDERS.meaning(product), SENDERS.turnOnYes, () => turned(true)) : others.available && /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
+		}, SENDERS.turnOff)) : asking?.what === "on" ? question(SENDERS.confirmOn(product, others), SENDERS.turnOnYes, () => turned(true)) : others.available && /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: "gp-button",
 			"data-gp": "others-on",
@@ -5413,7 +5423,7 @@ function createContentTab(deps) {
 			keys: others.people,
 			busy,
 			remove: (key) => change(withoutPerson(key))
-		}), others.on && (asking?.what === "add" ? question(SENDERS.confirmAdd(short(asking.key), product), SENDERS.yes, () => withPerson(owner, pubkey, asking.key)) : /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("label", null, SENDERS.label, " ", /* @__PURE__ */ React.createElement("input", {
+		}), others.on && (asking?.what === "add" ? question(SENDERS.confirmAdd(asking.key, product, others.open), SENDERS.yes, () => withPerson(owner, pubkey, asking.key)) : /* @__PURE__ */ React.createElement("div", { className: "gp-row" }, /* @__PURE__ */ React.createElement("label", null, SENDERS.label, " ", /* @__PURE__ */ React.createElement("input", {
 			type: "text",
 			className: "gp-input",
 			"data-gp": "sender-key",
@@ -5429,7 +5439,7 @@ function createContentTab(deps) {
 			"data-gp": "sender-add",
 			disabled: busy || draft.trim() === "",
 			onClick: ask
-		}, SENDERS.add))), turnedOn && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("h4", { className: "gp-subtitle" }, SENDERS.connectors), connectors.length === 0 ? /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.noConnectors) : /* @__PURE__ */ React.createElement("ul", {
+		}, SENDERS.add))), (turnedOn || others.open.length > 0) && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("h4", { className: "gp-subtitle" }, SENDERS.connectors), connectors.length === 0 ? /* @__PURE__ */ React.createElement("p", { className: "gp-hint" }, SENDERS.noConnectors) : /* @__PURE__ */ React.createElement("ul", {
 			className: "gp-hint",
 			"data-gp": "others-connectors"
 		}, connectors.map((name) => /* @__PURE__ */ React.createElement("li", { key: name }, connectorName(name), " ", others.open.includes(name) ? /* @__PURE__ */ React.createElement(React.Fragment, null, "(", SENDERS.opened, ")", " ", /* @__PURE__ */ React.createElement("button", {

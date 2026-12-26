@@ -77,6 +77,9 @@ const PAID = "the machine's month of paid tools (video, voice and research tools
 /** A personal agent has no paid tools. One whose product nobody says keeps the warning: it may have them. */
 const paid = (product: Product | undefined): boolean => product !== "personal";
 
+/** What the people reach through the connectors that are open for them, for each question that lets somebody in. */
+const mayUse = (open: readonly string[]): string => (open.length === 0 ? "" : ` They can have the agent read and change what is in ${open.map(connectorName).join(", ")}, which you opened for them.`);
+
 export const SENDERS = {
   title: "Who can give it work",
   hint: "The machine does work for you and for your own other agents.",
@@ -103,7 +106,10 @@ export const SENDERS = {
   label: "A person's or agent's public key",
   placeholder: "npub1… or 64 hex characters",
   add: "Add",
-  confirmAdd: (short: string, product: Product | undefined) => `Let ${short} talk to your agent? They will use it on your Claude account${paid(product) ? `, and can spend its month of paid tools` : ""}. It may tell them what it knows from you.`,
+  confirmOn: (product: Product | undefined, others: Others) =>
+    `${SENDERS.meaning(product)}${others.people.length === 0 ? "" : ` Your list from before holds again: ${others.people.map(short).join(", ")}.`}${mayUse(others.open)}`,
+  confirmAdd: (key: string, product: Product | undefined, open: readonly string[]) =>
+    `Let ${short(key)} talk to your agent? They will use it on your Claude account${paid(product) ? ", and can spend its month of paid tools" : ""}. It may tell them what it knows from you.${mayUse(open)}`,
   yes: "Yes, add them",
   no: "No",
   working: "Saving…",
@@ -182,6 +188,10 @@ export const withConnector = (name: string, open: boolean) => (others: Others): 
 /** Whether `next` gives anybody more than Megatech holds now: that is what the owner signs for. */
 export const gives = (others: Others, next: Wanted): boolean =>
   (next.on && !(others.on || others.paused)) || next.people.some((p) => !others.people.includes(p)) || next.open.some((c) => !others.open.includes(c));
+
+/** A change that gives more, made only over what the owner was shown when they said yes: somebody, or a connector, that came since stops it. */
+export const asShown = (shown: Others, make: (others: Others) => Next) => (others: Others): Next =>
+  others.people.some((p) => !shown.people.includes(p)) || others.open.some((c) => !shown.open.includes(c)) ? { ok: false, problem: SENDERS.conflict } : make(others);
 
 export const OTHERS_DOMAIN = "megatech-others:v1:";
 /** What the owner signs: the whole state asked for, of this agent, made from the state `rev` names, so that no other request can use the signature and none twice. */

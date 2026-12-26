@@ -130,6 +130,30 @@ describe("the people and the connectors", () => {
   }, 30_000);
 });
 
+describe("a yes covers what the owner was shown, and no more", () => {
+  it("names the people and the connectors that would hold again, and shows an open connector while it is off", async () => {
+    const t = await tabOf({ ...off, people: [ALICE], open: [CALENDAR] });
+    expect(t.part("connector-shut"), "it can be shut while it is off").toBeDefined();
+    t.press("others-on");
+    expect(t.part("sender-ask")!.text).toMatch(/eeeeeeee…eeee.*Google Calendar/);
+    t.close();
+    const on = await tabOf({ ...off, on: true, open: [CALENDAR] });
+    on.part("sender-key")!.props.onChange({ target: { value: BOB } });
+    on.press("sender-add");
+    expect(on.part("sender-ask")!.text).toContain("Google Calendar");
+    on.close();
+  }, 30_000);
+  it("does not turn on, add or open over somebody or something that came since", async () => {
+    const t = await tabOf({ ...off, people: [ALICE], rev: 1 });
+    t.press("others-on");
+    t.meddle({ people: [ALICE, BOB], rev: 2 });
+    t.press("sender-yes");
+    await t.see(() => expect(t.text()).toContain(SENDERS.conflict));
+    expect(t.puts()).toEqual([]);
+    t.close();
+  }, 30_000);
+});
+
 describe("an order service from before the switch", () => {
   it("lists whoever was added before, each with a Remove, adds nobody, and says that it may lack somebody", async () => {
     const t = await tabOf(undefined, { senders: [cm.OWNER, ALICE], product: "ripper" });
