@@ -51,7 +51,9 @@ const memberOffers = (text: string): string[] =>
     .filter((sentence) => MEMBER_WAY.test(sentence) && !MEMBER_WAY_DISOWNED.test(sentence));
 const OWNER_MEMBER = "the owner key that signs the attestation must itself be a member of the relay";
 const STILL_NOT_RUN =
-  "the Megatech Harness entry and its three choices in the desktop app, a stranger's own install through the Git importer (the plugin was already installed on that Mac), the address way of signing in to Claude, the desktop app on Windows and on Linux, Docker Desktop and other Docker engines";
+  "making it from the Megatech Harness entry, the address way of signing in to Claude, the desktop app on Windows and on Linux, Docker Desktop and other Docker engines";
+/** What the docs say of the agents Megatech hosts: they are in use, so nothing says that the plugin was never installed by anybody else. */
+const HOSTED_IN_USE = /hosted agents made with (it|the plugin) are in use/i;
 const ENGINES = "OrbStack was used on the Mac run";
 const DOCKER_DESKTOP = "Docker Desktop is the engine Buzz's docs expect, but it has not been run here";
 /** The menu path to the create form, as Buzz 1.0.6 shows it: the one way the docs write it. */
@@ -210,8 +212,8 @@ describe("the plugin's README", () => {
   });
   it("keeps Not covered honest: one hand run on a Mac worked, what is still not run, and the Linux run that stopped at the attestation", () => {
     const row = readme.split("\n").find((line) => line.startsWith("| **Not covered** |")) ?? "";
-    expect(row).toContain("**The desktop route, beyond one hand run on a Mac.** One hand run on a Mac worked: an agent made with **Create agent** in the Buzz desktop app showed *Running*, Claude *Active* and the relay *Connected*, and answered a direct message.");
-    expect(row).toContain(`Not run yet: ${STILL_NOT_RUN}.`);
+    expect(row).toContain("**The desktop route for an agent on your own computer, beyond one hand run on a Mac.** One hand run on a Mac worked: an agent made with **Create agent** in the Buzz desktop app showed *Running*, Claude *Active* and the relay *Connected*, and answered a direct message.");
+    expect(row).toContain(`Not run yet for an agent on your own computer: ${STILL_NOT_RUN}.`);
     expect(row).toContain(ENGINES);
     expect(row).toContain("then stopped at the attestation");
     const platforms = readme.split("\n").find((line) => line.startsWith("| Platforms |")) ?? "";
@@ -257,10 +259,9 @@ describe("the plugin's AGENTS.md", () => {
     expect(agents).toContain("\n## The other way\n");
     expect(agents).toContain("once, by hand on a Mac, the desktop route from a plugin already installed: an agent made with **Create agent** showed **Running**, Claude **Active** and the relay **Connected**, and answered a direct message");
     for (const notRun of [
-      "the Megatech Harness entry and its three choices in the desktop app (the Mac run was before them);",
-      "the desktop route from a stranger's own install: no install through the Git importer in the desktop app (the plugin was already installed on that Mac);",
-      "the address way of signing in to Claude;",
-      "the desktop app on Windows and on Linux;",
+      "an agent on the person's own computer, made from the Megatech Harness entry in the desktop app (the Mac run was before that entry);",
+      "for such an agent, the address way of signing in to Claude;",
+      "for such an agent, the desktop app on Windows and on Linux;",
       "Docker Desktop (the engine Buzz's docs expect) and other Docker engines;",
       "the content machine and Ripper in the desktop app, a real purchase, and a machine made, started or removed (its sign-in and routes were run once against Megatech's staging order service, without Buzz; see the README).",
     ]) {
@@ -290,7 +291,7 @@ describe("the repository's README and AGENTS.md", () => {
     expect(row).toContain("| one hand run worked ⁷ |");
     const note = rootReadme.split("\n").find((l) => l.includes("⁷ It checks that Docker is running")) ?? "";
     expect(note).toContain("One hand run on a Mac worked: an agent made in the desktop app ran, with Claude active and the relay connected, and answered a direct message");
-    expect(note).toContain(`Not run yet: ${STILL_NOT_RUN}`);
+    expect(note).toContain(`Not run yet for an agent on your own computer: ${STILL_NOT_RUN}`);
     expect(note).toContain(ENGINES);
   });
 });
@@ -333,11 +334,24 @@ describe("what the docs say of the Megatech Harness entry and the hand run", () 
     }
   });
   it("say the one Mac hand run was of the form before the Megatech entry, in each doc that gives it", () => {
-    expect(readme).toContain("That run was of the form before this version: the Harness entry then said GHOST Protocol and the form had two choices, so the Megatech entry and its three choices have not been seen in the desktop app.");
+    expect(readme).toContain("That run was of the form before this version: the Harness entry then said GHOST Protocol and the form had two choices, so an agent on your own computer has not been made from the Megatech entry in the desktop app.");
     const row = readme.split("\n").find((line) => line.startsWith("| **Not covered** |")) ?? "";
-    expect(row).toContain("That run was of the form before this version, with the Harness entry named GHOST Protocol and two choices (**This computer**, and **Hosted**, disabled): the Megatech entry and its three choices have not been seen in the desktop app.");
+    expect(row).toContain("That run was of the form before this version, with the Harness entry named GHOST Protocol and two choices (**This computer**, and **Hosted**, disabled), and the plugin was already installed on that Mac: an agent on your own computer has not been made from the Megatech entry in the desktop app.");
     expect(agents).toContain("that run was of the form before the Harness entry was renamed Megatech and had three choices");
-    expect(rootReadme).toContain("(that run was before the Harness entry was renamed Megatech and had three choices)");
+    expect(rootReadme).toContain("(the plugin was already installed on that Mac, and that run was before the Harness entry was renamed Megatech and had three choices)");
+  });
+  it("say hosted agents are in use, in each doc that says what was run, and nowhere that no install but our own has worked", () => {
+    for (const [name, text] of [["README", readme], ["AGENTS", agents], ["root README", rootReadme]] as const) {
+      expect(text, name).toMatch(HOSTED_IN_USE);
+      expect(text, name).not.toMatch(/stranger's own install/);
+    }
+    const status = rootReadme.split("\n").find((l) => l.startsWith("| GHOST Protocol |")) ?? "";
+    expect(status).toContain(
+      "| Hosted agents made with it are in use. An agent on your own computer: one hand run on a Mac worked, from a plugin already installed; not yet run in the desktop app on Windows or Linux.",
+    );
+  });
+  it("name the places a relay with owner attestations on comes from, ours with them", () => {
+    for (const text of [readme, agents]) expect(text).toContain("or from [Megatech](https://megatech.systems), whose relays have owner attestations on.");
   });
 });
 
