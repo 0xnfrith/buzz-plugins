@@ -54,6 +54,7 @@ Without Buzz, GHOST Protocol installs from a terminal with its `get.sh` or `get.
   - for such an agent, the address way of signing in to Claude;
   - for such an agent, the desktop app on Windows and on Linux;
   - Docker Desktop (the engine Buzz's docs expect) and other Docker engines;
-  - the content machine and Ripper in the desktop app, a real purchase, and a machine made, started or removed (its sign-in and routes were run once against Megatech's staging order service, without Buzz; see the README).
+  - not run by us: the content machine and Ripper in the desktop app, and a machine made, started or removed for either of them;
+  - not run by us: a purchase started from the plugin's own buy link and paid with a real card, and a real upload to the bucket (the plugin's sign-in and routes were run once against Megatech's staging order service, without Buzz; see the README).
 
 Say so when you help someone, and do not promise more. The [README's "What was and was not checked"](README.md#what-was-and-was-not-checked) is the record.
