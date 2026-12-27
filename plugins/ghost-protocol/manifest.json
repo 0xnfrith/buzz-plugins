@@ -10,7 +10,7 @@
   "host": {
     "commands": [{ "id": "version", "program": "docker", "args": ["version", "--format", "{{.Server.Version}}"] }],
     "processes": [
-      { "id": "pull", "program": "docker", "args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.23.37@sha256:945dc0e78bd81073edfae73c5b2ab591fdb0db85d7b92d4e5c42b07f74bf07be"] },
+      { "id": "pull", "program": "docker", "args": ["pull", "ghcr.io/0xnfrith/ghost-protocol:0.23.38@sha256:967cba304190594b7150ee6419539cd97a95b53906dd5055dfcea4160384373d"] },
       { "id": "run-init", "program": "docker", "args": ["run", "--rm", "-v"] },
       { "id": "run-agent", "program": "docker", "args": ["run", "-d", "--restart", "unless-stopped", "--name"] },
       { "id": "run-updater", "program": "docker", "args": ["run", "-d", "--restart", "unless-stopped", "-v", "/var/run/docker.sock:/var/run/docker.sock", "--name"] },
