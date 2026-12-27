@@ -263,7 +263,8 @@ describe("the plugin's AGENTS.md", () => {
       "for such an agent, the address way of signing in to Claude;",
       "for such an agent, the desktop app on Windows and on Linux;",
       "Docker Desktop (the engine Buzz's docs expect) and other Docker engines;",
-      "the content machine and Ripper in the desktop app, a real purchase, and a machine made, started or removed (its sign-in and routes were run once against Megatech's staging order service, without Buzz; see the README).",
+      "not run by us: the content machine and Ripper in the desktop app, and a machine made, started or removed for either of them;",
+      "not run by us: a purchase started from the plugin's own buy link and paid with a real card, and a real upload to the bucket (the plugin's sign-in and routes were run once against Megatech's staging order service, without Buzz; see the README).",
     ]) {
       expect(section(agents, "What has and has not been run")).toContain(`  - ${notRun}`);
     }
@@ -340,10 +341,10 @@ describe("what the docs say of the Megatech Harness entry and the hand run", () 
     expect(agents).toContain("that run was of the form before the Harness entry was renamed Megatech and had three choices");
     expect(rootReadme).toContain("(the plugin was already installed on that Mac, and that run was before the Harness entry was renamed Megatech and had three choices)");
   });
-  it("say hosted agents are in use, in each doc that says what was run, and nowhere that no install but our own has worked", () => {
+  it("say hosted agents are in use, in each doc that says what was run, and nowhere the old claim about \"a stranger's own install\", with either apostrophe", () => {
     for (const [name, text] of [["README", readme], ["AGENTS", agents], ["root README", rootReadme]] as const) {
       expect(text, name).toMatch(HOSTED_IN_USE);
-      expect(text, name).not.toMatch(/stranger's own install/);
+      expect(text, name).not.toMatch(/stranger['’]s own install/);
     }
     const status = rootReadme.split("\n").find((l) => l.startsWith("| GHOST Protocol |")) ?? "";
     expect(status).toContain(
