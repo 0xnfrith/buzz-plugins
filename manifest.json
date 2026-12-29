@@ -1,0 +1,6 @@
+{
+  "id": "megatech.plugin-door",
+  "name": "Plugin door (prototype)",
+  "apiVersion": 1,
+  "description": "Shows a card when your own agent on a server asks for a plugin change, and hands your press to Buzz's own review. Changes nothing by itself, except turning a plugin off after you confirm it on the card."
+}
