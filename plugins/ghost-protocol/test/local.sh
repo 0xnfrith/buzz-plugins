@@ -4,7 +4,7 @@
 #
 #   plugins/ghost-protocol/test/local.sh [unit | browser | install | all]      (all is the default: unit, then browser, then install)
 #
-#   unit     the type check, the unit tests, the fake `docker` tests and the check that the committed plugin.js is the build of src/
+#   unit     the type check, the lint of React's hooks, the unit tests, the fake `docker` tests and the check that the committed plugin.js is the build of src/
 #   browser  the browser suite (test/run.sh) in headless Chromium against block/buzz-app's production web build at BUZZ_APP_REF
 #   install  the install check (test/install/run.sh) and the same check on broken copies (test/install/breaks.sh)
 #
@@ -72,9 +72,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 run_unit() {
-  step "unit: install, type check, unit tests, fake docker tests, plugin.js is the build of src/"
+  step "unit: install, type check, lint, unit tests, fake docker tests, plugin.js is the build of src/"
   (cd "$plugin" && corepack "$PLUGIN_PNPM" install --frozen-lockfile)
   (cd "$plugin" && corepack "$PLUGIN_PNPM" exec tsc)
+  (cd "$plugin" && corepack "$PLUGIN_PNPM" run lint)
   (cd "$plugin" && corepack "$PLUGIN_PNPM" exec vitest run)
   "$here/fake-docker-tests.sh"
   # As CI: the committed plugin.js is what the build writes. The build writes plugin.js itself; the copy kept here is put back on exit

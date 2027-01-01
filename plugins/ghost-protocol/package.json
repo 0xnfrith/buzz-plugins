@@ -5,10 +5,12 @@
   "scripts": {
     "build": "tsc && vite build",
     "typecheck": "tsc",
+    "lint": "oxlint --deny-warnings src",
     "test": "vitest run"
   },
   "devDependencies": {
     "@types/react": "19.2.18",
+    "oxlint": "1.100.0",
     "typescript": "7.0.2",
     "vite": "8.2.2",
     "vitest": "5.0.4"

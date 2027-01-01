@@ -136,6 +136,39 @@ test("the staging switch left on under Buy it for yourself is shown on the claim
   expect(fake.calls()).toEqual([]);
 });
 
+test("the community drops and comes back while a hosted agent's form is open: the page stands, and what was chosen and typed is still there", async ({ page, app }) => {
+  // The refusals are the test's own: without this the app's fixture fails on them.
+  app.report.relayFailures = [];
+  page.on("response", (response) => [401, 403].includes(response.status()) && app.report.relayFailures.push(response.url()));
+  await arrange(page, app);
+  const dialog = await openForm(page);
+  await dialog.getByPlaceholder("Name").fill("Pal");
+  await form(page).getByRole("radio", { name: /^Personal agent, hosted/ }).check();
+  const status = () => page.evaluate(() => window.__gp.relay.snapshot().status);
+  const typed = { "I have a claim code": ["Claim code", "01234-56789"], "Buy it for yourself": ["Megatech order", "11111111-2222"] };
+  // Buzz draws the form again on any change of its own; a key in the name field is one, so the test need not wait for the form's clock.
+  const redraw = async (name) => dialog.getByPlaceholder("Name").fill(name);
+  for (const [way, [field, text]] of Object.entries(typed)) {
+    await form(page).getByRole("radio", { name: way }).check();
+    await form(page).getByRole("textbox", { name: field }).fill(text);
+    // The community refuses its next request: Buzz gives up the connection, and keeps the window open.
+    app.relay.refuseSigned(403, "evidence rejected\n");
+    app.relay.disconnect("primary");
+    await expect.poll(status).toBe("error");
+    await redraw("Pal without");
+    await expect(form(page).getByText("Connect to your community and sign in to Buzz first.")).toBeVisible();
+    await shot(page, `form-dropped-${field}`);
+    app.relay.refuseSigned();
+    await page.evaluate(() => window.__gp.relay.retry());
+    await expect.poll(status).toBe("ready");
+    await redraw("Pal");
+    await expect(form(page).getByRole("radio", { name: way })).toBeChecked();
+    await expect(form(page).getByRole("textbox", { name: field })).toHaveValue(text);
+    await shot(page, `form-back-${field}`);
+  }
+  await expect(page.getByText("This page couldn’t open")).toHaveCount(0);
+});
+
 test("each choice says where it runs, the content machine is not offered, and Ripper, hosted shows its buy step, hides the personal agent's questions, and holds Create back until paid", async ({ page, app }) => {
   const fake = await arrange(page, app);
   const dialog = await openForm(page);
