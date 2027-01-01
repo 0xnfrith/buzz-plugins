@@ -113,6 +113,9 @@ describe("errors", () => {
     const of = (status: number, body: string, headers: Record<string, string> = {}) => errorOf({ status, headers, body });
     expect(of(409, JSON.stringify({ ok: false, error: "not_paid" })).message).toBe("The order is not paid yet.");
     expect(of(409, JSON.stringify({ ok: false, error: "order_closed" })).message).toBe("That order is closed (ended, expired or failed). Buy again.");
+    expect(of(409, JSON.stringify({ ok: false, error: "relay_refused", message: "not shown" })).message).toBe(
+      "This community's relay does not let your agent in, so nothing was started. Either the relay's admin has not turned on owner attestations (BUZZ_ALLOW_NIP_OA_AUTH=true), or you are not a member of that relay. Once that is put right, press Finish setup on the agent: your order waits.",
+    );
     expect(of(403, JSON.stringify({ ok: false, error: "not_allowed" })).message).toBe("Your Megatech account is not on the list for content machines yet.");
     expect(of(429, JSON.stringify({ ok: false, error: "rate_limited" }), { "retry-after": "42" }).message).toBe("Too many tries. Wait 42 seconds and try again.");
     expect(of(429, JSON.stringify({ ok: false, error: "rate_limited" })).message).toBe("Too many tries. Wait a minute and try again.");
