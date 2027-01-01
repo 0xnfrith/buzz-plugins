@@ -39,6 +39,8 @@ declare global {
       stream?: boolean;
       /** The next handle for a streamed process. */
       handles?: number;
+      /** Buzz's own connection to the community, set as the plugin starts: a spec reads its status and asks it to connect again. */
+      relay?: { retry(): void; snapshot(): { status: string } };
     };
     /** Exposed by the spec: runs the fake `docker` with these arguments, in Node. */
     __gpDocker?: (argv: string[]) => Promise<Ran>;
@@ -62,6 +64,7 @@ export const ghostProtocolFixture = {
     apply(ctx: any) {
       const gp = window.__gp;
       if (!gp) throw new Error("fixture: window.__gp is not set");
+      gp.relay = ctx.relay;
       // The plugin is given one stable stand-in for `host`, with only what it uses of it, so that a call can be checked to be a method call
       // on the very object the plugin was given (Buzz hands out a new object for each `ctx.host`, so the real one cannot be compared).
       const host: { spawn?: (...args: any[]) => Promise<unknown>; runCommand?: (...args: any[]) => Promise<string | null>; request?: (input: any) => Promise<unknown>; prepareRemoteAgentAuthorization?: (value: string, signal?: AbortSignal) => Promise<unknown> } = {};

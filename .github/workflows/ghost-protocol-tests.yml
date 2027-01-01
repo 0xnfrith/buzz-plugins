@@ -49,7 +49,7 @@ jobs:
           corepack prepare pnpm@12.16.1 --activate
       - name: Install, type check, unit tests, the pin tool, the broken copies, fake docker, and plugin.js is the build of the source
         # The same command a builder runs (tools/check/check ghost-protocol/test), in this order, stopping at the first failure:
-        # - in plugins/ghost-protocol: pnpm install --frozen-lockfile; pnpm exec tsc; the unit tests with two reporters: `default` prints every
+        # - in plugins/ghost-protocol: pnpm install --frozen-lockfile; pnpm exec tsc; pnpm run lint (React's hooks, .oxlintrc.json); the unit tests with two reporters: `default` prints every
         #   failing test to the log, with its name and its error, and `json` writes the report that is then read. A run that finds no tests
         #   passes too, so the check says it in the machine-readable result: some tests ran, every one passed, none was skipped. The counts are
         #   printed before the check, so a run it fails says why in the log.

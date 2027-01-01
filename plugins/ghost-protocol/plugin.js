@@ -4339,6 +4339,7 @@ function createContentForm(deps) {
 		const [busy, setBusy] = React.useState(false);
 		const [problem, setProblem] = React.useState("");
 		const [pasted, setPasted] = React.useState("");
+		const [typed, setTyped] = React.useState("");
 		const [order, setOrder] = React.useState(void 0);
 		const [again, setAgain] = React.useState(0);
 		const [, setTick] = React.useState(0);
@@ -4415,7 +4416,7 @@ function createContentForm(deps) {
 				setBusy(false);
 			}
 		};
-		const usePasted = () => {
+		const takePasted = () => {
 			const id = parseOrderId(pasted);
 			if (id === void 0) {
 				setProblem("That is not an order number. Paste the address of the Megatech page you came back to after paying, or the order number on it.");
@@ -4431,7 +4432,7 @@ function createContentForm(deps) {
 			});
 			setAgain((n) => n + 1);
 		};
-		const useStaging = (on) => {
+		const switchStaging = (on) => {
 			writeOverride(on ? "staging" : community !== void 0 && stageFor(community, null) === "staging" ? "production" : null);
 			setOverride(readOverride());
 			if (who !== void 0 && !claiming) store.clearPurchase(scope);
@@ -4445,7 +4446,7 @@ function createContentForm(deps) {
 			type: "checkbox",
 			checked: stage === "staging",
 			disabled: off,
-			onChange: (event) => useStaging(event.target.checked)
+			onChange: (event) => switchStaging(event.target.checked)
 		}), /* @__PURE__ */ React.createElement("span", null, "Use Megatech staging (for testers)"));
 		const startOver = () => {
 			store.clearPurchase(scope);
@@ -4457,8 +4458,7 @@ function createContentForm(deps) {
 				machine: "content"
 			});
 		};
-		const [typed, setTyped] = React.useState("");
-		const useClaim = () => {
+		const takeClaim = () => {
 			const read = claimCodeOf(typed);
 			if (read === void 0) {
 				setProblem("That is not a claim code. It is 26 letters and digits, often written in groups with dashes.");
@@ -4522,14 +4522,14 @@ function createContentForm(deps) {
 			onKeyDown: (event) => {
 				if (event.key === "Enter") {
 					event.preventDefault();
-					useClaim();
+					takeClaim();
 				}
 			}
 		}), /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: "gp-button",
 			disabled: busy || disabled || typed.trim() === "",
-			onClick: useClaim
+			onClick: takeClaim
 		}, "Use this code")), problem !== "" && /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint gp-problem",
 			role: "alert",
@@ -4577,14 +4577,14 @@ function createContentForm(deps) {
 			onKeyDown: (event) => {
 				if (event.key === "Enter") {
 					event.preventDefault();
-					usePasted();
+					takePasted();
 				}
 			}
 		}), /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: "gp-button",
 			disabled: off || pasted.trim() === "",
-			onClick: usePasted
+			onClick: takePasted
 		}, "Use this order")), closed && /* @__PURE__ */ React.createElement("p", {
 			className: "gp-hint",
 			role: "alert"

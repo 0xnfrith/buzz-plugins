@@ -211,7 +211,7 @@ run_job() {
     artifacts/test) node --test plugins/artifacts/test/*.test.mjs ;;
     beeper/test) pnpm_plugin beeper ;;
     ghost-protocol/test)
-      (cd plugins/ghost-protocol && pnpm install --frozen-lockfile && pnpm exec tsc &&
+      (cd plugins/ghost-protocol && pnpm install --frozen-lockfile && pnpm exec tsc && pnpm run lint &&
         pnpm exec vitest run --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/unit.json" &&
         jq '{tests: .numTotalTests, passed: .numPassedTests, failed: .numFailedTests, skipped: .numPendingTests}' "$RUNNER_TEMP/unit.json" &&
         jq -e '.numTotalTests > 0 and .numPassedTests == .numTotalTests and .numFailedTests == 0 and .numPendingTests == 0' "$RUNNER_TEMP/unit.json") &&

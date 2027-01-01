@@ -60,6 +60,7 @@ export function createContentForm(deps: ContentFormDeps) {
     const [busy, setBusy] = React.useState(false);
     const [problem, setProblem] = React.useState("");
     const [pasted, setPasted] = React.useState("");
+    const [typed, setTyped] = React.useState("");
     const [order, setOrder] = React.useState<Order | undefined>(undefined);
     const [again, setAgain] = React.useState(0);
     // The clock, so an expired link says so without a press.
@@ -98,6 +99,7 @@ export function createContentForm(deps: ContentFormDeps) {
       return () => abort.abort();
     }, [signedIn, scope, orderId, again]);
 
+    // The connection drops and comes back while the form is open: every hook stands above this return, so what was typed is still there after it.
     if (who === undefined) {
       return (
         <fieldset className="gp-create-group" data-gp="content-machine">
@@ -122,7 +124,7 @@ export function createContentForm(deps: ContentFormDeps) {
         setBusy(false);
       }
     };
-    const usePasted = () => {
+    const takePasted = () => {
       const id = parseOrderId(pasted);
       if (id === undefined) {
         setProblem("That is not an order number. Paste the address of the Megatech page you came back to after paying, or the order number on it.");
@@ -136,7 +138,7 @@ export function createContentForm(deps: ContentFormDeps) {
     };
     // The tester's switch: a purchase begun on one stage is no use on the other, so it starts over. A claim code typed in is kept: it is
     // the person's to send to whichever stage the switch says.
-    const useStaging = (on: boolean) => {
+    const switchStaging = (on: boolean) => {
       // Off is "no override", unless the community is itself a staging one: then it has to say production.
       writeOverride(on ? "staging" : community !== undefined && stageFor(community, null) === "staging" ? "production" : null);
       setOverride(readOverride());
@@ -148,7 +150,7 @@ export function createContentForm(deps: ContentFormDeps) {
     // production, since the override is kept on this computer and a claim code bought on one stage is unknown to the other.
     const stagingSwitch = (off: boolean) => (
       <label className="gp-row" data-gp="staging-switch">
-        <input type="checkbox" checked={stage === "staging"} disabled={off} onChange={(event) => useStaging(event.target.checked)} />
+        <input type="checkbox" checked={stage === "staging"} disabled={off} onChange={(event) => switchStaging(event.target.checked)} />
         <span>Use Megatech staging (for testers)</span>
       </label>
     );
@@ -160,8 +162,7 @@ export function createContentForm(deps: ContentFormDeps) {
       onChange({ ...rest, machine: "content" });
     };
 
-    const [typed, setTyped] = React.useState("");
-    const useClaim = () => {
+    const takeClaim = () => {
       const read = claimCodeOf(typed);
       if (read === undefined) {
         setProblem("That is not a claim code. It is 26 letters and digits, often written in groups with dashes.");
@@ -235,11 +236,11 @@ export function createContentForm(deps: ContentFormDeps) {
                     // The form is inside Buzz's own form: Enter here must not submit it.
                     if (event.key === "Enter") {
                       event.preventDefault();
-                      useClaim();
+                      takeClaim();
                     }
                   }}
                 />
-                <button type="button" className="gp-button" disabled={busy || disabled || typed.trim() === ""} onClick={useClaim}>
+                <button type="button" className="gp-button" disabled={busy || disabled || typed.trim() === ""} onClick={takeClaim}>
                   Use this code
                 </button>
               </div>
@@ -316,11 +317,11 @@ export function createContentForm(deps: ContentFormDeps) {
                     // The form is inside Buzz's own form: Enter here must not submit it.
                     if (event.key === "Enter") {
                       event.preventDefault();
-                      usePasted();
+                      takePasted();
                     }
                   }}
                 />
-                <button type="button" className="gp-button" disabled={off || pasted.trim() === ""} onClick={usePasted}>
+                <button type="button" className="gp-button" disabled={off || pasted.trim() === ""} onClick={takePasted}>
                   Use this order
                 </button>
               </div>
