@@ -307,6 +307,18 @@ describe("the type, for a content machine", () => {
     expect(content.machine(cm.AGENT)).toBeDefined();
   });
 
+  it("says why when the relay refuses the agent, and the same press starts it once the relay lets it in", async () => {
+    const { type, content } = contentSetup({
+      [`POST /v1/machines/${cm.AGENT}/activate`]: [cm.fail(409, "relay_refused"), cm.json(200, cm.machineBody("starting"))],
+      [`GET /v1/machines/${cm.AGENT}`]: cm.json(200, cm.machineBody("starting")),
+    });
+    content.setMachine(cm.AGENT, { community: cm.COMMUNITY, orderId: cm.ORDER });
+    const press = () => type.remote.activate({ pubkey: cm.AGENT, name: "Reels", community: cm.COMMUNITY, auth: AUTH, config: paid, signal: SIGNAL });
+    await expect(press()).rejects.toThrow(/BUZZ_ALLOW_NIP_OA_AUTH=true\), or you are not a member of that relay.*press Finish setup on the agent: your order waits/);
+    expect(content.machine(cm.AGENT)?.orderId).toBe(cm.ORDER);
+    await expect(press()).resolves.toBeUndefined();
+  });
+
   it("passes on the order service's refusals of the order in its own words", async () => {
     for (const [error, status, words] of [
       ["not_paid", 409, "The order is not paid yet."],

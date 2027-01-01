@@ -21,6 +21,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   payment_unavailable: "Megatech could not start the payment. Buy again.",
   provisioner_unavailable: "Megatech could not start or stop the machine. Contact Megatech: the machine may need a hand.",
   rate_limited: "Too many tries. Wait a minute and try again.",
+  relay_refused: "This community's relay does not let your agent in, so nothing was started. Either the relay's admin has not turned on owner attestations (BUZZ_ALLOW_NIP_OA_AUTH=true), or you are not a member of that relay. Once that is put right, press Finish setup on the agent: your order waits.",
   too_large: "That request is too large.",
   unauthorized: "Your Megatech session ended. Try again: the plugin signs in afresh.",
   unavailable: "Megatech's order service is unavailable. Try again shortly.",
